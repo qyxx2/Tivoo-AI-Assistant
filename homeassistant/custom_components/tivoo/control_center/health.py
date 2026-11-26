@@ -32,13 +32,15 @@ _LABELS = {
 class ControlCenterHealth:
     """Read local facts fresh; probe external dependencies only on requests."""
 
-    def __init__(self, hass, entry_id: str | None) -> None:
+    def __init__(self, hass, entry_id: str | None, *, technical_log=None) -> None:
         self._hass = hass
         self._entry_id = entry_id
         self._clock = hass.loop.time
         self._cache: dict[str, tuple[float, dict[str, HealthItem]]] = {}
         self._inflight: dict[str, asyncio.Task] = {}
         self._closed = False
+        self._technical_log = technical_log
+        self._last_status: dict[str, str] = {}
 
     def _item(self, key, status, **details) -> HealthItem:
         return HealthItem(
@@ -48,6 +50,23 @@ class ControlCenterHealth:
             checked_at=dt_util.utcnow(),
             details=details,
         )
+
+    def _record_transitions(self, items) -> None:
+        if self._technical_log is None:
+            return
+        for key, item in items.items():
+            previous = self._last_status.get(key)
+            if previous == item.status:
+                continue
+            self._last_status[key] = item.status
+            try:
+                self._technical_log.append(
+                    "health",
+                    "WARNING" if item.status in {"offline", "degraded"} else "INFO",
+                    f"{_LABELS[key]}: {previous or 'initial'} → {item.status}",
+                )
+            except Exception:  # noqa: BLE001, S110 — diagnostics must fail open
+                pass
 
     def _runtime(self):
         return self._hass.data.get(DOMAIN, {}).get(self._entry_id)
@@ -105,6 +124,7 @@ class ControlCenterHealth:
             self._external("qwen"), self._external("sherpa")
         ):
             items.update(result)
+        self._record_transitions(items)
         return items
 
     async def _external(self, key):

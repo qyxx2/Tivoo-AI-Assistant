@@ -154,6 +154,7 @@ class Esp32ConnectionAdapter:
         self._message_handlers: dict[
             int, Callable[[DiagnosticMessage], Awaitable[None]]
         ] = {}
+        self._technical_log_handler: Callable[[str, str, str], None] | None = None
         self._spp_reverse_handler: Callable[[bytes], Awaitable[None]] | None = None
         self._spp_state_handler: Callable[[str], Awaitable[None]] | None = None
         self._spp_state_tasks: set[asyncio.Task] = set()
@@ -234,6 +235,26 @@ class Esp32ConnectionAdapter:
                 raise HomeAssistantError(
                     f"ESP32 control channel failed while sending {command.name}"
                 ) from err
+
+    def register_technical_log_handler(
+        self, handler: Callable[[str, str, str], None]
+    ) -> None:
+        """Register one optional sink for validated, redacted project events."""
+        if not callable(handler):
+            raise TypeError("handler must be callable")
+        self._technical_log_handler = handler
+
+    def _emit_technical_log(self, level: str, module: str, message: str) -> None:
+        if self._technical_log_handler is None or level not in {"INFO", "WARNING", "ERROR"}:
+            return
+        try:
+            self._technical_log_handler(
+                level,
+                self._redact_sensitive_text(module)[:64],
+                self._redact_sensitive_text(message)[:512],
+            )
+        except Exception:  # noqa: BLE001, S110 — observation cannot disconnect the device
+            pass
 
     def register_spp_reverse_handler(
         self, handler: Callable[[bytes], Awaitable[None]]
@@ -512,6 +533,7 @@ class Esp32ConnectionAdapter:
                     await writer.drain()
                     self.spp_hint = "unknown"
                     self.states[channel] = "connected"
+                    self._emit_technical_log("INFO", "transport", "control channel ready")
                     # A diagnostic snapshot may have arrived while 7777 was down.
                     if (
                         self.device_status is not None
@@ -533,6 +555,10 @@ class Esp32ConnectionAdapter:
                 raise
             finally:
                 if writer is not None:
+                    self._emit_technical_log(
+                        "INFO" if self._stopping else "WARNING",
+                        "transport", f"{channel} channel disconnected",
+                    )
                     self._writers.pop(channel, None)
                     if channel == "diagnostic":
                         self._diagnostic_handshaken = False
@@ -630,6 +656,7 @@ class Esp32ConnectionAdapter:
 
                         handshaken = True
                         self._diagnostic_handshaken = True
+                        self._emit_technical_log("INFO", "transport", "diagnostic channel ready")
                         self._diagnostic_capabilities = set(payload["capabilities"])
                         self._mic_activity_capable = (
                             MIC_ACTIVITY_CAPABILITY in payload["capabilities"]
@@ -962,6 +989,7 @@ class Esp32ConnectionAdapter:
             suffix += f" dropped_count={dropped_count}"
         suffix += "]"
         _LOGGER.log(_LOG_LEVELS[level], "ESP32 %s%s", message, suffix)
+        self._emit_technical_log(level, module, message)
 
     def _log_error(self, payload: dict) -> None:
         error_code = payload.get("error_code")
@@ -978,3 +1006,4 @@ class Esp32ConnectionAdapter:
             suffix += f" correlation_id={correlation_id}"
         suffix += "]"
         _LOGGER.error("ESP32 %s: %s%s", error_code, message, suffix)
+        self._emit_technical_log("ERROR", module, f"{error_code}: {message}")

@@ -125,3 +125,19 @@ class HealthItem(_Record):
             raise ValueError("checked_at must be timezone-aware")
         object.__setattr__(self, "checked_at", self.checked_at.astimezone(UTC))
         object.__setattr__(self, "details", _freeze(self.details))
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TechnicalLogEntry(_Record):
+    """One short project diagnostic, independent of conversation facts."""
+
+    timestamp: datetime
+    source: str
+    level: str
+    message: str
+    turn_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.timestamp.utcoffset() is None:
+            raise ValueError("timestamp must be timezone-aware")
+        object.__setattr__(self, "timestamp", self.timestamp.astimezone(UTC))

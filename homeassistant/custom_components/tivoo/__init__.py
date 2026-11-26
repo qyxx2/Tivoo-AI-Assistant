@@ -62,6 +62,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     qwen_bridge = QwenRealtimeBridge(hass, adapter, streams, entry.entry_id)
 
     control_center = ControlCenterRuntime(hass, entry_id=entry.entry_id)
+    adapter.register_technical_log_handler(control_center.record_esp32_log)
     await control_center.async_start()
 
     runtime = {

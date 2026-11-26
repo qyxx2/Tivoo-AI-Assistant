@@ -159,6 +159,15 @@ class AudioSessionCoordinator:
         except Exception:
             _LOGGER.exception("Tivoo Control Center observation failed: %s", method)
 
+    def _technical(self, source: str, level: str, message: str, turn: _Turn) -> None:
+        """Record fixed lifecycle summaries without raw text, URLs or exceptions."""
+        try:
+            buffer = getattr(self.entity.control_center, "technical_log", None)
+            if buffer is not None:
+                buffer.append(source, level, message, turn_id=turn.context.id)
+        except Exception:  # noqa: BLE001, S110 — observation must not affect speech
+            pass
+
     def _show(self, coroutine, name: str) -> None:
         self.entity.hass.async_create_task(coroutine, f"Tivoo display {name}")
 
@@ -547,6 +556,7 @@ class AudioSessionCoordinator:
             self._observe(
                 "qwen_result", turn, result.transcript, getattr(owner, "timings", {})
             )
+            self._technical("qwen", "INFO", "Qwen response completed", turn)
             turn.continue_conversation = bool(
                 result.followup_eligible
                 and turn.valid_stt
@@ -556,6 +566,7 @@ class AudioSessionCoordinator:
 
         def connection_lost() -> None:
             if self._turn is turn:
+                self._technical("qwen", "WARNING", "Qwen connection lost", turn)
                 turn.continue_conversation = False
                 self.entity.hass.async_create_task(
                     self.ingress.async_stop_session(
@@ -565,12 +576,16 @@ class AudioSessionCoordinator:
                 )
 
         owner.on_connection_lost = connection_lost
-        await qwen.async_run_text(
-            owner,
-            transcript,
-            on_qwen_event,
-            on_result=on_qwen_result,
-        )
+        try:
+            await qwen.async_run_text(
+                owner,
+                transcript,
+                on_qwen_event,
+                on_result=on_qwen_result,
+            )
+        except Exception:
+            self._technical("qwen", "ERROR", "Qwen response failed", turn)
+            raise
         if self._turn is turn:
             turn.run_end = True
             turn.intent_finished = True
@@ -701,6 +716,7 @@ class AudioSessionCoordinator:
         except asyncio.CancelledError:
             raise
         except Exception:
+            self._technical("tivoo", "ERROR", "Voice pipeline failed", turn)
             _LOGGER.exception("Tivoo satellite Pipeline or PCM handoff failed")
             turn.error = True
         finally:
@@ -1010,6 +1026,7 @@ class AudioSessionCoordinator:
                 else:
                     self.ingress.release_subscription(turn.session_id, turn)
                 if event.type is PipelineEventType.STT_END:
+                    self._technical("sherpa", "INFO", "STT completed", turn)
                     text = ((event.data or {}).get("stt_output") or {}).get("text")
                     if (
                         turn.command_started
@@ -1044,9 +1061,14 @@ class AudioSessionCoordinator:
                             "empty STT",
                         )
             case PipelineEventType.ERROR:
+                data = event.data or {}
+                is_stt = str(data.get("code", "")).startswith("stt-")
+                self._technical(
+                    "sherpa" if is_stt else "tivoo", "ERROR",
+                    "STT pipeline error" if is_stt else "Voice pipeline error", turn,
+                )
                 turn.error = True
                 self._cancel_timer("stt_finalize_timeout")
-                data = event.data or {}
                 _LOGGER.warning(
                     "Tivoo Assist Pipeline error code=%s message=%s",
                     data.get("code"),
@@ -1074,6 +1096,11 @@ class AudioSessionCoordinator:
             return
         if turn.local_mode and turn.playback_terminal:
             return
+        if state in {"completed", "stopped", "interrupted", "failed"}:
+            self._technical(
+                "audio", "ERROR" if state == "failed" else "INFO",
+                f"Playback {state}", turn,
+            )
         if state == "completed" and turn.error:
             self._observe(
                 "terminate", turn, "failed",
