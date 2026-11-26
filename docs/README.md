@@ -22,7 +22,8 @@
 - [B8.8 local-first 合同矩阵](superpowers/specs/2026-11-25-p6-8-b8-8-stt-local-intent-qwen-text-contract-matrix.md)：当前 STT/local/Qwen 路由合同。
 - [Tivoo Control Center 高层设计](superpowers/specs/2026-11-26-tivoo-control-center-design.md)：项目健康状态、对话/工具流水账、每轮与分链路耗时、Tivoo 基础控制及低开销观测边界。
 - [Tivoo Control Center 合同矩阵](superpowers/specs/2026-11-26-tivoo-control-center-contract-matrix.md)：冻结 turn 身份、总耗时/分段耗时、本地与 Qwen 工具事实来源、健康状态、持久化、筛选、前端与性能边界。
-- [Tivoo Control Center 实施计划](superpowers/plans/2026-11-26-tivoo-control-center-implementation-plan.md)：当前活动计划；Batch 1–10 每批限制为一次上下文内完成、测试、复核和独立提交。
+- [Tivoo Control Center 实施计划](superpowers/plans/2026-11-26-tivoo-control-center-implementation-plan.md)：B1–B10 已收尾并归档；每批独立测试、复核和提交。
+- [Tivoo Control Center B10 验收](superpowers/reports/2026-11-26-tivoo-control-center-acceptance.md)：195 项专项通过，103 条合同映射、同环境基线回归对照、性能边界及浏览器/全量测试 GAP。
 - [P6.8 音频/AFE 设计](superpowers/specs/2026-11-18-p6-8-b0-3-audio-afe-design.md)：S3 双麦、AEC/VAD/WakeNet 的设计来源。
 - [P6.8 生命周期/显示设计](superpowers/specs/2026-11-18-p6-8-b0-5-lifecycle-display-design.md)：generation、播放 owner、表情与 follow-up 的设计来源。
 - [Tivoo 可旋转底座 CAD](../tivoo-rotating-base/README.md)：当前 136 × 114 mm 级圆角底座、108 mm 旋转盘和内部器件布局的参数化建模入口；V1 仍是概念/布局模型，不是打印定稿。

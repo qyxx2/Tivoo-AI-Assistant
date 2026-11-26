@@ -2,11 +2,11 @@
 
 ## 当前活动计划
 
-- [2026-11-26-tivoo-control-center-implementation-plan.md](2026-11-26-tivoo-control-center-implementation-plan.md)：基于当前 main 稳定基线新增 Tivoo Control Center；按 Batch 1–10 独立上下文执行，每批单独测试、复核和提交。
+当前无活动计划。
 
 ## 历史计划归档
 
-> 2026-11-26 Control Center 计划创建以前的本目录计划均为历史轨迹；上方当前活动计划完成后再移入归档语义。
+> 本目录已完成计划和旧架构计划均归档；验收 GAP 仍保留在对应报告中，不因归档自动变为通过。
 
 阅读规则：
 
@@ -17,6 +17,10 @@
 - 当前架构入口见 [docs/README.md](../../README.md)。
 
 ## 归档索引
+
+### Tivoo Control Center
+
+- [2026-11-26-tivoo-control-center-implementation-plan.md](2026-11-26-tivoo-control-center-implementation-plan.md)：B1–B10 已收尾；[验收报告](../reports/2026-11-26-tivoo-control-center-acceptance.md)记录专项通过、全量既有失败及 UI smoke GAP。
 
 ### AstrBot / MCP
 

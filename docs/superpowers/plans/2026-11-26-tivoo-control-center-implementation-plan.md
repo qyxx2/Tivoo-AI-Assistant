@@ -4,6 +4,8 @@
 >
 > **Execution rule:** 本计划按 **Batch 1 → Batch 10** 顺序执行。每个 Batch 都必须在一个独立上下文中完成“实现 → 聚焦测试 → 必要回归 → 复核 diff → 单独提交”，然后停止；**不得在同一上下文顺手进入下一 Batch**。
 
+**收尾状态（2026-11-26）：** B1–B10 已按批次完成并提交（B10 为本文同次提交）。[最终验收](../reports/2026-11-26-tivoo-control-center-acceptance.md)：195 项专项通过；最终 Tivoo 全量 770 passed / 33 failed，失败集合与同环境 `main@06ac14b` 完全一致；全仓入口有 7 个 Sherpa 依赖收集错误；真实浏览器 smoke 为 GAP。步骤勾选表示已执行并记录结果，**不表示全量已全绿或已部署**。计划归档，不合并 main。
+
 **Goal:** 在现有 Home Assistant Tivoo 集成内实现一个手机优先的 Control Center，用极低运行开销提供项目健康状态、每轮独立的对话/工具流水账、总耗时与分链路耗时、少量技术日志和现有 Tivoo 基础控制。
 
 **Architecture:** Home Assistant 仍是唯一管理后端。新增轻量 `control_center` 子包承载结构化模型、观察器、历史存储、健康检查、技术 ring、WebSocket API 和 panel 注册；现有语音主链只在已有生命周期节点做 O(1) 结构化打点。前端只消费 HA 鉴权后的 WebSocket/API 并调用现有 `tivoo.*` services，不引入容器、数据库或新音频数据面。
@@ -84,7 +86,7 @@
 - Produce immutable/serializable `TurnSummary`, `ConversationEvent`, `ToolRecord` models matching contract §3.
 - Observer clock is injected by caller; unit tests use explicit float values.
 
-- [ ] **Step 1: Add RED tests for identity and timing**
+- [x] **Step 1: Add RED tests for identity and timing**
   - 首轮/follow-up metadata。
   - speech_start 前不产生 total。
   - local action/query/Qwen-compatible marker sequence生成正确 `speech_capture_ms/stt_finalize_ms/local_route_ms/response_prepare_ms/playback_ms`。
@@ -92,7 +94,7 @@
   - failed/cancelled/interrupted 使用明确 terminate。
   - 缺 marker 时 breakdown 标记 partial，不用 subtraction 猜值。
 
-- [ ] **Step 2: Run only the new observer tests and verify RED**
+- [x] **Step 2: Run only the new observer tests and verify RED**
 
 Run:
 ```bash
@@ -101,13 +103,13 @@ Run:
 
 Expected: FAIL because the control_center models/observer do not yet exist.
 
-- [ ] **Step 3: Implement models.py and observer.py**
+- [x] **Step 3: Implement models.py and observer.py**
   - 使用 slots/dataclass 或等价轻量结构。
   - active draft 只存必要 metadata、marks、events、tools。
   - `TurnSummary.total_ms` 只由合法 speech_start→terminal 计算。
   - 不做任何 HA bus、文件或网络操作。
 
-- [ ] **Step 4: Run Batch 1 tests and focused import check**
+- [x] **Step 4: Run Batch 1 tests and focused import check**
 
 Run:
 ```bash
@@ -117,11 +119,11 @@ PYTHONPATH=homeassistant .venv/bin/python -m compileall -q homeassistant/custom_
 
 Expected: PASS / exit 0.
 
-- [ ] **Step 5: Diff review**
+- [x] **Step 5: Diff review**
   - 确认本批没有修改 `assist_satellite.py`、`qwen_realtime.py`、transport、PCM 路径。
   - `git diff --check`。
 
-- [ ] **Step 6: Commit Batch 1**
+- [x] **Step 6: Commit Batch 1**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center tests/homeassistant/custom_components/tivoo/test_control_center_observer.py
@@ -149,7 +151,7 @@ git commit -m "feat(tivoo): add control center turn observer core"
 - Coordinator keeps observational `_followup_parent_turn_id: str | None`; it must not affect existing follow-up authorization.
 - All timestamps from `self.entity.hass.loop.time()`; `started_at` from HA UTC helper only at speech_start.
 
-- [ ] **Step 1: Add RED integration tests**
+- [x] **Step 1: Add RED integration tests**
   - local `speech_start→speech_end→STT_END→local hit→playing→completed` freezes one summary。
   - transcript appears once as user event。
   - local query speech becomes assistant/local event。
@@ -158,20 +160,20 @@ git commit -m "feat(tivoo): add control center turn observer core"
   - independent new wake has no parent。
   - playback failed/interrupted freezes failed/interrupted instead of success。
 
-- [ ] **Step 2: Verify RED on focused tests**
+- [x] **Step 2: Verify RED on focused tests**
 
 Run:
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_control_center_satellite.py -q
 ```
 
-- [ ] **Step 3: Wire observer into runtime and satellite**
+- [x] **Step 3: Wire observer into runtime and satellite**
   - Create observer in `async_setup_entry` and store in runtime.
   - Pass it through assist satellite setup.
   - Hook only existing turn creation/activity/STT/local route/playback/retire nodes.
   - Do not change existing decisions/timers/owner behavior.
 
-- [ ] **Step 4: Run focused regression**
+- [x] **Step 4: Run focused regression**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_satellite.py   tests/homeassistant/custom_components/tivoo/test_assist_satellite.py   tests/homeassistant/custom_components/tivoo/test_qwen_satellite.py -q
@@ -179,11 +181,11 @@ Run:
 
 Expected: PASS.
 
-- [ ] **Step 5: Verify no hot-path additions**
+- [x] **Step 5: Verify no hot-path additions**
   - inspect diff: no `TYPE_MIC_PCM` handler changes, no audio chunk/SRC changes, no per-chunk observer calls。
   - `git diff --check`。
 
-- [ ] **Step 6: Commit Batch 2**
+- [x] **Step 6: Commit Batch 2**
 
 ```bash
 git add homeassistant/custom_components/tivoo/__init__.py         homeassistant/custom_components/tivoo/assist_satellite.py         homeassistant/custom_components/tivoo/control_center/observer.py         tests/homeassistant/custom_components/tivoo/test_control_center_satellite.py
@@ -213,7 +215,7 @@ git commit -m "feat(tivoo): observe conversation turn lifecycle"
 - Register one `EVENT_CALL_SERVICE` listener for the loaded Tivoo runtime and unregister it on unload.
 - Capture only exact `event.context.id == active turn_id`; do not follow only-parent Context cascades.
 
-- [ ] **Step 1: Add RED tests**
+- [x] **Step 1: Add RED tests**
   - exact Context service call creates ToolRecord。
   - child automation/service with only parent_id does not get attributed。
   - `action_done` maps success targets; `partial_action_done` preserves success+failed target result。
@@ -221,18 +223,18 @@ git commit -m "feat(tivoo): observe conversation turn lifecycle"
   - no per-tool duration is fabricated for local service。
   - friendly mapping handles common turn_on/turn_off/Tivoo service; unknown domain/service falls back to internal name。
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_control_center_local_tools.py -q
 ```
 
-- [ ] **Step 3: Implement local tool normalizer and event listener**
+- [x] **Step 3: Implement local tool normalizer and event listener**
   - Bound persisted service data to target-relevant short fields.
   - Derive result from IntentResponse, not transcript.
   - Explicitly document “HA execution success ≠ extra physical state verification”。
 
-- [ ] **Step 4: Focused regression**
+- [x] **Step 4: Focused regression**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_local_tools.py   tests/homeassistant/custom_components/tivoo/test_p68_real_pipeline.py   tests/homeassistant/custom_components/tivoo/test_tivoo_llm.py -q
@@ -240,12 +242,12 @@ git commit -m "feat(tivoo): observe conversation turn lifecycle"
 
 Expected: PASS.
 
-- [ ] **Step 5: Diff/cleanup check**
+- [x] **Step 5: Diff/cleanup check**
   - listener removed on unload。
   - no new service calls or state-readbacks。
   - `git diff --check`。
 
-- [ ] **Step 6: Commit Batch 3**
+- [x] **Step 6: Commit Batch 3**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center         homeassistant/custom_components/tivoo/assist_satellite.py         homeassistant/custom_components/tivoo/__init__.py         tests/homeassistant/custom_components/tivoo/test_control_center_local_tools.py
@@ -276,7 +278,7 @@ git commit -m "feat(tivoo): capture local tool activity"
 - Copy only bounded args/result preview.
 - Reuse `QwenTurnOwner.started_at/timings["first_output"/"playback_playing"/"playback_completed"]`; do not add duplicate Qwen clock.
 
-- [ ] **Step 1: Add RED tests**
+- [x] **Step 1: Add RED tests**
   - received→running→completed becomes one tool。
   - failed preserves short result summary。
   - two tools remain independent。
@@ -285,17 +287,17 @@ git commit -m "feat(tivoo): capture local tool activity"
   - stale response/tool for retired turn ignored。
   - owner timing milestones imported without changing main additive segments。
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_control_center_qwen.py -q
 ```
 
-- [ ] **Step 3: Wire current `on_qwen_event/on_qwen_result` callbacks to observer**
+- [x] **Step 3: Wire current `on_qwen_event/on_qwen_result` callbacks to observer**
   - Do not change `QwenRealtimeBridge._handle()` protocol semantics unless a purely observational field is unavailable.
   - No new Gateway message and no new network request.
 
-- [ ] **Step 4: Run Qwen regression**
+- [x] **Step 4: Run Qwen regression**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_qwen.py   tests/homeassistant/custom_components/tivoo/test_qwen_realtime.py   tests/homeassistant/custom_components/tivoo/test_qwen_lifecycle.py   tests/homeassistant/custom_components/tivoo/test_qwen_satellite.py -q
@@ -303,11 +305,11 @@ git commit -m "feat(tivoo): capture local tool activity"
 
 Expected: PASS.
 
-- [ ] **Step 5: Inspect diff for hard freeze**
+- [x] **Step 5: Inspect diff for hard freeze**
   - no changes to audio.delta PCM decode、SRC、HTTP stream、playback dispatch。
   - `git diff --check`。
 
-- [ ] **Step 6: Commit Batch 4**
+- [x] **Step 6: Commit Batch 4**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center         homeassistant/custom_components/tivoo/assist_satellite.py         tests/homeassistant/custom_components/tivoo/test_control_center_qwen.py
@@ -339,7 +341,7 @@ git commit -m "feat(tivoo): observe qwen replies and tools"
 - File: `turns-YYYY-MM-DD.jsonl` by HA local calendar day; `started_at` remains UTC.
 - Observer publishes one frozen summary to store; persistence exceptions are swallowed/logged outside main path.
 
-- [ ] **Step 1: Add RED tests**
+- [x] **Step 1: Add RED tests**
   - one frozen turn → one JSON line。
   - 7-day retention。
   - max 200 in-memory recent。
@@ -349,28 +351,28 @@ git commit -m "feat(tivoo): observe qwen replies and tools"
   - append failure does not throw into observer/turn completion。
   - cleanup runs at most daily。
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_control_center_storage.py -q
 ```
 
-- [ ] **Step 3: Implement store**
+- [x] **Step 3: Implement store**
   - file read/write/cleanup through HA executor-safe boundary。
   - no fsync/WAL/database。
   - no per-event persistence。
 
-- [ ] **Step 4: Focused regression**
+- [x] **Step 4: Focused regression**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_storage.py   tests/homeassistant/custom_components/tivoo/test_control_center_observer.py   tests/homeassistant/custom_components/tivoo/test_control_center_satellite.py -q
 ```
 
-- [ ] **Step 5: Diff/performance check**
+- [x] **Step 5: Diff/performance check**
   - grep confirms no append in PCM/tool status delta path except final freeze callback。
   - `git diff --check`。
 
-- [ ] **Step 6: Commit Batch 5**
+- [x] **Step 6: Commit Batch 5**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center         tests/homeassistant/custom_components/tivoo/test_control_center_storage.py
@@ -402,7 +404,7 @@ git commit -m "feat(tivoo): persist control center turn history"
 - Qwen health URL derives from current `QwenRealtimeBridge.gateway_url` origin and uses `/api/health` with same token policy when needed.
 - Extract `validate_tivoo_local_pipeline(hass: HomeAssistant, entry_id: str) -> tuple[str, str]` into `local_pipeline.py`; satellite and health both call this helper, preserving the current `WyomingSttProvider`/device-endpoint capability checks without duplicating them.
 
-- [ ] **Step 1: Add RED tests**
+- [x] **Step 1: Add RED tests**
   - S3 ready/degraded/offline from current adapter status/diagnostic facts。
   - SPP displays “Tivoo / SPP”; does not invent Classic heartbeat。
   - Qwen Gateway and Qwen→HA MCP are separate HealthItems。
@@ -412,30 +414,30 @@ git commit -m "feat(tivoo): persist control center turn history"
   - failed probe cached for TTL。
   - no timer/task exists before `async_snapshot()` call。
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_control_center_health.py -q
 ```
 
-- [ ] **Step 3: Implement health coordinator**
+- [x] **Step 3: Implement health coordinator**
   - use existing HA aiohttp session。
   - no Docker/SSH subprocess。
   - Qwen/Sherpa 单次外部 probe timeout 固定 3 s。
   - health exceptions become offline/unknown items only。
 
-- [ ] **Step 4: Run focused regression**
+- [x] **Step 4: Run focused regression**
   - run existing local-pipeline/real-pipeline tests after extracting the shared validator.
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_health.py   tests/homeassistant/custom_components/tivoo/test_p68_real_pipeline.py   tests/homeassistant/custom_components/tivoo/test_assist_satellite.py -q
 ```
 
-- [ ] **Step 5: Verify no background polling**
+- [x] **Step 5: Verify no background polling**
   - inspect tasks/timers in tests and diff。
   - `git diff --check`。
 
-- [ ] **Step 6: Commit Batch 6**
+- [x] **Step 6: Commit Batch 6**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center         homeassistant/custom_components/tivoo/local_pipeline.py         homeassistant/custom_components/tivoo/assist_satellite.py         tests/homeassistant/custom_components/tivoo/test_control_center_health.py
@@ -468,7 +470,7 @@ git commit -m "feat(tivoo): aggregate control center health"
 - Levels limited to INFO/WARNING/ERROR.
 - No parsing of existing text logger output.
 
-- [ ] **Step 1: Add RED tests**
+- [x] **Step 1: Add RED tests**
   - max 500 overwrite oldest。
   - filters work。
   - turn_id optional。
@@ -478,29 +480,29 @@ git commit -m "feat(tivoo): aggregate control center health"
   - buffer is memory-only and recreated empty after setup reload。
   - no root logger handler registration。
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_control_center_technical_log.py -q
 ```
 
-- [ ] **Step 3: Implement ring and exact hooks**
+- [x] **Step 3: Implement ring and exact hooks**
   - transport forwards already validated/redacted ESP32 diagnostic entries and connection-ready/disconnect summaries through the registered handler。
   - assist satellite appends only STT/Qwen/playback terminal/error summaries using current turn_id。
   - health appends only status transitions。
   - do not duplicate every existing logger line。
 
-- [ ] **Step 4: Focused regression**
+- [x] **Step 4: Focused regression**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_technical_log.py   tests/homeassistant/custom_components/tivoo/test_transport.py   tests/homeassistant/custom_components/tivoo/test_qwen_realtime.py -q
 ```
 
-- [ ] **Step 5: Diff check**
+- [x] **Step 5: Diff check**
   - no container logs, subprocess, root logger interception。
   - `git diff --check`。
 
-- [ ] **Step 6: Commit Batch 7**
+- [x] **Step 6: Commit Batch 7**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center/technical_log.py         homeassistant/custom_components/tivoo/control_center/__init__.py         homeassistant/custom_components/tivoo/control_center/health.py         homeassistant/custom_components/tivoo/assist_satellite.py         homeassistant/custom_components/tivoo/transport.py         tests/homeassistant/custom_components/tivoo/test_control_center_technical_log.py
@@ -538,7 +540,7 @@ git commit -m "feat(tivoo): add bounded control center technical log"
 - Panel frontend path fixed: `tivoo-control-center`（HA sidebar route `/tivoo-control-center`）；module URL fixed as `/tivoo-control-center-static/tivoo-control-center.js`.
 - Register the integration frontend directory once per HA process with `StaticPathConfig("/tivoo-control-center-static", <frontend dir>, False)`; unload removes the panel, reload reuses the already-registered static path instead of registering it twice.
 
-- [ ] **Step 1: Add RED API tests**
+- [x] **Step 1: Add RED API tests**
   - unauthenticated connection cannot access commands。
   - status returns health + recent turn/error summary。
   - turns filters/page limits。
@@ -547,29 +549,29 @@ git commit -m "feat(tivoo): add bounded control center technical log"
   - subscribe receives exactly one frozen-turn update。
   - no subscriber means no serialization callback。
 
-- [ ] **Step 2: Add RED panel lifecycle tests**
+- [x] **Step 2: Add RED panel lifecycle tests**
   - setup registers panel/static path once。
   - unload removes panel。
   - reload does not duplicate registration。
 
-- [ ] **Step 3: Verify RED**
+- [x] **Step 3: Verify RED**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_websocket.py   tests/homeassistant/custom_components/tivoo/test_control_center_panel.py -q
 ```
 
-- [ ] **Step 4: Implement WebSocket + panel skeleton**
+- [x] **Step 4: Implement WebSocket + panel skeleton**
   - use HA `websocket_api` schemas and connection result/subscription patterns。
   - use current HA `panel_custom.async_register_panel` / `frontend.async_remove_panel` or equivalent verified API。
   - JS shell only proves custom element loads and receives `hass`/panel config。
 
-- [ ] **Step 5: Run integration setup/unload regression**
+- [x] **Step 5: Run integration setup/unload regression**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_websocket.py   tests/homeassistant/custom_components/tivoo/test_control_center_panel.py   tests/homeassistant/custom_components/tivoo/test_tivoo_config_flow.py   tests/homeassistant/custom_components/tivoo/test_services.py -q
 ```
 
-- [ ] **Step 6: Commit Batch 8**
+- [x] **Step 6: Commit Batch 8**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center         homeassistant/custom_components/tivoo/__init__.py         homeassistant/custom_components/tivoo/manifest.json         tests/homeassistant/custom_components/tivoo/test_control_center_websocket.py         tests/homeassistant/custom_components/tivoo/test_control_center_panel.py
@@ -606,33 +608,33 @@ git commit -m "feat(tivoo): expose control center websocket api"
   - remaining low-frequency services under “更多” only if trivial; no new API proxy.
 - No chart library, no animation telemetry dashboard.
 
-- [ ] **Step 1: Add static contract tests**
+- [x] **Step 1: Add static contract tests**
   - panel JS references only documented WebSocket commands/services。
   - contains three top-level views and required filter/control service names。
   - no Docker/container management strings/endpoints。
   - no high-frequency interval below 15 s。
 
-- [ ] **Step 2: Implement responsive custom element**
+- [x] **Step 2: Implement responsive custom element**
   - plain Web Component/Lit-compatible HA panel style; no new npm build toolchain unless repository already has one (it does not currently).
   - keep one shipped JS module.
 
-- [ ] **Step 3: Validate JS syntax**
+- [x] **Step 3: Validate JS syntax**
   - use available Node `node --check` if installed; otherwise use a minimal parser/runtime available on ccc and record the actual command in the batch commit notes.
   - run static contract tests.
 
-- [ ] **Step 4: HA focused tests**
+- [x] **Step 4: HA focused tests**
 
 ```bash
 ./scripts/test-ha.sh   tests/homeassistant/custom_components/tivoo/test_control_center_frontend.py   tests/homeassistant/custom_components/tivoo/test_control_center_websocket.py   tests/homeassistant/custom_components/tivoo/test_control_center_panel.py -q
 ```
 
-- [ ] **Step 5: Manual local frontend smoke if HA dev runtime is available in this context**
+- [x] **Step 5: Manual local frontend smoke if HA dev runtime is available in this context**
   - load panel in authenticated HA。
   - verify narrow mobile viewport does not horizontally overflow。
   - verify filters/expand/control calls work。
   - If no browser/runtime is available, record this as a UI smoke GAP; do not block code-level Batch 9 completion on unavailable infrastructure.
 
-- [ ] **Step 6: Commit Batch 9**
+- [x] **Step 6: Commit Batch 9**
 
 ```bash
 git add homeassistant/custom_components/tivoo/control_center/frontend         tests/homeassistant/custom_components/tivoo/test_control_center_frontend.py
@@ -645,6 +647,8 @@ git commit -m "feat(tivoo): add mobile control center panel"
 
 ## Batch 10: 整体回归、性能边界、文档与收尾
 
+本批实测结果与合同逐项映射见[验收报告](../reports/2026-11-26-tivoo-control-center-acceptance.md)。Step 3 已执行，但 Expected all pass 未满足：33 个失败均在同环境基线复现；Step 7 显式保留 UI smoke GAP。只修复本功能的 C38 查询遗漏，无新功能。
+
 **本批目标：** 不新增功能；只验证合同覆盖、修复本功能引入的回归、更新当前文档并形成可合并状态。
 
 **Files:**
@@ -656,12 +660,12 @@ git commit -m "feat(tivoo): add mobile control center panel"
 
 **Interfaces:** None new.
 
-- [ ] **Step 1: Contract coverage review**
+- [x] **Step 1: Contract coverage review**
   - map TCC-C01…C103 to implementing batch/test。
   - no unimplemented HARD BOUNDARY/HARD PERFORMANCE contract。
   - any intentional GAP must be explicit and non-core, not silently marked PASS。
 
-- [ ] **Step 2: Run all Control Center tests**
+- [x] **Step 2: Run all Control Center tests**
 
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_control_center_*.py -q
@@ -669,7 +673,7 @@ git commit -m "feat(tivoo): add mobile control center panel"
 
 Expected: all pass.
 
-- [ ] **Step 3: Run full Tivoo HA regression**
+- [x] **Step 3: Run full Tivoo HA regression**
 
 ```bash
 ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo -q
@@ -677,7 +681,7 @@ Expected: all pass.
 
 Expected: all pass.
 
-- [ ] **Step 4: Static/runtime checks**
+- [x] **Step 4: Static/runtime checks**
 
 ```bash
 PYTHONPATH=homeassistant .venv/bin/python -m compileall -q homeassistant/custom_components/tivoo
@@ -689,7 +693,7 @@ If Node exists:
 node --check homeassistant/custom_components/tivoo/control_center/frontend/tivoo-control-center.js
 ```
 
-- [ ] **Step 5: Performance-boundary inspection**
+- [x] **Step 5: Performance-boundary inspection**
   - grep/diff prove no Control Center call in `TYPE_MIC_PCM` per-chunk path。
   - no observer call per `audio.delta` payload/chunk; only existing Qwen lifecycle callback boundaries。
   - no per-delta disk write。
@@ -697,22 +701,22 @@ node --check homeassistant/custom_components/tivoo/control_center/frontend/tivoo
   - one frozen turn ≤ one history append。
   - no Docker/subprocess/container management code。
 
-- [ ] **Step 6: Setup/unload/reload regression**
+- [x] **Step 6: Setup/unload/reload regression**
   - integration load → panel/API/store/health runtime present。
   - unload removes listeners/subscriptions/panel and closes Control Center resources。
   - reload does not duplicate service listener/panel/static registration or subscribers。
 
-- [ ] **Step 7: Write acceptance report**
+- [x] **Step 7: Write acceptance report**
   - record test counts/commands。
   - summarize local action/local query/Qwen/follow-up timing coverage。
   - list UI smoke result or GAP。
   - state that no real ESP32/NAS mutation was required unless this batch explicitly performed one.
 
-- [ ] **Step 8: Update docs maps**
+- [x] **Step 8: Update docs maps**
   - `docs/README.md` points to design、contract、plan、acceptance。
   - `plans/README.md` moves this plan from active to archived only after all Batches are complete; until then it remains under Active Plan.
 
-- [ ] **Step 9: Final diff/status verification**
+- [x] **Step 9: Final diff/status verification**
 
 ```bash
 git status --short --branch
@@ -720,7 +724,7 @@ git diff --check
 git log --oneline --decorate -12
 ```
 
-- [ ] **Step 10: Commit Batch 10**
+- [x] **Step 10: Commit Batch 10**
 
 ```bash
 git add docs homeassistant/custom_components/tivoo tests/homeassistant/custom_components/tivoo

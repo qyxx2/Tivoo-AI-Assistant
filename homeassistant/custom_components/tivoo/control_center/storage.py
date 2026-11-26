@@ -237,6 +237,8 @@ class TurnHistoryStore:
         needle = search.casefold() if search else None
 
         def matches(row):
+            if kind == "conversation" and row.started_at is None:
+                return False
             if kind == "tool" and not row.tools:
                 return False
             if kind == "error" and row.status == "success":

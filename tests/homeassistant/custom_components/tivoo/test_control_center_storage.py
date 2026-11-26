@@ -319,7 +319,9 @@ async def test_disk_only_records_support_filters(store):
     ) == [old]
 
 
-@pytest.mark.parametrize("bad_field", ["tool_text", "tool_source", "event_source"])
+@pytest.mark.parametrize(
+    "bad_field", ["tool_text", "tool_source", "event_source", "naive_timestamp"]
+)
 async def test_malformed_nested_row_does_not_hide_good_search_results(
     store, hass, bad_field
 ):
@@ -340,6 +342,8 @@ async def test_malformed_nested_row_does_not_hide_good_search_results(
         bad["tools"][0]["display_text"] = None
     elif bad_field == "tool_source":
         bad["tools"][0]["source"] = []
+    elif bad_field == "naive_timestamp":
+        bad["started_at"] = NOW.replace(tzinfo=None).isoformat()
     else:
         bad["events"] = [
             {"offset_ms": 1, "kind": "user", "source": [], "text": "hello"}
@@ -352,5 +356,22 @@ async def test_malformed_nested_row_does_not_hide_good_search_results(
     await hass.async_add_executor_job(corrupt)
     reloaded = TurnHistoryStore(hass)
     await reloaded.async_start()
+    assert reloaded.recent() == (good,)
     assert await reloaded.async_query(search="hello", source="local") == [good]
     assert await reloaded.async_query(search="hello") == [good]
+
+
+async def test_conversation_filter_excludes_unstarted_turns_in_memory_and_on_disk(
+    store,
+):
+    """C38: wake timeouts stay available to errors, never ordinary conversations."""
+    await store.async_start()
+    spoken = summary(0, user_text="你好")
+    empty = summary(1, started_at=None, total_ms=None, status="failed")
+    for row in (spoken, empty):
+        await store.async_append(row)
+    for history in (store, TurnHistoryStore(store._hass)):
+        await history.async_start()
+        assert await history.async_query(kind="conversation") == [spoken]
+        assert empty in await history.async_query(kind="error")
+        assert await history.async_get(empty.turn_id) == empty
