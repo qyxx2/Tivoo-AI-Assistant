@@ -1,6 +1,12 @@
-# 历史计划归档
+# 计划索引
 
-> 2026-11-26 起，本目录内现有计划全部为历史轨迹，没有活动计划。
+## 当前活动计划
+
+- [2026-11-26-tivoo-control-center-implementation-plan.md](2026-11-26-tivoo-control-center-implementation-plan.md)：基于当前 main 稳定基线新增 Tivoo Control Center；按 Batch 1–10 独立上下文执行，每批单独测试、复核和提交。
+
+## 历史计划归档
+
+> 2026-11-26 Control Center 计划创建以前的本目录计划均为历史轨迹；上方当前活动计划完成后再移入归档语义。
 
 阅读规则：
 
