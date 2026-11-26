@@ -18,6 +18,7 @@ from .const import (
     DEFAULT_TIVOO_BLUETOOTH_MAC,
     DOMAIN,
 )
+from .control_center.observer import ControlCenterObserver
 from .diagnostics import TYPE_MIC_CAPTURE_STOP
 from .display_state import ExpressionCoordinator
 from .qwen_realtime import QwenRealtimeBridge, TivooQwenPcmView
@@ -65,6 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "connection_adapter": adapter,
         "audio_session_manager": audio_session_manager,
         "qwen_bridge": qwen_bridge,
+        "control_center": ControlCenterObserver(),
         "pipeline_event_callback_factory": lambda: create_pipeline_event_callback(
             hass, adapter
         ),

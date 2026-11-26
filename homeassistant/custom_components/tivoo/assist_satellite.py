@@ -30,13 +30,16 @@ from homeassistant.components.assist_satellite import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, Event, HomeAssistant, callback
-from homeassistant.helpers import chat_session, entity_registry as er
+from homeassistant.helpers import chat_session
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
 
 from .audio_resource import PipelineTtsEvents
 from .audio_session import AudioSessionManager
 from .const import DOMAIN
+from .control_center.observer import ControlCenterObserver
 from .diagnostics import TYPE_FOLLOWUP_OPEN, TYPE_STT_READY
 from .display_state import DisplayState, ExpressionCoordinator, build_expression_command
 from .prompt_audio import PromptSoundPlayer
@@ -70,6 +73,7 @@ async def async_setup_entry(
                 runtime["connection_adapter"],
                 runtime["display_coordinator"],
                 qwen_bridge=runtime["qwen_bridge"],
+                control_center=runtime.get("control_center"),
             )
         ]
     )
@@ -100,6 +104,7 @@ class _Turn:
     error: bool = False
     command_started: bool = False
     playback_completed: bool = False
+    playback_completed_mono: float | None = None
     interrupted: bool = False
     confirmed: bool = False
     prompt_before_command: bool = False
@@ -138,10 +143,25 @@ class AudioSessionCoordinator:
         self._timers: dict[str, Callable[[], None]] = {}
         self._followup = False
         self._qwen_followup_parent: str | None = None
+        self._followup_parent_turn_id: str | None = None
         self._closing: asyncio.Future | None = None
         self._event_turn: _Turn | None = None
         self._prompt_generation: str | None = None
         self._prompt_tasks: set[asyncio.Task] = set()
+
+    def _observe(self, method: str, turn: _Turn, *args, **kwargs) -> None:
+        """Keep optional observation failures outside the voice lifecycle."""
+        observer = self.entity.control_center
+        if observer is None or not turn.local_mode:
+            return
+        try:
+            if method == "speech_started":
+                kwargs["started_at"] = dt_util.utcnow()
+            if method != "begin_turn" and "mono" not in kwargs:
+                kwargs["mono"] = self.entity.hass.loop.time()
+            getattr(observer, method)(turn.context.id, *args, **kwargs)
+        except Exception:
+            _LOGGER.exception("Tivoo Control Center observation failed: %s", method)
 
     def _show(self, coroutine, name: str) -> None:
         self.entity.hass.async_create_task(coroutine, f"Tivoo display {name}")
@@ -256,6 +276,7 @@ class AudioSessionCoordinator:
             return
         if turn.local_mode:
             if state == "speech_start":
+                self._observe("speech_started", turn)
                 turn.command_started = True
                 self._cancel_timer("command_timeout")
                 self._arm(17, "local_speech_timeout")
@@ -265,6 +286,7 @@ class AudioSessionCoordinator:
                     state=DisplayState.ACTIVE_LISTENING, preset="standby",
                 )
             else:
+                self._observe("speech_ended", turn)
                 # Keep the upload deadline until the consumer actually drains.
                 self.display.update_voice(
                     turn.context.id, clear=(DisplayState.ACTIVE_LISTENING,)
@@ -295,6 +317,9 @@ class AudioSessionCoordinator:
         parent_session_id: str | None = None,
     ) -> None:
         self._clear_timers()
+        is_followup = self._followup or (local_mode and parent_session_id is not None)
+        parent_turn_id = self._followup_parent_turn_id if is_followup else None
+        self._followup_parent_turn_id = None
         self._followup = False
         session_id = self._session_id
         assert session_id is not None
@@ -322,7 +347,13 @@ class AudioSessionCoordinator:
             qwen_parent_session_id=parent_session_id,
         )
         previous = self._turn
+        if previous is not None:
+            self._observe("terminate", previous, "interrupted")
         self._turn = turn
+        self._observe(
+            "begin_turn", turn, session_id,
+            parent_turn_id=parent_turn_id, is_followup=is_followup,
+        )
         self.display.begin_generation(
             turn.context.id, reply_active=not local_mode, wake=local_mode and confirmed,
             mood_during_speech=local_mode,
@@ -625,6 +656,14 @@ class AudioSessionCoordinator:
                             local_route = await self._async_route_local_transcript(
                                 turn
                             )
+                            # The route may have awaited while its turn was retired.
+                            if self._turn is turn and not turn.error:
+                                self._observe(
+                                    "local_route_finished", turn,
+                                    handled=local_route.handled,
+                                    response_kind=local_route.response_type or "sentence",
+                                    speech=local_route.speech,
+                                )
                             if local_route.handled:
                                 if (
                                     turn.qwen_parent_session_id
@@ -692,6 +731,17 @@ class AudioSessionCoordinator:
                 return
             if self._response_playback_id(turn) is not None and not turn.playback_completed:
                 return
+            if turn.error or turn.tts.send_failed:
+                self._observe(
+                    "terminate", turn, "failed",
+                    failure={"category": "pipeline", "summary": "pipeline_failed"},
+                )
+            elif turn.playback_completed_mono is not None:
+                # Qwen may finish its protocol checks after physical playback.
+                # Use the real device completion boundary, not this later return.
+                self._observe(
+                    "playback_state", turn, "completed", mono=turn.playback_completed_mono
+                )
             turn.response_finished = True
             self.display.end_generation(turn.context.id)
             self.entity.tts_response_finished()
@@ -967,6 +1017,7 @@ class AudioSessionCoordinator:
                         and text.strip()
                     ):
                         turn.valid_stt = True
+                        self._observe("stt_final", turn, text.strip())
                         if turn.local_mode:
                             turn.transcript = text.strip()
                         if turn.local_mode:
@@ -1022,6 +1073,22 @@ class AudioSessionCoordinator:
             return
         if turn.local_mode and turn.playback_terminal:
             return
+        if state == "completed" and turn.error:
+            self._observe(
+                "terminate", turn, "failed",
+                failure={"category": "pipeline", "summary": "pipeline_failed"},
+            )
+        elif state == "completed":
+            if self.entity.control_center is not None and turn.local_mode:
+                turn.playback_completed_mono = self.entity.hass.loop.time()
+        elif state == "playing":
+            self._observe("playback_state", turn, state)
+        elif state in {"stopped", "interrupted", "failed"}:
+            self._observe(
+                "terminate", turn,
+                {"stopped": "cancelled", "interrupted": "interrupted", "failed": "failed"}[state],
+                failure={"category": "playback", "summary": state},
+            )
         if turn.local_mode and state in {"completed", "stopped", "interrupted", "failed"}:
             turn.playback_terminal = True
             if state == "completed":
@@ -1065,6 +1132,9 @@ class AudioSessionCoordinator:
             self._stop_watcher(self._turn)
         self.entity.tts_response_finished()
         self._followup = True
+        self._followup_parent_turn_id = (
+            self._turn.context.id if self._turn is not None else None
+        )
         if self._turn is not None:
             self._show(
                 self.display.async_enter_followup(self._turn.context.id),
@@ -1085,6 +1155,22 @@ class AudioSessionCoordinator:
         self._cancel_prompt()
         self._clear_timers()
         turn, self._turn = self._turn, None
+        self._followup_parent_turn_id = (
+            turn.context.id if turn is not None and reason == "followup" else None
+        )
+        if turn is not None:
+            status = "failed"
+            if reason in {"superseded", "interrupted", "barge_in"}:
+                status = "interrupted"
+            elif reason in {
+                "ha_unload", "shutdown", "cancelled", "stopped",
+                "conversation_complete", "followup", "followup_timeout", "wake_intercepted",
+            }:
+                status = "cancelled"
+            self._observe(
+                "terminate", turn, status,
+                failure={"category": "lifecycle", "summary": reason} if status == "failed" else None,
+            )
         if (
             turn is not None
             and turn.tts.playback_id is not None
@@ -1171,6 +1257,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         display: ExpressionCoordinator,
         *,
         qwen_bridge: QwenRealtimeBridge | None = None,
+        control_center: ControlCenterObserver | None = None,
     ) -> None:
         self._attr_unique_id = entry_id
         self._attr_tts_options = {
@@ -1180,6 +1267,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         }
         self.adapter = adapter
         self.qwen_bridge = qwen_bridge
+        self.control_center = control_center
         self.display = display
         self.prompt_player: PromptSoundPlayer | None = None
         self.coordinator = AudioSessionCoordinator(self, ingress, display)
