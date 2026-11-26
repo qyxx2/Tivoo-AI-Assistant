@@ -192,6 +192,7 @@ class TurnHistoryStore:
         source: str | None = None,
         since: datetime | None = None,
         search: str | None = None,
+        kind: str | None = None,
     ) -> list[TurnSummary]:
         limit = max(0, min(limit, 100))
         if limit == 0:
@@ -209,13 +210,14 @@ class TurnHistoryStore:
                     source,
                     since,
                     search,
+                    kind,
                 )
             except Exception:
                 _LOGGER.warning("Control Center history query failed", exc_info=True)
                 return []
 
     def _query(
-        self, today, recent, limit, before, route, result, source, since, search
+        self, today, recent, limit, before, route, result, source, since, search, kind
     ):
         memory_ids = {row.turn_id for row in recent}
 
@@ -235,6 +237,10 @@ class TurnHistoryStore:
         needle = search.casefold() if search else None
 
         def matches(row):
+            if kind == "tool" and not row.tools:
+                return False
+            if kind == "error" and row.status == "success":
+                return False
             if cursor is not None and _key(row) >= cursor:
                 return False
             if route is not None and row.route != route:
@@ -265,6 +271,26 @@ class TurnHistoryStore:
             )
 
         return nlargest(limit, (row for row in records() if matches(row)), key=_key)
+
+    async def async_get(self, turn_id: str) -> TurnSummary | None:
+        """Read a retained turn, including one outside the bounded memory index."""
+        async with self._lock:
+            for row in self.recent():
+                if row.turn_id == turn_id:
+                    return row
+            today = self._day(dt_util.utcnow())
+            try:
+                return await self._hass.async_add_executor_job(
+                    self._get, turn_id, today
+                )
+            except Exception:
+                _LOGGER.warning("Control Center history detail failed", exc_info=True)
+                return None
+
+    def _get(self, turn_id: str, today: date) -> TurnSummary | None:
+        return next(
+            (row for row, _ in self._rows(today) if row.turn_id == turn_id), None
+        )
 
     async def async_cleanup_if_due(self, now: datetime) -> None:
         async with self._lock:

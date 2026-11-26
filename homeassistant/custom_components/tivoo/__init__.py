@@ -19,6 +19,8 @@ from .const import (
     DOMAIN,
 )
 from .control_center import ControlCenterRuntime
+from .control_center.panel import async_setup_panel, async_unload_panel
+from .control_center.websocket import async_register_commands
 from .diagnostics import TYPE_MIC_CAPTURE_STOP
 from .display_state import ExpressionCoordinator
 from .qwen_realtime import QwenRealtimeBridge, TivooQwenPcmView
@@ -114,6 +116,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # The runtime may load before 7777 becomes available. Keep desired
         # and retry it on a validated SPP reconnect or a later command.
         _LOGGER.debug("Tivoo initial idle is pending transport: %s", err)
+    async_register_commands(hass)
+    await async_setup_panel(hass)
     register_services(hass, runtime)
     return True
 
@@ -134,6 +138,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await runtime["connection_adapter"].async_stop()
             await runtime["control_center"].async_close()
 
+    async_unload_panel(hass)
     unregister_services(hass)
     if domain_data is not None:
         domain_data.pop(entry.entry_id, None)
