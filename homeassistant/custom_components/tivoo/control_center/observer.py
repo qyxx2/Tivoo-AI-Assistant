@@ -1,0 +1,239 @@
+"""O(1) lifecycle markers; no HA calls, I/O, audio data or business decisions."""
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from math import isfinite
+
+from .models import ConversationEvent, ResponseKind, Route, TurnStatus, TurnSummary
+
+_MARK_ORDER = {
+    "speech_start": 0,
+    "speech_end": 1,
+    "stt_final": 2,
+    "local_route": 3,
+    "playing": 4,
+    "completed": 5,
+}
+
+
+@dataclass(slots=True)
+class _Draft:
+    turn_id: str
+    session_id: str
+    parent_turn_id: str | None
+    is_followup: bool
+    started_at: datetime | None = None
+    marks: dict[str, float] = field(default_factory=dict)
+    route: Route = "unresolved"
+    response_kind: ResponseKind = "none"
+    user_text: str = ""
+    assistant_text: str | None = None
+    events: list[ConversationEvent] = field(default_factory=list)
+    failure: dict[str, str] | None = None
+
+    def mark(self, name: str, mono: float) -> bool:
+        """First valid observation wins; reject nonfinite or reversed clocks."""
+        if name in self.marks or not isfinite(mono):
+            return False
+        if self.marks and mono < next(reversed(self.marks.values())):
+            return False
+        if self.marks and _MARK_ORDER[name] < _MARK_ORDER[next(reversed(self.marks))]:
+            return False
+        self.marks[name] = mono
+        return True
+
+    def event(self, *, mono: float, kind, source, text: str, result=None) -> None:
+        start = self.marks.get("speech_start")
+        self.events.append(
+            ConversationEvent(
+                offset_ms=round((mono - start) * 1000) if start is not None else None,
+                kind=kind,
+                source=source,
+                text=text,
+                result=result,
+            )
+        )
+
+
+def _failure(value: dict | None) -> dict[str, str] | None:
+    """Keep only the caller's brief reason, never provider payloads or tokens."""
+    if value is None:
+        return None
+    category = value.get("category")
+    summary = value.get("summary")
+    return {
+        "category": category[:64] if isinstance(category, str) else "unknown",
+        "summary": summary[:256] if isinstance(summary, str) else "",
+    }
+
+
+class ControlCenterObserver:
+    """Observe already-correlated turn events and return one frozen terminal.
+
+    Callers validate session/generation/response/playback identity before calling;
+    this core additionally isolates drafts by Context id and ignores retired ids.
+    It never reads a clock: every time comes from the same caller-owned clock.
+    """
+
+    def __init__(self) -> None:
+        self._active: dict[str, _Draft] = {}
+
+    def begin_turn(
+        self,
+        turn_id: str,
+        session_id: str,
+        *,
+        parent_turn_id: str | None,
+        is_followup: bool,
+    ) -> None:
+        if turn_id not in self._active:
+            self._active[turn_id] = _Draft(
+                turn_id,
+                session_id,
+                parent_turn_id if is_followup else None,
+                is_followup,
+            )
+
+    def active(self, turn_id: str) -> bool:
+        return turn_id in self._active
+
+    def speech_started(
+        self, turn_id: str, *, mono: float, started_at: datetime
+    ) -> None:
+        draft = self._active.get(turn_id)
+        if draft is None or started_at.utcoffset() is None:
+            return
+        if draft.mark("speech_start", mono):
+            draft.started_at = started_at.astimezone(UTC)
+
+    def speech_ended(self, turn_id: str, *, mono: float) -> None:
+        if (draft := self._active.get(turn_id)) is not None:
+            draft.mark("speech_end", mono)
+
+    def stt_final(self, turn_id: str, text: str, *, mono: float) -> None:
+        draft = self._active.get(turn_id)
+        if draft is None or not text.strip() or not draft.mark("stt_final", mono):
+            return
+        draft.user_text = text
+        draft.event(mono=mono, kind="user", source="sherpa", text=text)
+
+    def local_route_finished(
+        self,
+        turn_id: str,
+        *,
+        handled: bool,
+        response_kind: str,
+        speech: str | None,
+        mono: float,
+    ) -> None:
+        draft = self._active.get(turn_id)
+        if draft is None or not draft.mark("local_route", mono):
+            return
+        if not handled:
+            draft.route = "qwen"
+            draft.response_kind = "conversation"
+            draft.event(
+                mono=mono, kind="local", source="local", text="未匹配，交给 Qwen"
+            )
+            return
+        draft.route = "local"
+        draft.response_kind = {
+            "action_done": "action",
+            "partial_action_done": "action",
+            "query_answer": "query",
+            "sentence": "sentence",
+        }.get(response_kind, "none")
+        if response_kind in {"partial_action_done", "error"}:
+            text = "部分完成" if response_kind == "partial_action_done" else "操作失败"
+            result = "partial" if response_kind == "partial_action_done" else "failed"
+            draft.failure = {"category": "local", "summary": text}
+        elif response_kind == "action_done":
+            text, result = "已完成", "success"
+        else:
+            text, result = speech, None
+            draft.assistant_text = speech
+        if text:
+            draft.event(
+                mono=mono, kind="local", source="local", text=text, result=result
+            )
+
+    def playback_state(
+        self, turn_id: str, state: str, *, mono: float
+    ) -> TurnSummary | None:
+        """Accept matching playback only; business failure uses explicit terminate."""
+        draft = self._active.get(turn_id)
+        if draft is None:
+            return None
+        if state == "playing":
+            draft.mark("playing", mono)
+        elif (
+            state == "completed"
+            and draft.user_text
+            and draft.route != "unresolved"
+            and draft.mark("completed", mono)
+        ):
+            return self._freeze(draft, "failed" if draft.failure else "success", mono)
+        return None
+
+    def terminate(
+        self,
+        turn_id: str,
+        status: str,
+        *,
+        mono: float,
+        failure: dict | None = None,
+    ) -> TurnSummary | None:
+        """Record an explicit failed/cancelled/interrupted business terminal."""
+        draft = self._active.get(turn_id)
+        if draft is None:
+            return None
+        if status not in {"failed", "cancelled", "interrupted"}:
+            raise ValueError("terminate requires failed, cancelled or interrupted")
+        if failure is not None:
+            draft.failure = _failure(failure)
+        return self._freeze(draft, status, mono)
+
+    def _freeze(self, draft: _Draft, status: TurnStatus, mono: float) -> TurnSummary:
+        marks = draft.marks
+        start = marks.get("speech_start")
+        valid_end = isfinite(mono) and (
+            not marks or mono >= next(reversed(marks.values()))
+        )
+        total = (
+            round((mono - start) * 1000) if start is not None and valid_end else None
+        )
+        prepare = "qwen_prepare_ms" if draft.route == "qwen" else "response_prepare_ms"
+        boundaries = (
+            ("speech_capture_ms", "speech_start", "speech_end"),
+            ("stt_finalize_ms", "speech_end", "stt_final"),
+            ("local_route_ms", "stt_final", "local_route"),
+            (prepare, "local_route", "playing"),
+            ("playback_ms", "playing", "completed"),
+        )
+        segments = {
+            name: round((marks[end] - marks[begin]) * 1000)
+            for name, begin, end in boundaries
+            if begin in marks and end in marks
+        }
+        summary = TurnSummary(
+            turn_id=draft.turn_id,
+            session_id=draft.session_id,
+            parent_turn_id=draft.parent_turn_id,
+            is_followup=draft.is_followup,
+            started_at=draft.started_at,
+            route=draft.route,
+            response_kind=draft.response_kind,
+            status=status,
+            user_text=draft.user_text,
+            assistant_text=draft.assistant_text,
+            total_ms=total,
+            segments=segments,
+            milestones={
+                "breakdown_partial": total is None or len(segments) != len(boundaries)
+            },
+            events=tuple(draft.events),
+            tools=(),
+            failure=draft.failure,
+        )
+        del self._active[draft.turn_id]
+        return summary
