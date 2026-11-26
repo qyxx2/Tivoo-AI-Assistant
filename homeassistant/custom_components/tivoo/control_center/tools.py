@@ -137,3 +137,107 @@ class LocalToolCall:
             targets=tuple(key[1] for key in self.target_keys),
             result_summary=details[:_MAX_TEXT] or "已调用",
         )
+
+
+def _duration(value) -> int | None:
+    """Accept finite nonnegative numeric evidence, excluding bools/strings."""
+    if type(value) in (int, float) and isfinite(value) and value >= 0:
+        return round(value)
+    return None
+
+
+@dataclass(slots=True)
+class QwenToolCall:
+    """One callId lifecycle; retain only allowlisted display facts, never payloads."""
+
+    call_id: str
+    name: str = "unknown"
+    args: dict = field(default_factory=dict)
+    started: float | None = None
+    ended: float | None = None
+    terminal: str | None = None
+    duration: int | None = None
+    summary: str | None = None
+
+    def update(self, event: Mapping, mono: float) -> None:
+        if self.terminal is not None:
+            return
+        name = event.get("name")
+        if isinstance(name, str) and name:
+            self.name = name[:_MAX_TEXT]
+        args = event.get("args")
+        if isinstance(args, Mapping):
+            for key in (
+                "name",
+                "entity_id",
+                "device_id",
+                "area_id",
+                "floor_id",
+                "value",
+                "volume",
+            ):
+                value = args.get(key)
+                if isinstance(value, str) and value:
+                    self.args[key] = value[:128]
+                elif key in _TARGET_KEYS and isinstance(value, (tuple, list)):
+                    self.args[key] = tuple(
+                        item[:128]
+                        for item in value[:_MAX_TARGETS]
+                        if isinstance(item, str) and item
+                    )
+                elif type(value) in (int, float, bool) and isfinite(value):
+                    self.args[key] = value
+        status = event["status"]
+        if status in {"received", "running"}:
+            if self.started is None:
+                self.started = mono
+            return
+        self.terminal = status
+        self.ended = mono
+        self.duration = _duration(event.get("durationMs"))
+        if self.duration is None and self.started is not None and mono >= self.started:
+            self.duration = round((mono - self.started) * 1000)
+        # Successful MCP results may be huge. Failures get a short scalar
+        # explanation only; nested content/JSON is never copied or serialized.
+        if status == "failed":
+            result = event.get("result")
+            if isinstance(result, Mapping):
+                result = result.get("message") or result.get("error")
+            if isinstance(result, str):
+                self.summary = result[:_MAX_TEXT]
+
+    def record(self) -> ToolRecord:
+        targets = []
+        for key in _TARGET_KEYS:
+            raw = self.args.get(key, ())
+            values = (raw,) if isinstance(raw, str) else raw
+            if isinstance(values, (tuple, list)):
+                targets.extend(values[: _MAX_TARGETS - len(targets)])
+        label = self.args.get("name")
+        labels = (label,) if isinstance(label, str) and label else targets
+        # Only exact known names have semantics; unknown names remain visible.
+        verb = {
+            "mcp__homeassistant__HassTurnOn": "打开",
+            "mcp__homeassistant__HassTurnOff": "关闭",
+            "HassTurnOn": "打开",
+            "HassTurnOff": "关闭",
+        }.get(self.name)
+        display = (
+            f"{verb} {', '.join(labels)}"[:_MAX_TEXT] if verb and labels else self.name
+        )
+        if self.name == "SetBrightness":
+            value = self.args.get("value")
+            if type(value) in (int, float) and isfinite(value) and 0 <= value <= 100:
+                display = f"Tivoo 亮度设为 {value}%"
+        return ToolRecord(
+            tool_call_id=f"qwen:{self.call_id}",
+            source="qwen",
+            internal_name=self.name,
+            display_text=display,
+            result={"completed": "success", "failed": "failed"}.get(
+                self.terminal, "unknown"
+            ),
+            targets=tuple(targets),
+            duration_ms=self.duration,
+            result_summary=self.summary,
+        )

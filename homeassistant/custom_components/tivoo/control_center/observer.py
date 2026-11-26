@@ -1,5 +1,6 @@
 """O(1) lifecycle markers; no HA calls, I/O, audio data or business decisions."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from math import isfinite
@@ -12,7 +13,7 @@ from .models import (
     TurnStatus,
     TurnSummary,
 )
-from .tools import LocalToolCall
+from .tools import LocalToolCall, QwenToolCall, _duration
 
 _MARK_ORDER = {
     "speech_start": 0,
@@ -41,6 +42,10 @@ class _Draft:
     local_action_result: str | None = None
     tools: list[ToolRecord] = field(default_factory=list)
     local_calls: list[tuple[LocalToolCall, int]] = field(default_factory=list)
+
+    qwen_calls: dict[str, tuple[QwenToolCall, int, int]] = field(default_factory=dict)
+    milestones: dict[str, int] = field(default_factory=dict)
+    qwen_final: bool = False
 
     def mark(self, name: str, mono: float) -> bool:
         """First valid observation wins; reject nonfinite or reversed clocks."""
@@ -225,6 +230,72 @@ class ControlCenterObserver:
                 result=tool.result,
             )
 
+    def qwen_tool_event(self, turn_id: str, event: Mapping, *, mono: float) -> None:
+        """Aggregate a bridge-validated lifecycle once per callId, in memory only."""
+        draft = self._active.get(turn_id)
+        call_id = event.get("callId")
+        if (
+            draft is None
+            or not isfinite(mono)
+            or event.get("type") != "tool.call"
+            or not isinstance(call_id, str)
+            or not 0 < len(call_id) <= 256
+            or event.get("status") not in {"received", "running", "completed", "failed"}
+        ):
+            return
+        item = draft.qwen_calls.get(call_id)
+        if item is None:
+            call = QwenToolCall(call_id)
+            call.update(event, mono)
+            tool = call.record()
+            event_index, tool_index = len(draft.events), len(draft.tools)
+            draft.qwen_calls[call_id] = (call, event_index, tool_index)
+            draft.tools.append(tool)
+            start = draft.marks.get("speech_start")
+            draft.events.append(
+                ConversationEvent(
+                    offset_ms=round((mono - start) * 1000)
+                    if start is not None
+                    else None,
+                    kind="tool",
+                    source="qwen",
+                    text=tool.display_text,
+                    result=tool.result,
+                    tool_call_id=tool.tool_call_id,
+                )
+            )
+        else:
+            call, event_index, tool_index = item
+            call.update(event, mono)
+            tool = call.record()
+            draft.tools[tool_index] = tool
+            draft.events[event_index] = replace(
+                draft.events[event_index],
+                text=tool.display_text,
+                result=tool.result,
+            )
+
+    def qwen_result(
+        self,
+        turn_id: str,
+        transcript: str,
+        owner_timings: Mapping[str, int],
+        *,
+        mono: float,
+    ) -> None:
+        """Import only the validated final assistant reply and existing owner clock."""
+        draft = self._active.get(turn_id)
+        if draft is None or draft.qwen_final or not isfinite(mono):
+            return
+        draft.qwen_final = True
+        if transcript.strip():
+            draft.assistant_text = transcript
+            draft.event(mono=mono, kind="assistant", source="qwen", text=transcript)
+        for name in ("first_output", "playback_playing", "playback_completed"):
+            value = _duration(owner_timings.get(name))
+            if value is not None:
+                draft.milestones[f"qwen_{name}_ms"] = value
+
     def playback_state(
         self, turn_id: str, state: str, *, mono: float
     ) -> TurnSummary | None:
@@ -283,6 +354,23 @@ class ControlCenterObserver:
             for name, begin, end in boundaries
             if begin in marks and end in marks
         }
+        milestones = dict(draft.milestones)
+        if draft.qwen_calls:
+            calls = [item[0] for item in draft.qwen_calls.values()]
+            milestones["tool_count"] = len(calls)
+            if all(
+                call.started is not None
+                and call.ended is not None
+                and call.ended >= call.started
+                for call in calls
+            ):
+                milestones["tool_span_ms"] = round(
+                    (
+                        max(call.ended for call in calls)
+                        - min(call.started for call in calls)
+                    )
+                    * 1000
+                )
         summary = TurnSummary(
             turn_id=draft.turn_id,
             session_id=draft.session_id,
@@ -297,7 +385,8 @@ class ControlCenterObserver:
             total_ms=total,
             segments=segments,
             milestones={
-                "breakdown_partial": total is None or len(segments) != len(boundaries)
+                **milestones,
+                "breakdown_partial": total is None or len(segments) != len(boundaries),
             },
             events=tuple(draft.events),
             tools=tuple(draft.tools),

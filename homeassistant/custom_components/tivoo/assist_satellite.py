@@ -530,6 +530,7 @@ class AudioSessionCoordinator:
                 return
             if event.get("type") != "tool.call":
                 return
+            self._observe("qwen_tool_event", turn, event)
             if any(
                 status in {"received", "running"} for _, status in owner.tools.values()
             ):
@@ -547,6 +548,9 @@ class AudioSessionCoordinator:
         def on_qwen_result(result: QwenResult) -> None:
             if self._turn is not turn or turn.error:
                 return
+            self._observe(
+                "qwen_result", turn, result.transcript, getattr(owner, "timings", {})
+            )
             turn.continue_conversation = bool(
                 result.followup_eligible
                 and turn.valid_stt
