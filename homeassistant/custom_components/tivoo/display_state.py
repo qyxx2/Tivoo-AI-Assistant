@@ -15,7 +15,18 @@ from .const import MOOD_PRESETS
 
 _LOGGER = logging.getLogger(__name__)
 
-IDLE_PRESETS = ("standby", "smiley", "sleepy", "sun", "fish")
+IDLE_PRESETS = (
+    "standby",
+    "fish",
+    "cat",
+    "ghost",
+    "rainbow",
+    "fire",
+    "ufo",
+    "pong",
+    "eyes",
+    "orbit",
+)
 IDLE_MIN_SECONDS = 30.0
 IDLE_MAX_SECONDS = 90.0
 CANDIDATE_HOLD_SECONDS = 0.7

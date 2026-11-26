@@ -37,6 +37,7 @@ def test_only_existing_read_commands_and_direct_services(source):
     services = set(re.findall(r'data-service="([a-z_]+)"', source))
     assert services == {
         "set_volume",
+        "set_audio_source",
         "set_brightness",
         "set_screen_power",
         "set_expression",
@@ -198,6 +199,7 @@ const services = [];
 panel._hass.callService = async (...args) => services.push(args);
 for (const [name, values, key, expected] of [
   ["set_volume", { volume: "31" }, "volume", 31],
+  ["set_audio_source", { value: "linein" }, "value", "linein"],
   ["set_brightness", { value: "42" }, "value", 42],
   ["set_screen_power", { value: "false" }, "value", false],
   ["set_expression", { name: "happy", duration: "5" }, "duration", 5],

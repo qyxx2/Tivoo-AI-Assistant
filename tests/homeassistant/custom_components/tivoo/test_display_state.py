@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from custom_components.tivoo.commands import TivooCommand
 from custom_components.tivoo.display_state import (
+    IDLE_PRESETS,
     DisplayState,
     ExpressionCoordinator,
     ScreenPowerGate,
@@ -243,10 +244,23 @@ async def test_same_state_ttl_replacement_is_not_cleared_by_older_expiry():
     await coordinator.async_shutdown()
 
 
+@pytest.mark.parametrize("name", IDLE_PRESETS)
+def test_idle_pool_contains_valid_multiframe_animations(name):
+    command = build_expression_command(name)
+    frames = command.data["frames"]
+    delays = command.data["delays"]
+
+    assert len(frames) > 1
+    assert len(frames) == len(delays)
+    assert all(len(frame) == 16 for frame in frames)
+    assert all(len(row) == 16 for frame in frames for row in frame)
+    assert all(delay > 0 for delay in delays)
+
+
 async def test_idle_rotates_using_existing_pool_and_interval(monkeypatch):
     import custom_components.tivoo.display_state as module
 
-    names = iter(("standby", "fish", "sun"))
+    names = iter(("standby", "ufo", "pong"))
     intervals = []
     monkeypatch.setattr(module.random, "choice", lambda choices: next(names))
 
@@ -260,7 +274,7 @@ async def test_idle_rotates_using_existing_pool_and_interval(monkeypatch):
     coordinator = ExpressionCoordinator(adapter)
     await coordinator.async_start()
     await asyncio.sleep(0.04)
-    assert display_names(adapter)[:3] == ["standby", "fish", "sun"]
+    assert display_names(adapter)[:3] == ["standby", "ufo", "pong"]
     assert intervals and all(t == (30.0, 90.0) for t in intervals)
     await coordinator.async_shutdown()
 
@@ -356,13 +370,7 @@ async def test_temporary_wake_facade_forces_redraw_and_returns_off():
     await coordinator.async_acquire_screen_off("night")
     await coordinator.async_temporary_wake("alert", 0.02)
     assert adapter.powers == [False, True]
-    assert adapter.displays[-1].data["name"] in {
-        "standby",
-        "smiley",
-        "sleepy",
-        "sun",
-        "fish",
-    }
+    assert adapter.displays[-1].data["name"] in IDLE_PRESETS
     await asyncio.sleep(0.05)
     assert adapter.powers == [False, True, False]
     await coordinator.async_shutdown()

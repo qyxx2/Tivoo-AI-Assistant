@@ -1511,6 +1511,156 @@ def notify():
 
 
 # =============================================
+#  Idle animations
+# =============================================
+
+def ufo():
+    """Tiny UFO drifting while its tractor beam pulses."""
+    BG = (0, 0, 14)
+    STAR = (120, 160, 255)
+    STAR_HI = (240, 250, 255)
+    GLASS = (80, 220, 255)
+    BODY = (190, 205, 230)
+    EDGE = (120, 80, 220)
+    LIGHT = (255, 210, 40)
+    BEAM = (70, 220, 150)
+
+    frames = []
+    offsets = (3, 4, 4, 3, 2, 2)
+    beam_levels = (0, 1, 2, 2, 1, 0)
+    stars = ((1, 2), (13, 2), (11, 9), (3, 11))
+    for phase, (x0, beam) in enumerate(zip(offsets, beam_levels)):
+        f = [[BG] * 16 for _ in range(16)]
+        for index, (x, y) in enumerate(stars):
+            f[y][x] = STAR_HI if (phase + index) % 3 == 0 else STAR
+
+        f[4][x0 + 3] = GLASS
+        f[4][x0 + 4] = GLASS
+        for x in range(x0 + 2, x0 + 6):
+            f[5][x] = GLASS
+        for x in range(x0 + 1, x0 + 7):
+            f[6][x] = BODY
+        for x in range(x0, x0 + 8):
+            f[7][x] = EDGE
+        f[7][x0 + 1] = LIGHT
+        f[7][x0 + 4] = LIGHT
+        f[7][x0 + 6] = LIGHT
+
+        if beam:
+            center = x0 + 4
+            for y in range(8, 9 + beam * 3):
+                half = min(3, (y - 8) // 2 + 1)
+                for x in range(center - half, center + half + 1):
+                    if 0 <= x < 16 and y < 16:
+                        f[y][x] = BEAM
+        frames.append(f)
+    return frames, [320] * len(frames)
+
+
+def pong():
+    """Miniature looping Pong match."""
+    BG = (0, 0, 0)
+    LINE = (55, 65, 85)
+    WHITE = (235, 240, 255)
+    BALL = (255, 190, 40)
+
+    path = ((3, 4), (5, 5), (7, 6), (9, 7), (11, 8),
+            (13, 9), (11, 10), (9, 9), (7, 8), (5, 6))
+    frames = []
+    for phase, (bx, by) in enumerate(path):
+        f = [[BG] * 16 for _ in range(16)]
+        for y in range(1, 15, 2):
+            f[y][7] = LINE
+            f[y][8] = LINE
+
+        left_y = 4 + (phase // 3) % 3
+        right_y = 7 + ((phase + 1) // 3) % 3
+        for y in range(left_y, min(15, left_y + 4)):
+            f[y][1] = WHITE
+        for y in range(right_y, min(15, right_y + 4)):
+            f[y][14] = WHITE
+        f[by][bx] = BALL
+        if bx + 1 < 15:
+            f[by][bx + 1] = BALL
+        frames.append(f)
+    return frames, [180] * len(frames)
+
+
+def watching_eyes():
+    """Pair of eyes that glance around and blink."""
+    BG = (5, 8, 18)
+    WHITE = (235, 245, 255)
+    IRIS = (80, 190, 255)
+    PUPIL = (0, 0, 0)
+    BROW = (80, 95, 125)
+
+    directions = (-1, 0, 1, 0, None, 0)
+    frames = []
+    for direction in directions:
+        f = [[BG] * 16 for _ in range(16)]
+        if direction is None:
+            for x in range(2, 7):
+                f[7][x] = WHITE
+            for x in range(9, 14):
+                f[7][x] = WHITE
+        else:
+            for x0 in (2, 9):
+                for y in range(5, 10):
+                    for x in range(x0, x0 + 5):
+                        f[y][x] = WHITE
+                px = x0 + 2 + direction
+                f[6][px] = IRIS
+                f[7][px] = PUPIL
+                f[8][px] = IRIS
+            f[4][3] = BROW
+            f[4][4] = BROW
+            f[4][11] = BROW
+            f[4][12] = BROW
+        frames.append(f)
+    return frames, [650, 450, 650, 450, 160, 900]
+
+
+def orbit():
+    """Two tiny planets orbit a pulsing center star."""
+    BG = (0, 4, 18)
+    RING = (35, 55, 90)
+    SUN = (255, 210, 60)
+    SUN_HI = (255, 245, 180)
+    PLANET_A = (70, 190, 255)
+    PLANET_B = (255, 90, 150)
+    TRAIL = (70, 70, 110)
+
+    outer = ((7, 1), (11, 3), (13, 7), (11, 11),
+             (7, 13), (3, 11), (1, 7), (3, 3))
+    inner = ((10, 7), (9, 9), (7, 10), (5, 9),
+             (4, 7), (5, 5), (7, 4), (9, 5))
+    frames = []
+    for phase in range(8):
+        f = [[BG] * 16 for _ in range(16)]
+        for x, y in outer:
+            f[y][x] = RING
+        for x, y in inner:
+            f[y][x] = RING
+
+        ax, ay = outer[phase]
+        bx, by = inner[(phase + 4) % 8]
+        pax, pay = outer[(phase - 1) % 8]
+        pbx, pby = inner[(phase + 3) % 8]
+        f[pay][pax] = TRAIL
+        f[pby][pbx] = TRAIL
+        _circle(ax, ay, 1.2, f, PLANET_A)
+        _circle(bx, by, 1.0, f, PLANET_B)
+
+        center = SUN_HI if phase % 2 == 0 else SUN
+        f[7][7] = center
+        f[7][8] = center
+        f[8][7] = center
+        f[8][8] = center
+        frames.append(f)
+    return frames, [260] * len(frames)
+
+
+# =============================================
 #  Registry
 # =============================================
 
@@ -1544,6 +1694,11 @@ PRESETS = {
     # Test
     "gradient": ("Color cycle", gradient),
     "rainbow": ("Rainbow arc", rainbow),
+    # Idle / ambient
+    "ufo": ("UFO tractor beam", ufo),
+    "pong": ("Mini Pong", pong),
+    "eyes": ("Watching eyes", watching_eyes),
+    "orbit": ("Orbiting planets", orbit),
     # Workflow
     "error": ("Warning flash", error),
     "success": ("Checkmark + stars", success),
