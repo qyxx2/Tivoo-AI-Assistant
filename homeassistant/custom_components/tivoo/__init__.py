@@ -4,8 +4,8 @@ import json
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_CALL_SERVICE, Platform
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .audio_resource import create_pipeline_event_callback
@@ -75,6 +75,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             CONF_TIVOO_BLUETOOTH_MAC, DEFAULT_TIVOO_BLUETOOTH_MAC
         ),
     }
+
+    @callback
+    def observe_service_call(event) -> None:
+        observer = runtime["control_center"]
+        try:
+            if observer.active(event.context.id):
+                observer.record_service_call(
+                    event.context.id,
+                    event.data["domain"],
+                    event.data["service"],
+                    event.data["service_data"],
+                    mono=hass.loop.time(),
+                )
+        except Exception:
+            _LOGGER.exception("Tivoo Control Center service observation failed")
+
+    entry.async_on_unload(
+        hass.bus.async_listen(EVENT_CALL_SERVICE, observe_service_call)
+    )
     display = ExpressionCoordinator(
         _RuntimeDisplayAdapter(runtime), spp_connected=not bool(adapter.host)
     )

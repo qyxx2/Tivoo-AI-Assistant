@@ -448,6 +448,7 @@ class AudioSessionCoordinator:
                     self.entity.hass, user_input, chat_log
                 )
                 if intent_response is not None:
+                    self._observe("apply_local_intent_result", turn, intent_response)
                     speech = intent_response.speech.get("plain", {}).get(
                         "speech", ""
                     )

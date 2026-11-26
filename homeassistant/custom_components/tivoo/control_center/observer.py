@@ -1,10 +1,18 @@
 """O(1) lifecycle markers; no HA calls, I/O, audio data or business decisions."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from math import isfinite
 
-from .models import ConversationEvent, ResponseKind, Route, TurnStatus, TurnSummary
+from .models import (
+    ConversationEvent,
+    ResponseKind,
+    Route,
+    ToolRecord,
+    TurnStatus,
+    TurnSummary,
+)
+from .tools import LocalToolCall
 
 _MARK_ORDER = {
     "speech_start": 0,
@@ -30,6 +38,9 @@ class _Draft:
     assistant_text: str | None = None
     events: list[ConversationEvent] = field(default_factory=list)
     failure: dict[str, str] | None = None
+    local_action_result: str | None = None
+    tools: list[ToolRecord] = field(default_factory=list)
+    local_calls: list[tuple[LocalToolCall, int]] = field(default_factory=list)
 
     def mark(self, name: str, mono: float) -> bool:
         """First valid observation wins; reject nonfinite or reversed clocks."""
@@ -137,6 +148,8 @@ class ControlCenterObserver:
             )
             return
         draft.route = "local"
+        if response_kind == "action_done" and draft.local_action_result is not None:
+            response_kind = draft.local_action_result
         draft.response_kind = {
             "action_done": "action",
             "partial_action_done": "action",
@@ -155,6 +168,61 @@ class ControlCenterObserver:
         if text:
             draft.event(
                 mono=mono, kind="local", source="local", text=text, result=result
+            )
+
+    def record_service_call(
+        self,
+        turn_id: str,
+        domain: str,
+        service: str,
+        service_data: dict,
+        *,
+        mono: float,
+    ) -> None:
+        """Record an exact-Context service start without inventing a terminal."""
+        draft = self._active.get(turn_id)
+        if draft is None or not isfinite(mono):
+            return
+        call = LocalToolCall.capture(domain, service, service_data)
+        tool = call.record(f"local:{len(draft.tools) + 1}")
+        start = draft.marks.get("speech_start")
+        draft.local_calls.append((call, len(draft.events)))
+        draft.tools.append(tool)
+        draft.events.append(
+            ConversationEvent(
+                offset_ms=round((mono - start) * 1000) if start is not None else None,
+                kind="tool",
+                source="local",
+                text=tool.display_text,
+                result=tool.result,
+                tool_call_id=tool.tool_call_id,
+            )
+        )
+
+    def apply_local_intent_result(
+        self, turn_id: str, intent_response, *, mono: float
+    ) -> None:
+        """Use actual typed target results; HA success is not a physical readback."""
+        draft = self._active.get(turn_id)
+        if draft is None or not isfinite(mono):
+            return
+        # Current Core uses ACTION_DONE even with failed targets; preserve the
+        # same partial/failure observation as legacy partial_action_done.
+        if (
+            intent_response.response_type.value
+            in {"action_done", "partial_action_done"}
+            and intent_response.failed_results
+        ):
+            draft.local_action_result = (
+                "partial_action_done" if intent_response.success_results else "error"
+            )
+        for index, (call, event_index) in enumerate(draft.local_calls):
+            tool = call.record(draft.tools[index].tool_call_id, intent_response)
+            draft.tools[index] = tool
+            draft.events[event_index] = replace(
+                draft.events[event_index],
+                text=tool.display_text,
+                result=tool.result,
             )
 
     def playback_state(
@@ -232,7 +300,7 @@ class ControlCenterObserver:
                 "breakdown_partial": total is None or len(segments) != len(boundaries)
             },
             events=tuple(draft.events),
-            tools=(),
+            tools=tuple(draft.tools),
             failure=draft.failure,
         )
         del self._active[draft.turn_id]
