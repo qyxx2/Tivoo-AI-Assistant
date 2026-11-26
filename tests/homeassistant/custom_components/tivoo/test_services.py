@@ -1,5 +1,7 @@
 """Tests for Tivoo service schemas and semantic command dispatch."""
 
+import asyncio
+
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from probatio.error import MultipleInvalid
@@ -196,6 +198,53 @@ async def test_b4_set_mood_requires_active_generation(hass, enable_custom_integr
             DOMAIN, "set_mood", {"name": "happy"}, blocking=True
         )
     assert adapter.commands == []
+
+
+async def test_show_text_returns_to_idle_after_one_scroll(
+    hass, enable_custom_integrations, monkeypatch
+):
+    import custom_components.tivoo.services as services
+
+    frame = [[(0, 0, 0) for _ in range(16)] for _ in range(16)]
+    monkeypatch.setattr(
+        services, "gen_text_frames", lambda *args, **kwargs: ([frame], [20])
+    )
+    _, runtime = await _loaded_entry(hass)
+    adapter = MemoryCommandAdapter()
+    runtime["command_adapter"] = adapter
+    coordinator = runtime["display_coordinator"]
+
+    await hass.services.async_call(DOMAIN, "show_text", {"value": "Hi"}, blocking=True)
+    assert coordinator.desired_state.value == "explicit_content"
+
+    await asyncio.sleep(0.05)
+    await hass.async_block_till_done()
+
+    assert coordinator.desired_state.value == "idle"
+    assert adapter.commands[-1].name == "set_expression"
+
+
+async def test_set_expression_optional_duration_returns_to_idle(
+    hass, enable_custom_integrations
+):
+    _, runtime = await _loaded_entry(hass)
+    adapter = MemoryCommandAdapter()
+    runtime["command_adapter"] = adapter
+    coordinator = runtime["display_coordinator"]
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_expression",
+        {"name": "happy", "duration": 0.02},
+        blocking=True,
+    )
+    assert coordinator.desired_state.value == "explicit_content"
+    assert coordinator.desired_command.data["name"] == "happy"
+
+    await asyncio.sleep(0.05)
+    await hass.async_block_till_done()
+
+    assert coordinator.desired_state.value == "idle"
 
 
 async def test_b1_replayable_service_is_gated_and_restored(

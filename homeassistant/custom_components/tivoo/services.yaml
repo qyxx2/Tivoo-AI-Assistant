@@ -28,6 +28,17 @@ set_expression:
       required: true
       selector:
         text:
+    duration:
+      name: Duration
+      description: Optional display duration in seconds. Omit to keep the expression visible until replaced.
+      required: false
+      selector:
+        number:
+          min: 0.01
+          max: 60
+          step: 0.01
+          mode: box
+          unit_of_measurement: s
 
 set_mood:
   name: Set mood

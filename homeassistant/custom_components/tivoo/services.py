@@ -16,6 +16,7 @@ from .const import (
     ATTR_COLOR,
     ATTR_CONDITION,
     ATTR_COUNTDOWN,
+    ATTR_DURATION,
     ATTR_EFFECT,
     ATTR_FILE,
     ATTR_FONT,
@@ -232,7 +233,7 @@ def register_services(hass: HomeAssistant, runtime: dict) -> None:
     async def async_set_expression(call: ServiceCall) -> None:
         name = call.data[ATTR_NAME]
         await runtime["display_coordinator"].async_set_explicit(
-            build_expression_command(name)
+            build_expression_command(name), ttl=call.data.get(ATTR_DURATION)
         )
 
     async def async_show_text(call: ServiceCall) -> None:
@@ -263,7 +264,8 @@ def register_services(hass: HomeAssistant, runtime: dict) -> None:
                     "frames": frames,
                     "delays": delays,
                 },
-            )
+            ),
+            ttl=sum(delays) / 1000.0,
         )
 
     async def async_show_image(call: ServiceCall) -> None:
@@ -493,7 +495,12 @@ def register_services(hass: HomeAssistant, runtime: dict) -> None:
         SERVICE_SET_EXPRESSION,
         async_set_expression,
         schema=vol.Schema(
-            {vol.Required(ATTR_NAME): _validate_expression},
+            {
+                vol.Required(ATTR_NAME): _validate_expression,
+                vol.Optional(ATTR_DURATION): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.01, max=60.0)
+                ),
+            },
             extra=vol.PREVENT_EXTRA,
         ),
     )

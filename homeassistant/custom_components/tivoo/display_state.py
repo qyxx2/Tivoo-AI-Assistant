@@ -466,14 +466,18 @@ class ExpressionCoordinator:
             ttl=MOOD_TTL_SECONDS,
         )
 
-    async def async_set_explicit(self, command: TivooCommand) -> None:
-        """Retain explicit content; repeated user requests restart the same visual."""
+    async def async_set_explicit(
+        self, command: TivooCommand, *, ttl: float | None = None
+    ) -> None:
+        """Retain explicit content, optionally until a caller-defined expiry."""
         repeated_visible = (
             self._desired_state is DisplayState.EXPLICIT_CONTENT
             and self._desired_command == command
             and self._last_sent == command
         )
-        await self.async_set_intent(DisplayState.EXPLICIT_CONTENT, command)
+        await self.async_set_intent(
+            DisplayState.EXPLICIT_CONTENT, command, ttl=ttl
+        )
         if repeated_visible and self._gate.is_on:
             await self.async_force_recompute()
 

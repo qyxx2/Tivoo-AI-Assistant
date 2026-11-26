@@ -203,6 +203,7 @@ class TivooControlCenter extends HTMLElement {
     if (service === "set_volume") data.volume = Number(data.volume);
     if (service === "set_brightness") data.value = Number(data.value);
     if (service === "set_screen_power") data.value = data.value === "true";
+    if (service === "set_expression" && data.duration !== undefined) data.duration = Number(data.duration);
     this._serviceBusy = true;
     this.shadowRoot.querySelectorAll("form[data-service] button").forEach((button) => { button.disabled = true; });
     this._setServiceFeedback("正在发送…");
@@ -324,7 +325,7 @@ class TivooControlCenter extends HTMLElement {
       <form data-service="set_volume"><h3>音量</h3><label>音量（0–100%）<input name="volume" type="number" min="0" max="100" step="1" value="30" required></label><button>设置音量</button></form>
       <form data-service="set_brightness"><h3>亮度</h3><label>亮度（0–100%）<input name="value" type="number" min="0" max="100" step="1" value="50" required></label><button>设置亮度</button></form>
       <form data-service="set_screen_power"><h3>屏幕</h3><label>屏幕状态<select name="value"><option value="true">开启</option><option value="false">关闭</option></select></label><button>设置屏幕</button></form>
-      <form data-service="set_mood"><h3>心情</h3><label>表情<select name="name">${[["happy", "开心"], ["sad", "难过"], ["angry", "生气"], ["love", "喜欢"], ["cool", "酷"], ["cry", "哭泣"], ["laugh", "大笑"], ["sleepy", "困倦"], ["shock", "惊讶"], ["wink", "眨眼"], ["sick", "不适"], ["party", "派对"], ["kiss", "亲吻"], ["oops", "哎呀"]].map(([value, text]) => `<option value="${value}">${text}</option>`).join("")}</select></label><button>设置心情</button></form>
+      <form data-service="set_expression"><h3>心情</h3><input type="hidden" name="duration" value="5"><label>表情<select name="name">${[["happy", "开心"], ["sad", "难过"], ["angry", "生气"], ["love", "喜欢"], ["cool", "酷"], ["cry", "哭泣"], ["laugh", "大笑"], ["sleepy", "困倦"], ["shock", "惊讶"], ["wink", "眨眼"], ["sick", "不适"], ["party", "派对"], ["kiss", "亲吻"], ["oops", "哎呀"]].map(([value, text]) => `<option value="${value}">${text}</option>`).join("")}</select></label><button>设置心情</button></form>
       <form data-service="show_text"><h3>显示文字</h3><label>文字<input name="value" maxlength="500" required placeholder="你好，Tivoo"></label><button>显示文字</button></form>
       <form data-service="start_countdown"><h3>倒计时</h3><label>分:秒<input name="countdown" value="05:00" pattern="[0-9]{2}:[0-5][0-9]" maxlength="5" title="00:00 至 99:59" required></label><button>开始倒计时</button></form>
       <form data-service="stop_countdown"><h3>停止倒计时</h3><button>停止倒计时</button></form></div>`;
