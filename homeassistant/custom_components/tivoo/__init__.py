@@ -18,7 +18,7 @@ from .const import (
     DEFAULT_TIVOO_BLUETOOTH_MAC,
     DOMAIN,
 )
-from .control_center.observer import ControlCenterObserver
+from .control_center import ControlCenterRuntime
 from .diagnostics import TYPE_MIC_CAPTURE_STOP
 from .display_state import ExpressionCoordinator
 from .qwen_realtime import QwenRealtimeBridge, TivooQwenPcmView
@@ -61,12 +61,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.http.register_view(TivooQwenPcmView(streams))
     qwen_bridge = QwenRealtimeBridge(hass, adapter, streams, entry.entry_id)
 
+    control_center = ControlCenterRuntime(hass)
+    await control_center.async_start()
+
     runtime = {
         "command_adapter": adapter,
         "connection_adapter": adapter,
         "audio_session_manager": audio_session_manager,
         "qwen_bridge": qwen_bridge,
-        "control_center": ControlCenterObserver(),
+        "control_center": control_center,
         "pipeline_event_callback_factory": lambda: create_pipeline_event_callback(
             hass, adapter
         ),
@@ -128,6 +131,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await runtime["audio_session_manager"].async_shutdown()
             await runtime["qwen_bridge"].async_close()
             await runtime["connection_adapter"].async_stop()
+            await runtime["control_center"].async_close()
 
     unregister_services(hass)
     if domain_data is not None:

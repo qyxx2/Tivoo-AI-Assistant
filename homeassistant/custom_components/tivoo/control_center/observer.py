@@ -1,6 +1,7 @@
 """O(1) lifecycle markers; no HA calls, I/O, audio data or business decisions."""
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from math import isfinite
@@ -14,6 +15,8 @@ from .models import (
     TurnSummary,
 )
 from .tools import LocalToolCall, QwenToolCall, _duration
+
+_LOGGER = logging.getLogger(__name__)
 
 _MARK_ORDER = {
     "speech_start": 0,
@@ -91,7 +94,8 @@ class ControlCenterObserver:
     It never reads a clock: every time comes from the same caller-owned clock.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, on_frozen: Callable[[TurnSummary], None] | None = None) -> None:
+        self._on_frozen = on_frozen
         self._active: dict[str, _Draft] = {}
 
     def begin_turn(
@@ -393,4 +397,9 @@ class ControlCenterObserver:
             failure=draft.failure,
         )
         del self._active[draft.turn_id]
+        if self._on_frozen is not None:
+            try:
+                self._on_frozen(summary)
+            except Exception:
+                _LOGGER.warning("Control Center frozen summary publication failed", exc_info=True)
         return summary
