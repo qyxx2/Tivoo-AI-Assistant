@@ -398,7 +398,7 @@ async def test_public_satellite_stt_device_endpoint_preserves_tail(hass, monkeyp
             entity.validate_local_pipeline()
         hass.states.async_set(select.entity_id, pipeline.name)
         from dataclasses import replace
-        from custom_components.tivoo import assist_satellite as integration
+        from custom_components.tivoo import local_pipeline as integration
         with monkeypatch.context() as patch:
             patch.setattr(integration, "async_get_pipelines", lambda _: [pipeline, replace(pipeline, id="duplicate")])
             with pytest.raises(ValueError, match="ambiguous"):

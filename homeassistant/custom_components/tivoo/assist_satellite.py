@@ -11,12 +11,8 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from homeassistant.components import conversation, stt, wake_word
-from homeassistant.components.assist_pipeline import (
-    async_get_pipeline,
-    async_get_pipelines,
-)
-from homeassistant.components.assist_pipeline.const import OPTION_PREFERRED
+from homeassistant.components import conversation, wake_word
+from homeassistant.components.assist_pipeline import async_get_pipeline
 from homeassistant.components.assist_pipeline.error import SpeechToTextError
 from homeassistant.components.assist_pipeline.models import (
     PipelineEvent,
@@ -31,7 +27,6 @@ from homeassistant.components.assist_satellite import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.helpers import chat_session
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
@@ -42,6 +37,7 @@ from .const import DOMAIN
 from .control_center.observer import ControlCenterObserver
 from .diagnostics import TYPE_FOLLOWUP_OPEN, TYPE_STT_READY
 from .display_state import DisplayState, ExpressionCoordinator, build_expression_command
+from .local_pipeline import validate_tivoo_local_pipeline
 from .prompt_audio import PromptSoundPlayer
 from .transport import Esp32ConnectionAdapter
 
@@ -1349,33 +1345,8 @@ class TivooAssistSatellite(AssistSatelliteEntity):
             )
 
     def validate_local_pipeline(self) -> tuple[str, str]:
-        """Resolve the dedicated, device-endpoint pipeline with no preferred fallback."""
-        from homeassistant.components.wyoming.stt import WyomingSttProvider
-
-        select_id = er.async_get(self.hass).async_get_entity_id(
-            "select", DOMAIN, f"{self._attr_unique_id}-pipeline"
-        )
-        state = self.hass.states.get(select_id) if select_id else None
-        if state is None or state.state in (OPTION_PREFERRED, "unknown", "unavailable"):
-            raise ValueError("Tivoo local wake requires a dedicated Assist pipeline")
-        matches = [p for p in async_get_pipelines(self.hass) if p.name == state.state]
-        if len(matches) != 1:
-            raise ValueError("Tivoo local Assist pipeline name is missing or ambiguous")
-        pipeline = matches[0]
-        provider = stt.async_get_speech_to_text_entity(self.hass, pipeline.stt_engine) if pipeline.stt_engine else None
-        if not isinstance(provider, WyomingSttProvider) or not provider.available:
-            raise ValueError("Tivoo device-endpoint STT provider is unavailable")
-        info = provider.service.info
-        if (
-            len(info.asr) != 1 or info.wake or info.tts
-            or info.asr[0].name != "Sherpa ONNX Paraformer Device Endpoint"
-            or info.asr[0].requires_external_vad
-            or info.asr[0].supports_transcript_streaming
-            or provider.audio_processing.requires_external_vad
-            or pipeline.wake_word_entity
-        ):
-            raise ValueError("Tivoo local Assist pipeline requires device-endpoint ASR")
-        return select_id, pipeline.id
+        """Resolve the same dedicated device pipeline used by health checks."""
+        return validate_tivoo_local_pipeline(self.hass, self._attr_unique_id)
 
     @property
     def pipeline_entity_id(self) -> str | None:

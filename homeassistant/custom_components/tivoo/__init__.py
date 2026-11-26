@@ -61,7 +61,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.http.register_view(TivooQwenPcmView(streams))
     qwen_bridge = QwenRealtimeBridge(hass, adapter, streams, entry.entry_id)
 
-    control_center = ControlCenterRuntime(hass)
+    control_center = ControlCenterRuntime(hass, entry_id=entry.entry_id)
     await control_center.async_start()
 
     runtime = {

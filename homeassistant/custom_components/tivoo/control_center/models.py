@@ -108,3 +108,20 @@ class TurnSummary(_Record):
             object.__setattr__(self, "started_at", self.started_at.astimezone(UTC))
         for name in ("segments", "milestones", "events", "tools", "failure"):
             object.__setattr__(self, name, _freeze(getattr(self, name)))
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HealthItem(_Record):
+    """One capability checked independently of other dependencies."""
+
+    id: str
+    status: Literal["ready", "degraded", "offline", "unknown"]
+    summary: str
+    checked_at: datetime
+    details: Mapping[str, object]
+
+    def __post_init__(self) -> None:
+        if self.checked_at.utcoffset() is None:
+            raise ValueError("checked_at must be timezone-aware")
+        object.__setattr__(self, "checked_at", self.checked_at.astimezone(UTC))
+        object.__setattr__(self, "details", _freeze(self.details))

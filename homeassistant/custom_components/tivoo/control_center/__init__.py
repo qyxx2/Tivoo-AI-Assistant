@@ -4,6 +4,7 @@ import asyncio
 
 from homeassistant.core import HomeAssistant
 
+from .health import ControlCenterHealth
 from .models import TurnSummary
 from .observer import ControlCenterObserver
 from .storage import TurnHistoryStore
@@ -12,9 +13,10 @@ from .storage import TurnHistoryStore
 class ControlCenterRuntime(ControlCenterObserver):
     """Keep the observer API while publishing only frozen summaries to history."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, *, entry_id: str | None = None) -> None:
         super().__init__(on_frozen=self._on_frozen)
         self.history = TurnHistoryStore(hass)
+        self.health = ControlCenterHealth(hass, entry_id)
         self._hass = hass
         self._pending: set[asyncio.Task] = set()
 
@@ -30,5 +32,6 @@ class ControlCenterRuntime(ControlCenterObserver):
 
     async def async_close(self) -> None:
         """Drain once the existing voice lifecycle has retired its turns."""
+        await self.health.async_close()
         if self._pending:
             await asyncio.gather(*tuple(self._pending), return_exceptions=True)
