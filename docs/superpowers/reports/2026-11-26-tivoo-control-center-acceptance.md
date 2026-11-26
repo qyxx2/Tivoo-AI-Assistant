@@ -6,7 +6,7 @@
 
 B1–B10 实现及验收工作收尾。Control Center 专项测试通过；103 条合同的实现/测试/静态检查映射见下表，硬架构、性能与主链隔离边界未发现未实现项。B10 只修复一个既有筛选遗漏、增加相关验收用例、更新文档，没有新增功能。
 
-**不宣称全量测试全绿或生产部署验收完成。** Tivoo 全量回归存在 33 个既有失败；与 B7 留存结果逐个 node ID 比较没有新增失败。另在独立临时目录解包 `main@06ac14b`，用同一 HA Python 环境再次运行基线回归，结果见验证记录。浏览器视觉验收仍有 GAP。未合并、推送、部署、重启 NAS 或刷写 ESP32；无需连接指定 NAS 真机。
+**不宣称全量测试全绿或浏览器视觉验收完成。** Tivoo 全量回归存在 33 个既有失败；与 B7 留存结果逐个 node ID 比较没有新增失败。另在独立临时目录解包 `main@06ac14b`，用同一 HA Python 环境再次运行基线回归，结果见验证记录。随后 `6a46cac` 已部署到 `192.168.3.94` 的 HA 2026.11.0；2026-11-26 22:34 又以生产运行数据复核两轮真实语音（Qwen 问答 + HA 本地动作）、JSONL 落盘、总耗时/分段及 LAN panel/static。浏览器视觉验收仍有 GAP；本次未合并或推送，也未刷写 ESP32。
 
 ## 验证记录
 
@@ -123,14 +123,26 @@ warnings 来自现有 HA/aiohttp/backoff 等依赖，不作为 Control Center �
 2. **时间戳疑点不成立**：独立 reviewer 提出 naive timestamp 会污染历史排序；实际 `TurnSummary.__post_init__` 已拒绝无时区时间，_rows 逐行捕获 ValueError。新增该损坏数据用例在修改实现前即 PASS，并保留为验收覆盖。裁定不添加重复校验；若判断错误的代价是历史查询失效，但真实解码/重载测试已验证有效邻行保留。
 3. **全量回归门禁裁定**：只修复 Control Center 引入的回归；既有 33 个失败和 Sherpa 测试环境缺依赖明确保留，不扩张 B10 修改旧语音业务或环境。代价是仓库全绿仍不可宣称，合并者需看到这些已有失败。逐项列表及同环境基线对照如下。
 
-独立 review 为只读；本批对其具体疑点作复现核实。复核范围外的真机/NAS/live UI 不默认为通过，见 GAP。没有新增 Critical/Important 待修事项。
+独立 review 为只读；本批对其具体疑点作复现核实。没有新增 Critical/Important 待修事项。
+
+## 生产实机复核（2026-11-26 22:34）
+
+证据文件：`evidence/2026-11-26-tivoo-control-center-live-runtime.json`。目标为 `192.168.3.94` 上实际运行的 HA 2026.11.0；未修改 Qwen/Sherpa/ESP32 固件。
+
+- LAN `/tivoo-control-center` 返回 200 / 9063 bytes；静态 JS 返回 200 / 24055 bytes，SHA-256 与仓库 `d2eb3bf...7f3dea2` 完全一致。
+- `/config/tivoo/control-center/turns-2026-11-26.jsonl` 已有 2 条真实终止轮，逐行均可解析，无坏行：一轮 `你是谁` 走 Qwen，成功、`total_ms=7530`；一轮 `关闭饮水机` 走 HA local，成功、`total_ms=3302`。
+- 两轮均形成完整五段主时间线，`breakdown_partial=false`；分段各自取整后与 total 只差 1 ms，符合“可近似相加”合同。Qwen 轮为 `1149 + 132 + 451 + 2427 + 3372 = 7531 ms`；local 轮为 `1920 + 218 + 160 + 28 + 975 = 3301 ms`。
+- Qwen 最终文本事件 offset 为 7535 ms，比真实物理播放终点 total 晚约 5 ms。根因是 Qwen 协议 final 可在设备 `AUDIO_STATE=completed` 后稍晚返回；当前 `_complete_response()` 明确保存更早的 `playback_completed_mono` 作为总耗时终点，正是 C35 / `completed_before_qwen_return_keeps_physical_end_time` 的预期行为，不改 total 去迎合协议完成时刻。
+- local 动作捕获到 `homeassistant.turn_off` 与 `switch.turn_off` 两个 exact-Context service fact，二者均由真实 `EVENT_CALL_SERVICE` 产生，随后由同一真实 IntentResponse 写入“饮水机 插座: 成功”；不是根据 transcript 猜出的工具，也没有新增物理状态二次回读，符合 C19–C24。
+- HA 重启后的日志未发现 Control Center traceback、history append/read 错误。另观察到 22:19:33 一条已有 Tivoo `spp_not_connected: UART session unavailable`，不归类为 Control Center 错误；本轮未据此改代码。
+- 本次没有额外主动发起设备控制；复核使用生产历史中已经发生的真实 local action。部署时的已认证 WebSocket `status/turns/logs` 证据仍见 `2026-11-26-tivoo-control-center-deployment.json`；本次 fresh WebSocket 重跑因远程凭据读取保护进入人工审核，不把它冒充为已重新执行。
 
 ## GAP 与已知限制
 
 - **UI smoke GAP**：B9 已记录浏览器禁用；B10 再调用 CUA `getState()` 探测超时并重置。未完成真实 HA 登录态下窄屏三页、筛选、控制的视觉/交互 smoke；HA HTTP/WebSocket 及 Node VM 测试不能替代真实浏览器布局验收。
 - **全量环境/基线 GAP**：Tivoo 全量 33 个既有失败，默认全仓测试 7 个 Sherpa 收集错误。未标记 PASS，未因此扩大修复范围。
 - **B9 deferred minor**：技术日志停留在后续页时，刷新后 ring 筛选结果缩短，可能暂时显示空页；上一页可恢复，数据未丢失。本批不增加功能或顺手修饰。
-- 无真实 NAS/ESP32 变更、无设备控制实发、无生产安装验收；用户授权必要时可访问 NAS，本批通过本地 HA/协议边界即可核验无需连接。
+- 生产安装、真实语音/Qwen/local action 观察与持久化已在 `192.168.3.94` 核验；本次复核没有额外主动操作设备，也没有刷写 ESP32。仍未完成的是登录态窄屏浏览器视觉/交互 smoke，以及本次会话中的 fresh 已认证 WebSocket 重跑（凭据访问保护待人工审核）。
 
 ## 全量失败 node IDs（不得视为通过）
 

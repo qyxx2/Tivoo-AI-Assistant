@@ -1,0 +1,97 @@
+{
+  "validated_at": "2026-11-26T22:34:30+08:00",
+  "branch": "feature/tivoo-control-center",
+  "workspace_head": "a9b2f16",
+  "deployed_source_commit": "6a46cac",
+  "target": {
+    "lan_ip": "192.168.3.94",
+    "container": "homeassistant",
+    "ha_version": "2026.11.0"
+  },
+  "lan_http": {
+    "panel": {
+      "status": 200,
+      "bytes": 9063
+    },
+    "static_js": {
+      "status": 200,
+      "bytes": 24055,
+      "sha256": "d2eb3bf184b093439034df34bb169608b4d58a1df2ad9eb4f4b2e429e7f3dea2",
+      "matches_repo": true
+    }
+  },
+  "production_history": {
+    "path": "/config/tivoo/control-center/turns-2026-11-26.jsonl",
+    "rows": 2,
+    "malformed_rows_seen": 0,
+    "turns": [
+      {
+        "route": "qwen",
+        "status": "success",
+        "user_text": "你是谁",
+        "assistant_text": "我是瓦力，你的家庭智能语音助手。",
+        "total_ms": 7530,
+        "segments": {
+          "speech_capture_ms": 1149,
+          "stt_finalize_ms": 132,
+          "local_route_ms": 451,
+          "qwen_prepare_ms": 2427,
+          "playback_ms": 3372
+        },
+        "segments_sum_ms": 7531,
+        "breakdown_partial": false,
+        "qwen_milestones": {
+          "qwen_first_output_ms": 2114,
+          "qwen_playback_playing_ms": 2427,
+          "qwen_playback_completed_ms": 5799
+        },
+        "tool_count": 0,
+        "max_event_offset_ms": 7535
+      },
+      {
+        "route": "local",
+        "status": "success",
+        "user_text": "关闭饮水机",
+        "assistant_text": null,
+        "total_ms": 3302,
+        "segments": {
+          "speech_capture_ms": 1920,
+          "stt_finalize_ms": 218,
+          "local_route_ms": 160,
+          "response_prepare_ms": 28,
+          "playback_ms": 975
+        },
+        "segments_sum_ms": 3301,
+        "breakdown_partial": false,
+        "tool_count": 2,
+        "tools": [
+          {
+            "internal_name": "homeassistant.turn_off",
+            "display_text": "关闭 饮水机 插座",
+            "result_summary": "饮水机 插座: 成功"
+          },
+          {
+            "internal_name": "switch.turn_off",
+            "display_text": "关闭 饮水机 插座",
+            "result_summary": "饮水机 插座: 成功"
+          }
+        ]
+      }
+    ]
+  },
+  "runtime_observations": [
+    "Both real speech turns were frozen once and persisted as one JSONL row per turn.",
+    "Both real turns have a complete five-segment breakdown; per-segment rounding differs from total by at most 1 ms.",
+    "The Qwen final text event can arrive a few milliseconds after physical playback completion. The stored total remains anchored to the earlier AUDIO_STATE=completed boundary by design.",
+    "The local action produced two exact-Context HA service facts (homeassistant.turn_off and switch.turn_off). They are real service events, not transcript inference; IntentResponse supplied the success target result.",
+    "This validation did not trigger an additional device-control action; it inspected a real local action already present in production history."
+  ],
+  "ha_log_observation": {
+    "control_center_traceback_or_storage_error_seen": false,
+    "other_tivoo_error_seen": "2026-11-26 22:19:33+08:00 ESP32 spp_not_connected: UART session unavailable"
+  },
+  "remaining_gap": [
+    "No real logged-in narrow-screen browser visual/interaction smoke was performed in this validation.",
+    "A fresh authenticated WebSocket re-check was prepared but requires the remote credential-access review action; deployment-time authenticated WebSocket evidence already exists in 2026-11-26-tivoo-control-center-deployment.json."
+  ]
+}
