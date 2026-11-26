@@ -1,0 +1,77 @@
+{
+  "deployed_at": "2026-11-26T14:14:23.147282+00:00",
+  "source_commit": "6a46cac",
+  "branch": "feature/tivoo-control-center",
+  "target": {
+    "ssh_host": "2409:8a28:dec:6680:2e0:4cff:feff:3468",
+    "lan_ip": "192.168.3.94",
+    "container": "homeassistant",
+    "ha_version": "2026.11.0",
+    "integration": "/config/custom_components/tivoo"
+  },
+  "backup": "/volume1/docker/homeassistant/config/tivoo-deploy-backups/control-center-20261126-141107/tivoo-before.tar.gz",
+  "deployed_file_hashes": {
+    "transport.py": "3424f990976a2bf42789519d78912e4cc76bf21041f39e4b7927149883fba70d",
+    "assist_satellite.py": "044ffbb3d6a1a21b03498f315e8f639dcb4659687b3e9bb8d543debd72045f3b",
+    "manifest.json": "e29394e6561661effdfcf00034a6f26e0641fce9904792e4a8739830cc0d4fa3",
+    "__init__.py": "8b9d09fc2b685d88469fa40a8efac695ebdd5cc0bffd25841e7baece81803615",
+    "local_pipeline.py": "6d5c8663839c0193c8ac0d1589e05ddfe129152142b26134906228c8ca52a97e",
+    "control_center/websocket.py": "1b8256193b0107212256725687fcbf9a8b558ca2cc5d463c098069732409d6a8",
+    "control_center/health.py": "e45bdecebb74fc88e76865b97ac20fed9f47c25f2f925aba86d2d7397add2296",
+    "control_center/tools.py": "ecfe8111704600d0cd68a248e5acfe0456f031d0ca463999d736a648f5af360d",
+    "control_center/__init__.py": "e283a1e0b58e81cc96c898f41fb847c62d746e4a1ac36903ade321d348dec798",
+    "control_center/observer.py": "b17d29814120b9858c0a0731c3bdaf98ef413c5d44bb048b1864901a70a1731e",
+    "control_center/technical_log.py": "96b4d33f0d34797d7076c18a4d944de60d5dd29a4d960088f1346409f650d1d8",
+    "control_center/panel.py": "b139c8c02d7776d3f85cd9aad847e6d8d5e031b78e7bae6727f50f5b7aa3c540",
+    "control_center/storage.py": "331c25d3585b5130ead0006298ba3a2a56798bb49bbf2fbba6cadeb05c60dedf",
+    "control_center/models.py": "1094455aca3efd9133412f04993928a2d9f9ebc5a264d54076ba02f9f524ad23",
+    "control_center/frontend/tivoo-control-center.js": "d2eb3bf184b093439034df34bb169608b4d58a1df2ad9eb4f4b2e429e7f3dea2"
+  },
+  "verification": {
+    "lan_panel": {
+      "http_status": 200,
+      "bytes": 9063
+    },
+    "static": {
+      "http_status": 200,
+      "bytes": 24055,
+      "sha256": "d2eb3bf184b093439034df34bb169608b4d58a1df2ad9eb4f4b2e429e7f3dea2"
+    },
+    "panels": {
+      "registered": true
+    },
+    "entries": [
+      {
+        "domain": "tivoo",
+        "state": "loaded"
+      }
+    ],
+    "status": {
+      "success": true,
+      "health": {
+        "ha": "ready",
+        "s3": "ready",
+        "spp": "ready",
+        "qwen": "ready",
+        "mcp": "ready",
+        "sherpa": "ready"
+      }
+    },
+    "turns": {
+      "success": true,
+      "count": 0
+    },
+    "logs": {
+      "success": true,
+      "count": 10
+    }
+  },
+  "lan_url": "http://192.168.3.94:8123/tivoo-control-center",
+  "remote_ipv6_http_status": 200,
+  "scope": "15 changed/new integration files; Home Assistant restarted; Qwen/Sherpa and firmware unchanged",
+  "verification_limits": [
+    "Authenticated HTTP/WebSocket and dependency health verified; no browser visual smoke",
+    "No speech, playback or device-control action was triggered"
+  ],
+  "rollback": "Restore tivoo-before.tar.gz as the complete custom_components/tivoo tree (remove deployment-only files); restart Home Assistant. Backup contains the prior tree, excluding __pycache__."
+}
