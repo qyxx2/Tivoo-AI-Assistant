@@ -40,6 +40,8 @@ class _MicSession:
     input_finished: bool = False
     input_drained: bool = False
     aborted: bool = False
+    endpoint_source: str | None = None
+    logical_end_offset: int | None = None
 
 
 StopSender = Callable[[str, str], Awaitable[None]]
@@ -201,6 +203,13 @@ class AudioSessionManager:
         if session is None or session.session_id != session_id:
             return
 
+        if (
+            session.local_mode
+            and session.input_finished
+            and session.endpoint_source == "server_target"
+        ):
+            return
+
         if session.local_mode and (
             len(data) % 640 != 0 or not session.ready or session.gate_uptime is None
             or session.speech_uptime is None or session.input_finished
@@ -230,6 +239,12 @@ class AudioSessionManager:
             )
         session = self._active_session
         if session is None or session.session_id != session_id:
+            return
+        if (
+            session.local_mode
+            and session.input_finished
+            and session.endpoint_source == "server_target"
+        ):
             return
         await self._finish_session(session, reason, notify_device=False, clear=session.local_mode)
 
@@ -285,6 +300,39 @@ class AudioSessionManager:
         return bool(session and session.session_id == session_id and session.local_mode
                     and session.input_drained and not session.aborted)
 
+    def local_endpoint_source(self, session_id: str) -> str | None:
+        """Return the winning normal endpoint source for the active local session."""
+        session = self._active_session
+        if session is None or session.session_id != session_id or not session.local_mode:
+            return None
+        return session.endpoint_source
+
+    async def async_server_target_endpoint(
+        self, session_id: str, logical_end_offset: int
+    ) -> bool:
+        """Atomically seal a current local session at a server-selected EOF."""
+        _require_uuid({"session_id": session_id}, "session_id")
+        session = self._active_session
+        if session is None or session.session_id != session_id or not session.local_mode:
+            return False
+        if session.input_finished:
+            return False
+        if (
+            type(logical_end_offset) is not int
+            or logical_end_offset <= 0
+            or logical_end_offset > session.tail
+            or logical_end_offset % 2
+        ):
+            raise ValueError("logical_end_offset must be a received S16LE byte offset")
+
+        session.endpoint_source = "server_target"
+        session.logical_end_offset = logical_end_offset
+        session.input_finished = True
+        session.data_ready.set()
+
+        await self._send_stop(session_id, "server_target")
+        return True
+
     async def async_handle_gate(self, payload: dict) -> None:
         session_id = _require_uuid(payload, "session_id")
         session = self._active_session
@@ -320,6 +368,12 @@ class AudioSessionManager:
                 return
             raise ValueError("invalid MIC_ACTIVITY state or uptime_ms")
         if session.local_mode:
+            if (
+                state == "speech_end"
+                and session.input_finished
+                and session.endpoint_source == "server_target"
+            ):
+                return
             if state == "speech_start" and session.speech_uptime is not None:
                 if uptime_ms != session.speech_uptime:
                     await self.async_stop_session(session_id, "invalid_local_start_time")
@@ -347,6 +401,8 @@ class AudioSessionManager:
                     await self.async_stop_session(session_id, "invalid_local_endpoint")
                     return
                 session.end_uptime = uptime_ms
+                session.endpoint_source = "device"
+                session.logical_end_offset = session.tail
                 session.input_finished = True
                 session.data_ready.set()
         if (
@@ -465,16 +521,37 @@ class AudioSessionManager:
             if session.aborted:
                 raise RuntimeError("local microphone input aborted")
             offset = session.cursors[cursor]
+            logical_end = (
+                session.logical_end_offset
+                if session.input_finished
+                and session.endpoint_source == "server_target"
+                else None
+            )
+            if logical_end is not None and offset >= logical_end:
+                session.input_drained = True
+                if on_eof is not None:
+                    on_eof()
+                return
             for start, data in session.history:
                 if start + len(data) > offset:
-                    session.cursors[cursor] = start + len(data)
-                    yield data[offset - start :]
+                    end = start + len(data)
+                    if logical_end is not None:
+                        end = min(end, logical_end)
+                    session.cursors[cursor] = end
+                    yield data[offset - start : end - start]
                     break
             else:
                 if session.input_finished or session.ended.is_set():
-                    if session.local_mode and session.input_finished and offset == session.tail:
-                        # Only the natural exhaustion path counts. Receiving
-                        # speech_end or closing a partially read cursor does not.
+                    drain_end = (
+                        logical_end if logical_end is not None else session.tail
+                    )
+                    if (
+                        session.local_mode
+                        and session.input_finished
+                        and offset == drain_end
+                    ):
+                        # Only the natural exhaustion path counts. Receiving an
+                        # endpoint or closing a partially read cursor does not.
                         session.input_drained = True
                         if on_eof is not None:
                             on_eof()

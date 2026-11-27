@@ -191,3 +191,87 @@ async def test_local_mode_accepts_batched_wire_pcm_without_changing_payload():
         assert manager.active_session_id == SESSION_1
         await manager.async_handle_activity(activity("speech_end", pcm_samples=1920))
         assert [part async for part in audio] == []
+
+
+async def test_server_target_endpoint_truncates_tail_and_survives_late_device_messages():
+    stop_observations = []
+    manager = None
+
+    async def stop(session_id, reason):
+        stop_observations.append(
+            (
+                session_id,
+                manager.local_input_finished(session_id),
+                manager.local_endpoint_source(session_id),
+                reason,
+            )
+        )
+
+    manager = AudioSessionManager(stop)
+    await manager.async_start_session(local_start(), persistent=True, local_mode=True)
+    await manager.async_handle_gate(gate())
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=AsyncMock()
+    ) as audio:
+        first = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        await manager.async_handle_activity(activity("speech_start"))
+        frames = [bytes([value]) * 640 for value in range(4)]
+        await manager.async_push_pcm(SESSION_1, frames[0])
+        assert await first == frames[0]
+        await manager.async_push_pcm(SESSION_1, b"".join(frames[1:3]))
+
+        assert await manager.async_server_target_endpoint(SESSION_1, 2 * 640)
+        assert manager.local_endpoint_source(SESSION_1) == "server_target"
+        assert manager.local_input_finished(SESSION_1)
+        assert not manager.local_input_drained(SESSION_1)
+        assert stop_observations[0][0:3] == (
+            SESSION_1,
+            True,
+            "server_target",
+        )
+
+        await manager.async_push_pcm(SESSION_1, frames[3])
+        await manager.async_handle_activity(
+            activity("speech_end", pcm_samples=999)
+        )
+        await manager.async_end_session(SESSION_1, "ha_stop")
+
+        assert [part async for part in audio] == [frames[1]]
+        assert manager.local_input_drained(SESSION_1)
+        assert manager.active_session_id == SESSION_1
+        assert manager.local_endpoint_source(SESSION_1) == "server_target"
+
+
+@pytest.mark.parametrize("winner", ["device", "server_target"])
+async def test_device_and_server_target_endpoint_first_wins(winner):
+    stop = AsyncMock()
+    manager = AudioSessionManager(stop)
+    await manager.async_start_session(local_start(), persistent=True, local_mode=True)
+    await manager.async_handle_gate(gate())
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=AsyncMock()
+    ) as audio:
+        pending = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        await manager.async_handle_activity(activity("speech_start"))
+        frame = bytes(640)
+        await manager.async_push_pcm(SESSION_1, frame)
+        assert await pending == frame
+
+        if winner == "device":
+            await manager.async_handle_activity(
+                activity("speech_end", pcm_samples=320)
+            )
+            assert not await manager.async_server_target_endpoint(SESSION_1, 640)
+            stop.assert_not_awaited()
+        else:
+            assert await manager.async_server_target_endpoint(SESSION_1, 640)
+            await manager.async_handle_activity(
+                activity("speech_end", pcm_samples=1)
+            )
+            stop.assert_awaited_once()
+
+        assert manager.local_endpoint_source(SESSION_1) == winner
+        assert [part async for part in audio] == []
+        assert manager.local_input_drained(SESSION_1)

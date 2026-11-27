@@ -2270,3 +2270,45 @@ async def test_local_ack_audio_state_dispatches_on_active_local_session():
 
     assert states == [(audio_id, "completed")]
     await manager.async_shutdown()
+
+
+async def test_server_sealed_local_session_ignores_late_transport_session_end():
+    import json
+    from unittest.mock import AsyncMock
+
+    from custom_components.tivoo.audio_session import AudioSessionManager
+    from custom_components.tivoo.diagnostics import (
+        TYPE_MIC_SESSION_END,
+        DiagnosticMessage,
+    )
+    from test_audio_session import SESSION_1
+    from test_p68_local_session import activity, gate, local_start
+
+    manager = AudioSessionManager()
+    adapter = transport.Esp32ConnectionAdapter(None)
+    adapter.register_audio_session_manager(manager)
+    await manager.async_start_session(local_start(), persistent=True, local_mode=True)
+    await manager.async_handle_gate(gate())
+
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=AsyncMock()
+    ) as audio:
+        pending = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        await manager.async_handle_activity(activity("speech_start"))
+        frame = bytes(640)
+        await manager.async_push_pcm(SESSION_1, frame)
+        assert await pending == frame
+        assert await manager.async_server_target_endpoint(SESSION_1, 640)
+
+        payload = json.dumps(
+            {"session_id": SESSION_1, "reason": "ha_stop"}
+        ).encode()
+        await adapter._message_handlers[TYPE_MIC_SESSION_END](
+            DiagnosticMessage(TYPE_MIC_SESSION_END, 0, 1, payload)
+        )
+
+        assert manager.active_session_id == SESSION_1
+        assert manager.local_endpoint_source(SESSION_1) == "server_target"
+        assert [part async for part in audio] == []
+        assert manager.local_input_drained(SESSION_1)

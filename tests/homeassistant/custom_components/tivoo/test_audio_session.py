@@ -296,3 +296,13 @@ async def test_handoff_byte_limit_includes_preroll_and_stops_on_overflow():
         assert await _collect(audio) == []
     assert manager.overflow_count == 1
     assert stops == [(SESSION_1, "handoff_overflow")]
+
+
+async def test_server_target_endpoint_rejects_non_local_and_stale_sessions():
+    manager = AudioSessionManager()
+    await manager.async_start_session(_start_payload(), persistent=True)
+    await manager.async_push_pcm(SESSION_1, b"one!")
+
+    assert not await manager.async_server_target_endpoint(SESSION_1, 4)
+    assert not await manager.async_server_target_endpoint(SESSION_2, 4)
+    assert manager.local_endpoint_source(SESSION_1) is None
