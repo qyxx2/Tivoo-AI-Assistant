@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from custom_components.tivoo.assist_satellite import TivooAssistSatellite
+from custom_components.tivoo.assist_satellite import LocalRouteResult, TivooAssistSatellite
 from custom_components.tivoo.audio_session import AudioSessionManager
 from custom_components.tivoo.display_state import (
     DisplayState,
@@ -37,6 +37,7 @@ async def satellite(hass):
     manager = AudioSessionManager(stop)
     adapter = SimpleNamespace(
         async_send_tts_play=AsyncMock(),
+        async_send_local_ack=AsyncMock(),
         async_send_message=AsyncMock(),
         register_playback_handler=Mock(),
     )
@@ -45,6 +46,9 @@ async def satellite(hass):
     entity = TivooAssistSatellite("test-entry", manager, adapter, display)
     entity.hass = hass
     entity.async_write_ha_state = Mock()
+    entity.coordinator._async_route_local_transcript = AsyncMock(
+        return_value=LocalRouteResult(True, "", False)
+    )
     await entity.async_added_to_hass()
     await manager.async_start_session(_start_payload(), persistent=True)
     yield entity, manager, stop
@@ -1451,8 +1455,9 @@ async def test_p68_local_ready_only_on_pull_and_tail_eof(hass, satellite, monkey
     entered = asyncio.Event()
     frames = []
     entity.adapter.async_send_message.side_effect = lambda *args: ready.set()
-    async def pipeline(audio, stage, *, context, wake_word_phrase):
+    async def pipeline(audio, stage, *, end_stage, context, wake_word_phrase):
         assert stage is PipelineStage.STT
+        assert end_stage is PipelineStage.STT
         assert wake_word_phrase == "嗨，乐鑫"
         entity.on_pipeline_event(PipelineEvent(Event.STT_START, {}))
         entered.set()

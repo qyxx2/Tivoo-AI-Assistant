@@ -1,6 +1,7 @@
 """T07: local follow-up handoff and monotonic session identity."""
 from unittest.mock import AsyncMock, Mock
 import pytest
+from custom_components.tivoo.assist_satellite import LocalRouteResult
 from custom_components.tivoo.audio_session import AudioSessionManager
 from custom_components.tivoo import diagnostics as codec
 from test_p68_local_session import local_start, gate, activity
@@ -68,7 +69,7 @@ async def test_repeated_wake_serializes_public_caller(hass, satellite, monkeypat
     entered = asyncio.Queue()
     release = asyncio.Event()
     active = set()
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         assert not active
         active.add(context.id)
         entered.put_nowait(context.id)
@@ -102,11 +103,14 @@ async def test_followup_requires_normal_run_return(hass, satellite, monkeypatch,
     entity, manager, stop = satellite
     await manager.async_end_session(SESSION_1,"test")
     monkeypatch.setattr(entity,"validate_local_pipeline",lambda: ("select.test","local"))
+    entity.coordinator._async_route_local_transcript.return_value = LocalRouteResult(
+        True, "", authorized
+    )
     ready = asyncio.Event()
     reply = asyncio.Event()
     release = asyncio.Event()
     entity.adapter.async_send_message.side_effect = lambda *a: ready.set()
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         entity.on_pipeline_event(PipelineEvent(Event.STT_START))
         async for _ in audio:
             pass
@@ -144,11 +148,14 @@ async def test_local_grant_waits_for_both_playback_and_run(hass, satellite, monk
     await manager.async_end_session(SESSION_1,"test")
     hass.config.internal_url = "http://ha-internal.local:8123"
     monkeypatch.setattr(entity,"validate_local_pipeline",lambda: ("select.test","local"))
+    entity.coordinator._async_route_local_transcript.return_value = LocalRouteResult(
+        True, "", True
+    )
     ready, sent, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     entity.adapter.async_send_message.side_effect = lambda *a: ready.set()
     entity.adapter.async_send_tts_play.side_effect = lambda *a, **kw: sent.set()
 
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         entity.on_pipeline_event(PipelineEvent(Event.STT_START))
         async for _ in audio:
             pass
@@ -211,7 +218,7 @@ async def test_failed_cleanup_rejects_replacement(hass, satellite, monkeypatch):
     await manager.async_end_session(SESSION_1,"test")
     monkeypatch.setattr(entity,"validate_local_pipeline",lambda: ("select.test","local"))
     entered = asyncio.Queue()
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         entered.put_nowait(context.id)
         await asyncio.Future()
     monkeypatch.setattr(entity,"async_accept_pipeline_from_satellite",run)
@@ -230,6 +237,9 @@ async def test_followup_grant_timeout_and_late_start(hass, satellite, monkeypatc
     entity, manager, stop = satellite
     await manager.async_end_session(SESSION_1,"test")
     monkeypatch.setattr(entity,"validate_local_pipeline",lambda: ("select.test","local"))
+    entity.coordinator._async_route_local_transcript.return_value = LocalRouteResult(
+        True, "", True
+    )
     ready = asyncio.Event()
     async def send(kind, payload):
         if kind == 0x25:
@@ -237,7 +247,7 @@ async def test_followup_grant_timeout_and_late_start(hass, satellite, monkeypatc
         elif grant_send_failed:
             raise RuntimeError("grant transport failed")
     entity.adapter.async_send_message.side_effect = send
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         entity.on_pipeline_event(PipelineEvent(Event.STT_START))
         async for _ in audio:
             pass
@@ -270,6 +280,9 @@ async def test_true_wake_retires_each_local_phase(hass, satellite, monkeypatch, 
     await manager.async_end_session(SESSION_1,"test")
     hass.config.internal_url = "http://ha-internal.local:8123"
     monkeypatch.setattr(entity,"validate_local_pipeline",lambda: ("select.test","local"))
+    entity.coordinator._async_route_local_transcript.return_value = LocalRouteResult(
+        True, "", True
+    )
     ready, reached, next_entered, sent = (asyncio.Event() for _ in range(4))
     trace = []
     runs = 0
@@ -283,7 +296,7 @@ async def test_true_wake_retires_each_local_phase(hass, satellite, monkeypatch, 
     entity.adapter.async_send_message.side_effect = send
     entity.adapter.async_send_tts_play.side_effect = lambda *args, **kwargs: sent.set()
 
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         nonlocal runs
         runs += 1
         if runs == 2:
@@ -379,7 +392,7 @@ async def test_retirement_metrics_once_for_captured_turn(hass, satellite, monkey
     await manager.async_end_session(SESSION_1, 'test')
     monkeypatch.setattr(entity, 'validate_local_pipeline', lambda: ('select.test','local'))
     entered, release, cleaning = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         entered.set()
         await asyncio.Future()
     monkeypatch.setattr(entity, 'async_accept_pipeline_from_satellite', run)

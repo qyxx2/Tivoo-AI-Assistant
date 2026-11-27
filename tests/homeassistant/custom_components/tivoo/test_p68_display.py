@@ -20,7 +20,7 @@ async def start_local(hass, satellite, monkeypatch):
     await manager.async_end_session(SESSION_1, "test")
     monkeypatch.setattr(entity, "validate_local_pipeline", lambda: ("select.test", "local"))
     entered = asyncio.Queue()
-    async def run(audio, stage, *, context, wake_word_phrase):
+    async def run(audio, stage, *, end_stage, context, wake_word_phrase):
         entity.on_pipeline_event(PipelineEvent(Event.STT_START))
         entered.put_nowait(context)
         async for _ in audio:
