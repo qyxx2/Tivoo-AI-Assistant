@@ -1,0 +1,91 @@
+I (60682) s3_afe: wake trace sample=948608 state=1 raw_ch=3 model=1 word=1 channel=2
+I (60722) s3_afe: wake trace sample=949120 state=0 raw_ch=3 model=1 word=1 channel=2
+I (60872) s3_afe: wake trace sample=951680 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (60872) local_turn: turn_metrics session=40d5df73-4d7e-4b72-ae8b-02382072a4fe epoch=1 outcome=superseded ready_latency_ms=40 gate_ready_wait_ms=0 peak_pending_samples=3065 send_failures=0 send_attempts=87 start_sent=1
+I (60922) s3_afe: wake trace sample=952192 state=0 raw_ch=3 model=1 word=1 channel=2
+I (61712) s3_afe: feed=939 fetch=1877 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=27136 ring_free_pct=1.000 feed_max_us=58457 fetch_wait_max_us=105684 stack=2060/1800 internal_min=24092 internal_largest=15872 dma_largest=15872 psram_free=6904576
+I (61802) audio_output: generation=3 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=11141
+I (61802) audio_output: generation=3 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (61812) local_turn: prompt gate result=completed sample=968919 time=60780
+I (68822) s3_afe: wake trace sample=1079168 state=1 raw_ch=3 model=1 word=1 channel=2
+I (68882) s3_afe: wake trace sample=1079680 state=0 raw_ch=3 model=1 word=1 channel=2
+I (69132) s3_afe: wake trace sample=1083776 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (69132) local_turn: turn_metrics session=0dee99d8-40de-4c0e-94b4-82abb9df1cc2 epoch=1 outcome=superseded ready_latency_ms=67 gate_ready_wait_ms=0 peak_pending_samples=2729 send_failures=1 send_attempts=68 start_sent=1
+I (69172) s3_afe: wake trace sample=1084288 state=0 raw_ch=3 model=1 word=1 channel=2
+I (70162) audio_output: generation=4 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=8008
+I (70162) audio_output: generation=4 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (70172) local_turn: prompt gate result=completed sample=1102439 time=69124
+I (71762) s3_afe: feed=1096 fetch=2191 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=32256 ring_free_pct=1.000 feed_max_us=58457 fetch_wait_max_us=105684 stack=2060/1800 internal_min=24092 internal_largest=15872 dma_largest=15872 psram_free=6899880
+I (78232) local_turn: turn_metrics session=70f2c9ff-673f-4eb5-aed9-d72ba1625239 epoch=1 outcome=input_complete ready_latency_ms=67 gate_ready_wait_ms=0 peak_pending_samples=2841 send_failures=0 send_attempts=76 start_sent=1
+I (80802) audio_resource: playback=059fcd36-dc27-4a3f-aae5-76dfe5ab55ad state=buffering error=-
+I (81082) audio_resource: playback=059fcd36-dc27-4a3f-aae5-76dfe5ab55ad state=playing error=-
+I (81782) s3_afe: feed=1252 fetch=2503 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=35328 ring_free_pct=1.000 feed_max_us=62877 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=7680 dma_largest=4864 psram_free=6353428
+I (84522) audio_output: generation=5 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=11887
+I (84522) audio_output: generation=5 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (84532) audio_resource: playback=059fcd36-dc27-4a3f-aae5-76dfe5ab55ad state=completed error=-
+I (87372) s3_afe: wake trace sample=1375616 state=1 raw_ch=3 model=1 word=1 channel=2
+I (87392) s3_afe: wake trace sample=1376128 state=0 raw_ch=3 model=1 word=1 channel=2
+I (87442) s3_afe: wake trace sample=1377152 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (87512) s3_afe: wake trace sample=1377664 state=0 raw_ch=3 model=1 word=1 channel=2
+I (88362) audio_output: generation=6 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=8557
+I (88362) audio_output: generation=6 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (88372) local_turn: prompt gate result=completed sample=1393719 time=87328
+I (91792) s3_afe: feed=1409 fetch=2817 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=39936 ring_free_pct=1.000 feed_max_us=62877 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904372
+I (101792) s3_afe: feed=1565 fetch=3130 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=39936 ring_free_pct=0.980 feed_max_us=62877 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904372
+I (103642) local_turn: turn_metrics session=b359217d-41d3-4b10-ab8d-6f1999ac2896 epoch=1 outcome=speech_timeout ready_latency_ms=25 gate_ready_wait_ms=0 peak_pending_samples=2377 send_failures=0 send_attempts=140 start_sent=1
+I (111822) s3_afe: feed=1722 fetch=3443 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=39936 ring_free_pct=1.000 feed_max_us=62877 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904372
+I (118082) s3_afe: wake trace sample=1867136 state=1 raw_ch=3 model=1 word=1 channel=2
+I (118112) s3_afe: wake trace sample=1867648 state=0 raw_ch=3 model=1 word=1 channel=2
+I (118282) s3_afe: wake trace sample=1870208 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (118312) s3_afe: wake trace sample=1870720 state=0 raw_ch=3 model=1 word=1 channel=2
+I (119212) audio_output: generation=7 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=11141
+I (119212) audio_output: generation=7 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (119222) local_turn: prompt gate result=completed sample=1887239 time=118176
+I (121822) s3_afe: feed=1878 fetch=3756 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=42496 ring_free_pct=0.980 feed_max_us=62877 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904372
+I (125392) s3_afe: wake trace sample=1983872 state=1 raw_ch=3 model=1 word=1 channel=2
+I (125412) s3_afe: wake trace sample=1984384 state=0 raw_ch=3 model=1 word=1 channel=2
+I (125662) s3_afe: wake trace sample=1988480 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (125662) local_turn: turn_metrics session=f9309a3b-2890-4168-9ccf-30d368c5f133 epoch=1 outcome=superseded ready_latency_ms=39 gate_ready_wait_ms=0 peak_pending_samples=2937 send_failures=0 send_attempts=59 start_sent=1
+I (125722) s3_afe: wake trace sample=1988992 state=0 raw_ch=3 model=1 word=1 channel=2
+I (126612) audio_output: generation=8 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=8557
+I (126612) audio_output: generation=8 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (126622) local_turn: prompt gate result=completed sample=2005399 time=125557
+I (131852) s3_afe: feed=2035 fetch=4069 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=46592 ring_free_pct=1.000 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904392
+I (141782) s3_afe: wake trace sample=2246528 state=1 raw_ch=3 model=1 word=1 channel=2
+I (141842) s3_afe: wake trace sample=2247040 state=0 raw_ch=3 model=1 word=1 channel=2
+I (141872) s3_afe: feed=2191 fetch=4382 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=46592 ring_free_pct=0.980 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904392
+I (142092) s3_afe: wake trace sample=2251136 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (142092) local_turn: turn_metrics session=81a00ec3-4beb-410e-8f84-04e3e0972c6f epoch=1 outcome=superseded ready_latency_ms=43 gate_ready_wait_ms=0 peak_pending_samples=7657 send_failures=2 send_attempts=142 start_sent=1
+I (142132) s3_afe: wake trace sample=2251648 state=0 raw_ch=3 model=1 word=1 channel=2
+I (143022) audio_output: generation=9 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=11141
+I (143022) audio_output: generation=9 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (143032) local_turn: prompt gate result=completed sample=2268359 time=141994
+I (150932) local_turn: turn_metrics session=dfa914b7-a021-4916-b7af-33cbaa08d1fc epoch=1 outcome=input_complete ready_latency_ms=68 gate_ready_wait_ms=0 peak_pending_samples=2745 send_failures=0 send_attempts=74 start_sent=1
+I (151882) s3_afe: feed=2348 fetch=4695 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=53248 ring_free_pct=1.000 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904392
+I (153632) audio_resource: playback=e1102701-3a09-4559-9868-9d476309d84d state=buffering error=-
+I (153912) audio_resource: playback=e1102701-3a09-4559-9868-9d476309d84d state=playing error=-
+I (157542) audio_output: generation=10 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=14079
+I (157542) audio_output: generation=10 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (157542) audio_resource: playback=e1102701-3a09-4559-9868-9d476309d84d state=completed error=-
+I (161892) s3_afe: feed=2504 fetch=5008 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=53248 ring_free_pct=0.980 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904180
+I (162242) s3_afe: wake trace sample=2573696 state=1 raw_ch=3 model=1 word=1 channel=2
+I (162272) s3_afe: wake trace sample=2574208 state=0 raw_ch=3 model=1 word=1 channel=2
+I (162522) s3_afe: wake trace sample=2578304 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (162582) s3_afe: wake trace sample=2578816 state=0 raw_ch=3 model=1 word=1 channel=2
+I (163542) audio_output: generation=11 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=8008
+I (163542) audio_output: generation=11 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (163552) local_turn: prompt gate result=completed sample=2596439 time=162498
+I (171922) s3_afe: feed=2661 fetch=5321 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=54784 ring_free_pct=1.000 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904180
+I (178792) local_turn: turn_metrics session=92ec85c5-41f9-4f61-b953-6c3b4bcfe00e epoch=1 outcome=speech_timeout ready_latency_ms=24 gate_ready_wait_ms=0 peak_pending_samples=2345 send_failures=0 send_attempts=140 start_sent=1
+I (181972) s3_afe: feed=2818 fetch=5635 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=58880 ring_free_pct=1.000 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904180
+I (192002) s3_afe: feed=2975 fetch=5949 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=58880 ring_free_pct=1.000 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904180
+I (202012) s3_afe: feed=3131 fetch=6262 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=62976 ring_free_pct=0.980 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904180
+I (203222) s3_afe: wake trace sample=3229568 state=1 raw_ch=3 model=1 word=1 channel=2
+I (203282) s3_afe: wake trace sample=3230080 state=0 raw_ch=3 model=1 word=1 channel=2
+I (203332) s3_afe: wake trace sample=3231104 state=-1 raw_ch=3 model=1 word=1 channel=2
+I (203372) s3_afe: wake trace sample=3231616 state=0 raw_ch=3 model=1 word=1 channel=2
+I (204252) audio_output: generation=12 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=8557
+I (204252) audio_output: generation=12 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (204252) local_turn: prompt gate result=completed sample=3247959 time=203217
+I (211292) local_turn: turn_metrics session=7927be0c-8cd4-4573-9de6-3510f1c8cc71 epoch=1 outcome=input_complete ready_latency_ms=41 gate_ready_wait_ms=0 peak_pending_samples=2345 send_failures=0 send_attempts=66 start_sent=1
+I (212042) s3_afe: feed=3288 fetch=6575 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=67584 ring_free_pct=1.000 feed_max_us=64673 fetch_wait_max_us=105684 stack=2060/1800 internal_min=12820 internal_largest=15872 dma_largest=15872 psram_free=6904392

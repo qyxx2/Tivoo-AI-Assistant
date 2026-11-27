@@ -1,0 +1,27 @@
+I (1312) s3_afe: effective AFE FD HIGH_PERF MMNR BSS=1 NS=0 VAD mode=2 speech/noise/delay=128/500/128 energy=-70.0 wake_mode=0 AGC=0/1 AEC filter=4 NLP=1 mem=3
+I (1502) AFE: AFE Pipeline: [input] -> |AEC(FD_LOW_COST, NLP_AGGRESSIVE)| -> |SE(BSS)| -> |VAD(vadnet1_medium)| -> |WakeNet(wn9_hiwalle_tts2,)| -> [output]
+I (1532) AFE: AFE Pipeline: [input] -> |AEC(FD_LOW_COST, NLP_AGGRESSIVE)| -> |SE(BSS)| -> |VAD(vadnet1_medium)| -> |WakeNet(wn9_hiwalle_tts2,)| -> [output]
+I (11602) s3_afe: feed=156 fetch=311 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=4096 ring_free_pct=1.000 feed_max_us=53034 fetch_wait_max_us=107471 stack=1904/1820 internal_min=16892 internal_largest=8704 dma_largest=8704 psram_free=6904576
+I (19582) SELF-WAKE-PROBE: begin round=0
+I (19832) audio_resource: playback=00000000-0000-4000-8000-000000000001 state=playing error=-
+I (21612) s3_afe: feed=312 fetch=624 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=4096 ring_free_pct=0.980 feed_max_us=63342 fetch_wait_max_us=107471 stack=1904/1820 internal_min=12792 internal_largest=7680 dma_largest=4864 psram_free=6375276
+I (23212) SELF-WAKE-PROBE: end round=0 bytes=209918 elapsed_ms=3637 drained=1 error=none
+I (23212) audio_output: generation=930001 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=14719
+I (23222) audio_output: generation=930001 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (26232) SELF-WAKE-PROBE: begin round=1
+I (26492) audio_resource: playback=00000000-0000-4000-8000-000000000001 state=playing error=-
+I (30022) SELF-WAKE-PROBE: end round=1 bytes=220158 elapsed_ms=3789 drained=1 error=none
+I (30022) audio_output: generation=930002 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=12095
+I (30022) audio_output: generation=930002 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (31642) s3_afe: feed=469 fetch=937 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=12288 ring_free_pct=1.000 feed_max_us=63491 fetch_wait_max_us=107471 stack=1904/1820 internal_min=12792 internal_largest=8704 dma_largest=8704 psram_free=6904152
+I (33062) SELF-WAKE-PROBE: begin round=2
+I (33282) audio_resource: playback=00000000-0000-4000-8000-000000000001 state=playing error=-
+I (41652) s3_afe: feed=625 fetch=1249 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=20480 ring_free_pct=1.000 feed_max_us=63491 fetch_wait_max_us=107471 stack=1904/1820 internal_min=12792 internal_largest=7680 dma_largest=4864 psram_free=6362384
+I (51682) s3_afe: feed=782 fetch=1563 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=20480 ring_free_pct=1.000 feed_max_us=63491 fetch_wait_max_us=107471 stack=1904/1820 internal_min=12792 internal_largest=7680 dma_largest=4864 psram_free=6353676
+I (61722) s3_afe: feed=939 fetch=1877 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=24576 ring_free_pct=1.000 feed_max_us=63491 fetch_wait_max_us=107471 stack=1904/1820 internal_min=12792 internal_largest=7680 dma_largest=4864 psram_free=6375020
+I (63602) SELF-WAKE-PROBE: end round=2 bytes=1935342 elapsed_ms=30539 drained=1 error=none
+I (63602) audio_output: generation=930003 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=12319
+I (63602) audio_output: generation=930003 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (66612) SELF-WAKE-PROBE: complete
+I (71762) s3_afe: feed=1096 fetch=2191 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=32768 ring_free_pct=1.000 feed_max_us=63491 fetch_wait_max_us=107471 stack=1904/1820 internal_min=12792 internal_largest=15872 dma_largest=15872 psram_free=6903940
+I (81762) s3_afe: feed=1252 fetch=2504 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=43 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=36864 ring_free_pct=0.980 feed_max_us=63491 fetch_wait_max_us=107471 stack=1904/1820 internal_min=12792 internal_largest=15872 dma_largest=15872 psram_free=6903940

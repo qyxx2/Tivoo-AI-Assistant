@@ -1,0 +1,20 @@
+I (1492) AFE: AFE Pipeline: [input] -> |AEC(SR_HIGH_PERF, NLP_OFF)| -> |SE(BSS)| -> |VAD(vadnet1_medium)| -> |WakeNet(wn9_hiwalle_tts2,)| -> [output]
+I (1522) AFE: AFE Pipeline: [input] -> |AEC(SR_HIGH_PERF, NLP_OFF)| -> |SE(BSS)| -> |VAD(vadnet1_medium)| -> |WakeNet(wn9_hiwalle_tts2,)| -> [output]
+I (11582) s3_afe: feed=156 fetch=311 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=41 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=8192 ring_free_pct=1.000 feed_max_us=53503 fetch_wait_max_us=94075 stack=2076/1704 internal_min=17984 internal_largest=9728 dma_largest=9728 psram_free=6898480
+I (19572) SELF-WAKE-PROBE: begin round=0
+I (21592) s3_afe: feed=312 fetch=624 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=41 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=8192 ring_free_pct=0.980 feed_max_us=61668 fetch_wait_max_us=94075 stack=2076/1704 internal_min=13884 internal_largest=7680 dma_largest=5888 psram_free=6369180
+I (23262) SELF-WAKE-PROBE: end round=0 bytes=215038 elapsed_ms=3697 drained=1 error=none
+I (23262) audio_output: generation=930001 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=12319
+I (23272) audio_output: generation=930001 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (26282) SELF-WAKE-PROBE: begin round=1
+I (29922) SELF-WAKE-PROBE: end round=1 bytes=215038 elapsed_ms=3645 drained=1 error=none
+I (29922) audio_output: generation=930002 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=12319
+I (29932) audio_output: generation=930002 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (31632) s3_afe: feed=469 fetch=937 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=41 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=16384 ring_free_pct=1.000 feed_max_us=62902 fetch_wait_max_us=94075 stack=2076/1704 internal_min=13884 internal_largest=9728 dma_largest=9728 psram_free=6898056
+I (32942) SELF-WAKE-PROBE: begin round=2
+I (36592) SELF-WAKE-PROBE: end round=2 bytes=215038 elapsed_ms=3649 drained=1 error=none
+I (36592) audio_output: generation=930003 TX drained=1 underruns=0 queue_high_water=5120 missed_eofs=0 reference_peak=12319
+I (36592) audio_output: generation=930003 missing_samples=0 max_gap_ms=0 rebuffers=0
+I (39642) SELF-WAKE-PROBE: complete
+I (41662) s3_afe: feed=626 fetch=1251 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=41 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=20480 ring_free_pct=1.000 feed_max_us=62902 fetch_wait_max_us=94075 stack=2076/1704 internal_min=13884 internal_largest=16384 dma_largest=16384 psram_free=6897844
+I (51672) s3_afe: feed=782 fetch=1564 feed_errors=0 fetch_errors=0 rx_gaps=1 resets=0 overruns=41 missed_eof=0 capture_overruns=0 capture_stack=2748 cache_samples_ignored=20480 ring_free_pct=0.980 feed_max_us=62902 fetch_wait_max_us=94075 stack=2076/1704 internal_min=13884 internal_largest=16384 dma_largest=16384 psram_free=6897844

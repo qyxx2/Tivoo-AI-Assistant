@@ -1,0 +1,25 @@
+{
+  "branch": "feature/tivoo-control-center",
+  "base_commit": "4c9d161",
+  "state": "original production firmware restored; root cause unresolved",
+  "firmware_mode": "SR_HIGH_PERF, NLP_OFF",
+  "chip": "ESP32-S3",
+  "mac": "b8:1f:3f:aa:82:e0",
+  "app_offset": "0x10000",
+  "restore_image": {
+    "path": "/work/self-wake-before-app-20261127.bin",
+    "bytes": 3145728,
+    "sha256": "41cb4cc1dbf186fff24aa045ea3e7898a7ff507f3ad7dd86b1472a306db52a7a"
+  },
+  "write_and_independent_verify_passed": true,
+  "candidate_fd_high": "rejected: output underruns and capture drops",
+  "candidate_fd_low_aggr": "rejected: live command recognition delayed/failed",
+  "persona": "瓦力",
+  "wake_model": "wn9_hiwalle_tts2",
+  "product_source_changes_retained": false,
+  "watch": {
+    "duration_hours": 24,
+    "max_bytes": 8388608,
+    "raw_microphone_audio_recorded": false
+  }
+}

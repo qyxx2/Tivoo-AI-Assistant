@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "initialization_only": false,
+  "failures": [],
+  "observed_runtime_seconds": 40.08,
+  "reports": 5,
+  "last": {
+    "feed": "782",
+    "fetch": "1564",
+    "feed_errors": "0",
+    "fetch_errors": "0",
+    "rx_gaps": "1",
+    "resets": "0",
+    "overruns": "43",
+    "missed_eof": "0",
+    "capture_overruns": "0",
+    "capture_stack": "2748",
+    "cache_samples_ignored": "18432",
+    "ring_free_pct": "0.980",
+    "feed_max_us": "63402",
+    "fetch_wait_max_us": "113941",
+    "stack": "1904",
+    "internal_min": "12792",
+    "internal_largest": "15872",
+    "dma_largest": "15872",
+    "psram_free": "6903940"
+  }
+}

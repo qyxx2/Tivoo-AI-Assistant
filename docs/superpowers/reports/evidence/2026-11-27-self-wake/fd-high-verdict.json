@@ -1,0 +1,9 @@
+{
+  "passed": false,
+  "playbacks": 3,
+  "self_wakes": 0,
+  "failures": [
+    "physical output discontinuity",
+    "output missing samples or rebuffered"
+  ]
+}
