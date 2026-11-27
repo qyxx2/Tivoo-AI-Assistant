@@ -160,12 +160,14 @@
 - 若使用 accept/retain 双阈值，冻结二者；若 backend 使用等价参数，记录其含义。
 - 明确 PASS/NO-GO。
 
-- [ ] **Step 1:** 检查 NAS 现有可复用 sherpa-onnx/本地 speaker 能力和 CPU 环境；只保留 1–2 个合理候选。
-- [ ] **Step 2:** 建立显式测试采集路径，用真实 S3 16 kHz mono S16LE 取正/负样本；普通运行不采集。
-- [ ] **Step 3:** 对候选跑离线分离度 + 持续实时 benchmark。
-- [ ] **Step 4:** 若无候选同时满足“实时 step + 可接受 target/TV 分离度”，报告 NO-GO 并停止后续 Batch，不降低阈值硬上线。
-- [ ] **Step 5:** 若 PASS，冻结第一版参数并删除/关闭临时默认采集；原始录音仅保留显式验收所需临时副本。
-- [ ] **Step 6:** 提交 probe/report（不提交模型二进制和用户原始音频）。
+> **2026-11-28 B4 execution:** **NO-GO**。CAMPPlus 已通过真实 NAS 实时预算，WeSpeaker 因 p95 超出 200–300 ms step 预算淘汰；现有证据没有可验证标签的“目标用户近/中距离 + 真实电视常用音量”S3 SR-AFE 语料，因此 TSG-C101/C102/C103 不允许冻结阈值或进入 B5。详见 [B4 probe report](../reports/2026-11-28-target-speaker-backend-probe.md)。
+
+- [x] **Step 1:** 检查 NAS 现有可复用 sherpa-onnx/本地 speaker 能力和 CPU 环境；只保留 1–2 个合理候选。
+- [x] **Step 2:** 核对显式测试采集路径与现有语料；现有一次性 P68TRACE 可采真实 S3 AFE PCM、默认关闭，但本轮没有满足合同标签要求的正/负样本，按硬门禁记为采集验收失败而不是伪造样本。
+- [x] **Step 3:** 对候选完成真实 NAS 持续 realtime benchmark；离线 target/TV 分离度因 Step 2 缺少合法标注语料无法成立，不用生成/未标注 PCM 代替。
+- [x] **Step 4:** 无候选获得“实时 step + 可接受 target/TV 分离度”的完整证据，报告 NO-GO 并停止后续 Batch，不降低阈值硬上线。
+- [x] **Step 5:** NO-GO 分支不适用 PASS 参数冻结；确认阈值、window/step、hysteresis/grace/tail 均未伪冻结，临时采集保持默认关闭。
+- [x] **Step 6:** 提交 probe/report（不提交模型二进制和用户原始音频）。
 
 **Stop after this commit.**
 
