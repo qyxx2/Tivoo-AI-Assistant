@@ -46,6 +46,7 @@ class _MicSession:
 
 StopSender = Callable[[str, str], Awaitable[None]]
 InterruptedHandler = Callable[[dict], Awaitable[None]]
+LocalPcmObserver = Callable[[str, int, bytes], None]
 
 
 def _require_uuid(payload: dict, field_name: str) -> str:
@@ -70,6 +71,7 @@ class AudioSessionManager:
         self._active_session: _MicSession | None = None
         self._iterators: set[_MicSession] = set()
         self._interrupted_handler: InterruptedHandler | None = None
+        self._local_pcm_observer: LocalPcmObserver | None = None
         self._shutdown = False
         self.overflow_count = 0
         self._local_seen: set[str] = set()
@@ -87,6 +89,12 @@ class AudioSessionManager:
             return False
         self._followup_grant = session_id
         return True
+
+    def set_local_pcm_observer(self, observer: LocalPcmObserver | None) -> None:
+        """Set the non-owning observer for accepted local ingress PCM."""
+        if observer is not None and not callable(observer):
+            raise TypeError("local PCM observer must be callable")
+        self._local_pcm_observer = observer
 
     @property
     def active_session_id(self) -> str | None:
@@ -438,10 +446,13 @@ class AudioSessionManager:
                 session, "handoff_overflow", notify_device=True, clear=True
             )
             return
-        session.history.append((session.tail, data))
+        start_offset = session.tail
+        session.history.append((start_offset, data))
         session.tail = new_tail
         self._trim_ingress(session)
         session.data_ready.set()
+        if session.local_mode and self._local_pcm_observer is not None:
+            self._local_pcm_observer(session.session_id, start_offset, data)
 
     @staticmethod
     def _trim_ingress(session: _MicSession) -> None:

@@ -275,3 +275,50 @@ async def test_device_and_server_target_endpoint_first_wins(winner):
         assert manager.local_endpoint_source(SESSION_1) == winner
         assert [part async for part in audio] == []
         assert manager.local_input_drained(SESSION_1)
+
+
+async def test_local_pcm_observer_reports_accepted_offsets_without_owning_consumer():
+    observed = []
+    ready = AsyncMock()
+    duplicate_ready = AsyncMock()
+    manager = AudioSessionManager()
+    manager.set_local_pcm_observer(
+        lambda session_id, start_offset, pcm: observed.append(
+            (session_id, start_offset, pcm)
+        )
+    )
+    await manager.async_start_session(local_start(), persistent=True, local_mode=True)
+    await manager.async_handle_gate(gate())
+
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=ready
+    ) as audio:
+        first = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        ready.assert_awaited_once()
+        await manager.async_handle_activity(activity("speech_start"))
+
+        frame_1 = bytes([1]) * 640
+        frame_2 = bytes([2]) * 640
+        await manager.async_push_pcm(SESSION_1, frame_1)
+        assert await first == frame_1
+        await manager.async_push_pcm(SESSION_1, frame_2)
+
+        assert observed == [
+            (SESSION_1, 0, frame_1),
+            (SESSION_1, 640, frame_2),
+        ]
+
+        async with manager.audio_subscription(
+            SESSION_1, on_pull=duplicate_ready
+        ) as duplicate:
+            with pytest.raises(RuntimeError, match="duplicate consumer"):
+                await anext(duplicate)
+        duplicate_ready.assert_not_awaited()
+        ready.assert_awaited_once()
+
+        await manager.async_handle_activity(
+            activity("speech_end", pcm_samples=640)
+        )
+        assert [part async for part in audio] == [frame_2]
+        assert manager.local_input_drained(SESSION_1)

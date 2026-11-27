@@ -306,3 +306,18 @@ async def test_server_target_endpoint_rejects_non_local_and_stale_sessions():
     assert not await manager.async_server_target_endpoint(SESSION_1, 4)
     assert not await manager.async_server_target_endpoint(SESSION_2, 4)
     assert manager.local_endpoint_source(SESSION_1) is None
+
+
+async def test_local_pcm_observer_ignores_non_local_persistent_ingress():
+    observed = []
+    manager = AudioSessionManager()
+    manager.set_local_pcm_observer(lambda *args: observed.append(args))
+    await manager.async_start_session(_start_payload(), persistent=True)
+
+    async with manager.audio_subscription(SESSION_1, start=0) as audio:
+        chunk = b"one!"
+        await manager.async_push_pcm(SESSION_1, chunk)
+        await manager.async_end_session(SESSION_1, "completed")
+        assert await _collect(audio) == [chunk]
+
+    assert observed == []
