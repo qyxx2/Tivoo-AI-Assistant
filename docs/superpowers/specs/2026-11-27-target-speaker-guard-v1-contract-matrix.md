@@ -37,12 +37,13 @@ V1 明确不解决：
 | `audio_session.py::_MicSession` | local session 已有唯一 `session_id`、`tail`、`history`、consumer cursors、`input_finished`、`input_drained`、`aborted`。 |
 | `AudioSessionManager.async_push_pcm()` | local PCM 固定 16 kHz / mono / S16LE；每次 payload 必须为完整 20 ms 帧倍数；只有 ready + gate + speech_start 后才接收。 |
 | `HANDOFF_BYTES=480000` | 当前 persistent ingress 最多保留约 15 s 的 16 kHz mono S16LE 历史窗口，并由 cursor 防止未读数据被无声淘汰。 |
-| `audio_subscription()` | persistent ingress 已支持独立 cursor；local consumer 首次 pull 时发送 STT_READY；自然 drain 到 input tail 才设置 `input_drained=true`。 |
+| `audio_subscription()` / `_iterate_ingress()` | persistent ingress 的数据结构支持 cursor，但 `local_mode` 当前明确只允许一个带 `on_pull` 的 STT consumer；第二个 local subscription 会因 `session.ready` / `on_pull` 约束失败。local STT consumer 首次 pull 发送 STT_READY，自然 drain 到 input tail 才设置 `input_drained=true`。Guard 因此不能直接冒充第二个 local STT consumer。 |
 | `async_handle_activity(speech_end)` | 当前只有设备 speech_end 才设置 `input_finished=true`；设备 endpoint 要求 `pcm_samples * 2 == tail`。 |
 | `_iterate_ingress()` | local 输入只有在 `input_finished && cursor==tail` 的自然耗尽路径才视作正常 EOF；abort/清理不是正常 STT EOF。 |
 | `_finish_session()` | 对 local session 会设置 `aborted=true`；因此不能把现有 stop/finish 直接当作 server normal endpoint。 |
 | `__init__.py` | 已有 `TYPE_MIC_CAPTURE_STOP (0x23)` 的 stop sender，可按 session_id + reason 通知 S3 停止当前 MIC capture，无需新增设备消息类型。 |
-| `assist_satellite.py::on_activity()` | S3 `speech_start` 当前会取消 command timeout 并 arm 17 s local speech timeout；`speech_end` 只更新观察状态，最终仍以 ingress EOF 驱动 STT。 |
+| S3 `s3_local_turn.c` + HA `transport.py` | local turn 收到 `MIC_CAPTURE_STOP` 后会置 `stop`，随后以 `MIC_SESSION_END(reason=ha_stop)` 收尾；HA 当前把该消息统一交给 `async_end_session()`，而 local `async_end_session()` 会走 `_finish_session()` 并 `aborted=true`/clear。因此 server seal 后的这个既有 stop 回包必须被识别为已封口 session 的迟到收尾，不能继续按当前 abort 路径处理。 |
+| `assist_satellite.py::on_gate()/on_activity()` | gate 后当前 HA command timeout 为首轮 5 s、follow-up 6 s；任意 S3 `speech_start` 会取消该 timer 并 arm 17 s local speech timeout。Guard 的 no-target 预算若要抵抗电视误触发，必须独立保留 gate→target 的原 command-start 截止语义。`speech_end` 只更新观察状态，最终仍以 ingress EOF 驱动 STT。 |
 | local Pipeline | 当前 local Pipeline 锁定 device-endpoint Sherpa；HA 自己出现 STT VAD 或 STT 在 local ingress 正常 drain 前结束会被视为错误。 |
 | `STT_END` | 只有 command_started、无 error、非空最终文本才设置 `valid_stt=true` 并进入现有 local route / Qwen fallback。 |
 | 当前诊断 | 已有真实现场证据：电视人声持续时 S3 可正常 ready/上传但长时间没有 speech_end，最终 speech_timeout；电视暂停后相同命令可正常在约 1～2 s 收音后完成。 |
@@ -112,30 +113,21 @@ FALLBACK
 
 ### 3.4 SpeakerProfile
 
-逻辑 schema 固定为：
+V1 在尚未选定 speaker backend 前**不冻结单一 embedding 表示法**。持久化 profile 只冻结最小逻辑字段：
 
-```json
-{
-  "schema_version": 1,
-  "profile_id": "<stable id>",
-  "model_id": "<speaker embedding model id>",
-  "model_fingerprint": "<model file/version fingerprint>",
-  "embedding_dim": 0,
-  "embedding": [],
-  "enrollment_utterances": 0,
-  "enrollment_speech_ms": 0,
-  "accept_threshold": null,
-  "retain_threshold": null,
-  "created_at": "<UTC ISO-8601>"
-}
-```
+- `schema_version`、稳定 `profile_id`；
+- backend / model 标识与可复现 fingerprint；
+- backend 自己可验证版本的 speaker profile payload（可以是单向量、多 enrollment 向量或模型原生表示，但不得是原始音频）；
+- enrollment 句数与有效语音时长摘要；
+- 进入/保持 target 所需的校准参数；
+- 创建时间。
 
 合同：
 
 - V1 每个 Tivoo ConfigEntry 最多绑定一个 active target profile。
-- `embedding` 必须是模型输出聚合后的归一化向量，不是原始音频。
-- `accept_threshold` 用于进入目标状态；`retain_threshold` 用于状态滞回，必须满足 `retain_threshold <= accept_threshold`。
-- profile 必须绑定模型 fingerprint；模型变化后旧 profile 不得静默继续使用。
+- profile payload 的内部维度/聚合方式由最终选定 backend 决定，合同层不预设“必须是一条平均归一化 embedding”。
+- 若采用 `accept_threshold` / `retain_threshold`，必须满足 `retain_threshold <= accept_threshold`；backend 使用等价滞回参数也可。
+- profile 必须绑定 backend/model fingerprint 与 payload 版本；任一不兼容时旧 profile 不得静默继续使用。
 - profile 不包含原始录音。
 
 ## 4. 合同状态标记
@@ -168,21 +160,21 @@ FALLBACK
 |---|---|---|---|
 | TSG-C09 | **V1 单目标用户** | 一个 ConfigEntry 同时只认一个 active target profile；不实现多 speaker 权限路由。 | DECIDED |
 | TSG-C10 | **必须显式 enrollment** | 不从普通日常对话、电视声、历史 transcript 或随机命令自动学习目标用户。 | HARD BOUNDARY |
-| TSG-C11 | **禁止在线自更新 profile** | V1 运行中不得因某轮高分就修改 enrollment embedding；重新 enrollment 必须是显式动作。 | HARD BOUNDARY |
-| TSG-C12 | **模型/profile 强绑定** | model_id、fingerprint、embedding dimension 任一不匹配时 profile 无效，Guard 进入 disabled/fallback。 | HARD BOUNDARY |
+| TSG-C11 | **禁止在线自更新 profile** | V1 运行中不得因某轮高分就修改 enrollment profile payload；重新 enrollment 必须是显式动作。 | HARD BOUNDARY |
+| TSG-C12 | **模型/profile 强绑定** | backend/model fingerprint、profile payload 版本或 backend 自身兼容性校验任一不通过时 profile 无效，Guard 进入 disabled/fallback。 | HARD BOUNDARY |
 | TSG-C13 | **profile 缺失不阻塞语音** | 没有 profile 时功能等价当前基线，不等待、不报 STT 错、不禁止唤醒。 | FAIL-OPEN |
-| TSG-C14 | **profile 本地保存** | speaker embedding/profile 只保存在本地项目/HA 配置范围，不上传云端。 | HARD BOUNDARY |
+| TSG-C14 | **profile 本地保存** | speaker profile 只保存在本地 HA/NAS 持久化范围，不上传云端；具体文件/存储结构留给实现，不在合同层绑定。 | HARD BOUNDARY |
 | TSG-C15 | **原始 enrollment 音频默认不持久化** | enrollment 生成 profile 后默认删除临时原始音频；若后续需要保留校准样本，必须另行显式设计。 | HARD BOUNDARY |
-| TSG-C16 | **模型替换需重新核销 profile** | 不能在模型升级后沿用旧阈值和 embedding 并宣称兼容。 | HARD BOUNDARY |
+| TSG-C16 | **模型替换需重新核销 profile** | backend/model 变化后必须重新通过兼容性与校准检查；不能静默沿用旧 profile/阈值并宣称兼容。 | HARD BOUNDARY |
 
 ### 5.3 Speaker backend 与阈值
 
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
-| TSG-C17 | **本地推理接口固定，部署形态不预绑** | backend 可来自 sherpa-onnx 现有技术栈、独立本地 worker 或 HA 可安全调用的本地 provider；对 HA 必须暴露有界的 embedding/similarity 接口。 | DECIDED |
-| TSG-C18 | **禁止云端 speaker verification** | V1 不把命令 PCM 或 embedding 发给外部云服务做身份判断。 | HARD BOUNDARY |
+| TSG-C17 | **本地推理接口固定，部署形态不预绑** | backend 可来自 sherpa-onnx 现有技术栈、独立本地 worker 或 HA 可安全调用的本地 provider；对 HA 只要求暴露有界、可取消/超时的 target similarity/decision 能力，不强制某一种 embedding API。 | DECIDED |
+| TSG-C18 | **禁止云端 speaker verification** | V1 不把命令 PCM 或 speaker profile/特征发给外部云服务做身份判断。 | HARD BOUNDARY |
 | TSG-C19 | **运行输入格式复用现有 PCM** | speaker backend 接收与 HA ingress 同源的 16 kHz mono S16LE S3 SR-AFE 输出，不另取 raw microphone 通道。 | HARD BOUNDARY |
-| TSG-C20 | **阈值不得拍脑袋写死** | `accept_threshold` / `retain_threshold` 必须由实际 Tivoo/S3 PCM 样本测量锁定。 | EMPIRICAL GATE |
+| TSG-C20 | **阈值不得拍脑袋写死** | `accept_threshold` / `retain_threshold` 或 backend 的等价判定参数必须由实际 Tivoo/S3 PCM 样本测量锁定。 | EMPIRICAL GATE |
 | TSG-C21 | **阈值优先压低 false accept** | 校准选择优先避免电视/其他人被判为 target；目标用户低置信度允许回退原链，不用冒险强判。 | DECIDED |
 | TSG-C22 | **必须有 hysteresis** | 进入 target 与维持 target 使用不同门槛或等价的滞回机制，禁止单阈值来回抖动直接驱动 endpoint。 | HARD BOUNDARY |
 | TSG-C23 | **单窗口不得决定终态** | 至少需要连续/聚合证据才能进入 TARGET_ACTIVE 或 TARGET_ENDED；单个异常 score 不得封口。 | HARD BOUNDARY |
@@ -192,26 +184,26 @@ FALLBACK
 
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
-| TSG-C25 | **RX 路径禁止阻塞推理** | `async_push_pcm()`/transport RX 只做有界投递或状态更新；不得同步执行 speaker model。 | HARD BOUNDARY |
+| TSG-C25 | **RX 路径禁止阻塞推理** | `async_push_pcm()`/transport RX 只做有界投递或状态更新；不得同步执行 speaker model。Guard 观察必须走非拥有型 side tap/observer seam，不能把当前 local `audio_subscription()` 当第二个 STT consumer。 | HARD BOUNDARY |
 | TSG-C26 | **分析队列有界** | Guard 的 PCM/feature queue 必须有固定上限；推理落后时不得无限堆积。 | HARD BOUNDARY |
 | TSG-C27 | **实时性优先于补算旧窗口** | Guard backlog 超过实时预算时应丢弃过旧分析任务并进入 degraded/fallback，不能数秒后补算旧 speaker 窗口再触发 endpoint。 | FAIL-OPEN |
-| TSG-C28 | **不复制整轮 15 s PCM** | Guard 自己不得再保留一份完整 HANDOFF window；额外 raw PCM ring 只允许覆盖 speaker window + pre-roll + 少量步进余量，目标不超过约 2 s。 | HARD BOUNDARY |
-| TSG-C29 | **保留现有 ingress history owner** | 全量短期 PCM 历史仍由当前 AudioSessionManager/history 管理；Guard 不建立第二套长期音频数据面。 | REUSED |
+| TSG-C28 | **不复制整轮 15 s PCM** | Guard 自己不得再保留一份完整 HANDOFF window；若 backend 需要额外 raw PCM ring，只允许覆盖当前 speaker window、必要 pre-roll 与少量步进余量。具体字节预算由最终 window/backend 决定，不在合同层虚构“2 s”硬值。 | HARD BOUNDARY |
+| TSG-C29 | **保留现有 ingress / STT owner** | 全量短期 PCM 历史仍由当前 AudioSessionManager/history 管理；local STT consumer 继续是 STT_READY、正常 drain 与 `input_drained` 的唯一 owner。Guard 不建立第二套长期数据面，也不得改变这些 lifecycle 标志。 | REUSED |
 | TSG-C30 | **offset 使用 ingress 字节坐标** | first/last target、logical start/end 必须使用当前 session 的 ingress byte offset；不得用 wall clock 猜 offset。 | HARD BOUNDARY |
 | TSG-C31 | **offset 至少 sample 对齐** | 所有逻辑裁剪点必须是偶数字节；实现优先对齐现有 20 ms / 640-byte frame 边界。 | DECIDED |
 | TSG-C32 | **Guard 只观察 prompt 后的新鲜命令 PCM** | 沿用当前 prompt 后 start offset；不得把 wake-word 尾巴或旧 session PCM 当 enrollment/target evidence。 | REUSED |
 
-### 5.5 STT 前置 holdback 与首部裁剪
+### 5.5 STT 前置 holdback 与可选首部裁剪
 
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | TSG-C33 | **Pipeline/consumer 可立即建立** | local STT Pipeline 仍可按现有时序启动并触发 STT_READY；Guard 不允许先跑完整 speaker verification 再建立 Pipeline。 | HARD BOUNDARY |
-| TSG-C34 | **首个 STT PCM 可短暂 holdback** | 为允许裁掉 target 前电视对白，V1 可在 HA 内部暂缓向 Sherpa yield 首批 PCM，但 ingress 必须继续正常接收。 | DECIDED |
-| TSG-C35 | **holdback 不是固定等待** | 一旦 device endpoint 到达、Guard fallback，或 target 已确认，必须立即释放相应音频；禁止每轮固定等待 0.8～1.2 s 后才开始 STT。 | HARD BOUNDARY |
+| TSG-C34 | **首部裁剪是可选增强，不是 server endpoint 前置条件** | 若真实 A/B 证明 target 前电视对白会明显污染 STT，可在 HA 内部短暂 holdback 首批 PCM 后做 leading trim；若收益不足或引入固定等待，V1 允许只实现可靠的 server logical-end。无论是否启用首裁剪，ingress 都必须继续正常接收。 | DECIDED |
+| TSG-C35 | **启用 holdback 时不得变成固定等待** | 仅在启用 leading trim 时适用；一旦 device endpoint 到达、Guard fallback，或 target 已确认，必须立即释放相应音频，禁止每轮固定等待一个完整 speaker window。 | HARD BOUNDARY |
 | TSG-C36 | **device endpoint 优先保底** | 如果 S3 在 target 尚未确认前已正常 speech_end，则立即按原 start→device tail 全量送 Sherpa，不因 Guard 未完成而延迟或丢弃该轮。 | HARD BOUNDARY |
-| TSG-C37 | **首部只裁一次** | 只有在尚未向 Sherpa 发出任何命令 PCM、且 target 已可信确认时，才允许把逻辑 STT start 推进到 first_target-pre_roll。 | HARD BOUNDARY |
+| TSG-C37 | **首部只裁一次** | 若启用 leading trim，只有在尚未向 Sherpa 发出任何命令 PCM、且 target 已可信确认时，才允许把逻辑 STT start 推进到 first_target-pre_roll。 | HARD BOUNDARY |
 | TSG-C38 | **一旦已向 STT 发出 PCM 不回滚** | 不允许 rewind Sherpa、重复发送已消费 PCM 或中途重开 STT 来实现首部裁剪。 | HARD BOUNDARY |
-| TSG-C39 | **pre-roll 必须保留** | first_target 前保留少量 pre-roll，防止 speaker 检测窗口导致首音素被切；精确时长由实机语料锁定。 | EMPIRICAL GATE |
+| TSG-C39 | **leading trim 必须保留 pre-roll** | 若启用 leading trim，first_target 前必须保留少量 pre-roll，防止 speaker 检测窗口导致首音素被切；精确时长由实机语料锁定。 | EMPIRICAL GATE |
 | TSG-C40 | **命令内部禁止按 speaker score 剪洞** | first_target 与 logical end 之间保持连续 PCM；non_target/uncertain 窗口不能在中间删除音频。 | HARD BOUNDARY |
 
 ### 5.6 Target Speaker 状态机
@@ -236,7 +228,7 @@ FALLBACK
 | TSG-C51 | **no-target 是受控无命令终态** | 电视单独讲话且 Guard 有充分 non_target 证据时，可提前结束本轮为 `no_target_speaker`；不进入 Sherpa/local intent/Qwen。 | DECIDED |
 | TSG-C52 | **no-target 不是 STT error** | 用户可观测结果应是“本轮没有可信目标命令/取消”，不是 Pipeline/STT failure。 | HARD BOUNDARY |
 | TSG-C53 | **uncertain 不能冒充 no-target** | 如果只有低置信度/混合语音，不能提前 no-target；保持现有 timeout 作为安全回退。 | HARD BOUNDARY |
-| TSG-C54 | **no-target deadline 不得扩大现有等待窗** | 其等待预算必须落在当前首轮/续聊 command-start 预算内，不允许新功能让无用户场景等待更久。 | HARD BOUNDARY |
+| TSG-C54 | **no-target deadline 独立保留现有 gate→command 预算** | 以 command gate 为起点，当前基线首轮最多 5 s、follow-up 最多 6 s 等待可信 target；电视触发的 `speech_start` 不得取消这条 Guard deadline。实现应复用同一组生命周期常量/语义，不再复制一套更长 magic number。 | HARD BOUNDARY |
 | TSG-C55 | **device endpoint 抢先则保留原行为** | WAIT_TARGET 中若 S3 正常 speech_end 先发生，立即按现有 STT 路径处理，不因为没有 target confirmation 就丢弃这一轮。 | HARD BOUNDARY |
 | TSG-C56 | **no-target 通过现有 MIC_CAPTURE_STOP 收尾设备** | 复用 0x23 定向停止匹配 session；不新增 S3 消息。 | REUSED |
 
@@ -253,9 +245,9 @@ FALLBACK
 | TSG-C63 | **STT_END 合法性跟随 normal logical EOF** | local Pipeline 的“STT 提前结束”保护要认可 server_target logical drain；其它提前 STT_END 仍是错误。 | HARD BOUNDARY |
 | TSG-C64 | **first valid normal endpoint wins** | device/server_target 竞争时只允许一个终态；后到 normal endpoint 只能作为 stale/idempotent 事件处理。 | HARD BOUNDARY |
 | TSG-C65 | **device endpoint 语义不改变** | device speech_end 的 `pcm_samples * 2 == physical tail` 校验继续保留；V1 不放宽现有设备 endpoint 合同。 | REUSED |
-| TSG-C66 | **server endpoint 后通知 S3 停止 capture** | 封口完成后复用现有 `MIC_CAPTURE_STOP 0x23`，reason 使用明确的 server-target 原因；通知失败不撤销已经合法形成的 HA EOF。 | REUSED |
+| TSG-C66 | **server endpoint 后复用现有 stop，且 seal 必须先成立** | 先完成 HA server seal，再发送现有 `MIC_CAPTURE_STOP 0x23`。真实 S3 local turn 随后会以 `MIC_SESSION_END(reason=ha_stop)` 收尾；这个回包对已 sealed session 只能作为迟到设备收尾/ack 处理，不能再进入现有 local `_finish_session()` 的 abort/clear 语义。stop 通知失败也不撤销已经合法形成的 HA EOF。 | REUSED |
 | TSG-C67 | **server seal 后迟到 PCM 不得反杀正常 STT** | 同一已封口 session 后到的 MIC_PCM 必须丢弃/记 stale，不得走当前 `invalid_local_pcm -> abort/clear` 把正在 drain 的 Sherpa 变成失败。 | HARD BOUNDARY |
-| TSG-C68 | **server seal 后迟到 speech_end 幂等** | 后到设备 speech_end 不得要求它的 pcm_samples 等于 server logical end；应识别为已封口 session 的迟到设备终态并忽略/记录。 | HARD BOUNDARY |
+| TSG-C68 | **server seal 后迟到设备终态幂等** | 后到 `speech_end` 不得拿 server logical end 做原 device-tail 校验；后到 `MIC_SESSION_END`（包括 stop 导致的 `ha_stop`）也不得 abort/clear。两者都只能作为已 sealed session 的迟到设备终态忽略/记录，且不得改写 endpoint_source。 | HARD BOUNDARY |
 | TSG-C69 | **server endpoint 不提前释放 session owner** | 在 Sherpa consumer 正常 drain、Pipeline 完成其 STT 交接前，session 生命周期仍由现有 turn owner 管理。 | HARD BOUNDARY |
 | TSG-C70 | **timeout 仍是最后保险** | 如果 Guard fallback/uncertain 且设备也不 endpoint，现有 local speech timeout 继续负责有界收口。 | REUSED |
 
@@ -284,7 +276,7 @@ FALLBACK
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | TSG-C81 | **模型加载失败 fail-open** | Guard 禁用，本轮继续原 S3 endpoint + timeout；不得阻止 STT_READY。 | FAIL-OPEN |
-| TSG-C82 | **profile 无效 fail-open** | schema/model fingerprint/dimension/threshold 缺失或错误时 Guard 禁用，不尝试猜默认阈值。 | FAIL-OPEN |
+| TSG-C82 | **profile 无效 fail-open** | schema/backend/model fingerprint/profile payload compatibility/calibration 参数缺失或错误时 Guard 禁用，不尝试猜默认阈值。 | FAIL-OPEN |
 | TSG-C83 | **单次推理异常使本轮 fallback** | 不能在同一轮不断重试卡住音频；记录一次原因后交回原链。 | FAIL-OPEN |
 | TSG-C84 | **推理过载使本轮 fallback** | 队列持续落后或实时预算无法满足时停止本轮 server endpoint 决策，禁止用过时 score。 | FAIL-OPEN |
 | TSG-C85 | **服务端 endpoint stop-send 失败不破坏 HA EOF** | S3 stop 通知失败只记 degraded；HA 已封口并正常 drain 的 STT 继续完成，迟到 PCM 按 sealed 规则丢弃。 | HARD BOUNDARY |
@@ -314,7 +306,7 @@ FALLBACK
 | TSG-C99 | **enrollment 至少多句而非单句** | 必须覆盖多个发音内容和正常使用音量/距离；具体最小句数/总时长在模型选型实验中锁定。 | EMPIRICAL GATE |
 | TSG-C100 | **正样本必须覆盖实际距离变化** | 至少包含常用近/中距离，避免 profile 只对 enrollment 固定位置有效。 | EMPIRICAL GATE |
 | TSG-C101 | **负样本必须包含真实电视对白** | 阈值校准必须使用当前主要故障源：实际电视位置、常用音量的人声节目；有条件再加入其他真人负样本。 | HARD ACCEPTANCE |
-| TSG-C102 | **accept/retain 阈值由同一模型同一 PCM 链得到** | 不允许从网上示例或其他设备直接复制 similarity threshold。 | HARD BOUNDARY |
+| TSG-C102 | **身份判定参数由同一 backend 同一 PCM 链得到** | accept/retain threshold 或 backend 的等价校准参数必须来自当前模型与实际 S3 PCM 链；不允许从网上示例或其他设备直接复制。 | HARD BOUNDARY |
 | TSG-C103 | **校准失败则不启用 server endpoint** | 如果目标与电视分数没有可接受分离区间，V1 必须保持 disabled/fallback，而不是降低阈值硬上线。 | FAIL-OPEN |
 | TSG-C104 | **profile 写入原子化** | 新 enrollment 成功前旧有效 profile 保持；生成失败不得留下半个 profile。 | HARD BOUNDARY |
 
@@ -324,7 +316,7 @@ FALLBACK
 |---|---|---|---|
 | TSG-C105 | **Control Center 记录 endpoint_source** | 每轮至少可区分 `device/server_target/timeout/cancel`。 | DECIDED |
 | TSG-C106 | **记录 target 里程碑** | 可观测 first_target、last_target、server endpoint/no-target/fallback 的相对时间；与当前 turn_id/session_id 关联。 | DECIDED |
-| TSG-C107 | **记录摘要而非原始 embedding** | 可记录 score 的 min/max/last 或判定摘要用于调试；不得写入完整 speaker embedding 到普通日志。 | HARD BOUNDARY |
+| TSG-C107 | **记录判定摘要而非完整 speaker 特征** | 可记录 score 的 min/max/last 或判定摘要用于调试；不得把完整 embedding/profile payload/模型特征写入普通日志。 | HARD BOUNDARY |
 | TSG-C108 | **不长期保存命令 PCM** | Control Center/Guard 默认不落盘 MIC 音频；测试录音必须是显式诊断行为并有单独范围。 | HARD BOUNDARY |
 | TSG-C109 | **记录 server endpoint 节省时间** | 若存在可比较的原 timeout/deadline，可记录从 server endpoint 到原 deadline 的节省量；不能虚构“本来设备一定会在何时 endpoint”。 | DECIDED |
 | TSG-C110 | **降级原因可见但不刷屏** | model/profile/overload/inference failure 记录一次结构化状态；禁止每 200 ms 打 warning。 | HARD BOUNDARY |
@@ -336,16 +328,15 @@ FALLBACK
 
 | 参数 | 允许范围/约束 | 锁定依据 |
 |---|---|---|
-| speaker model | 必须能在 NAS 实时运行并输出稳定 embedding | 实际 NAS benchmark + 目标/电视分离度 |
+| speaker backend/model | 必须能在 NAS 实时运行并稳定输出 target similarity/decision | 实际 NAS benchmark + 目标/电视分离度 |
 | analysis_window_ms | 800～1200 ms | speaker 稳定性与端点延迟 |
 | analysis_step_ms | 200～300 ms | CPU 与实时性 |
-| accept_threshold | 无通用默认值 | 目标正样本 vs 电视/他人负样本 |
-| retain_threshold | `<= accept_threshold` | hysteresis 实测 |
+| accept/retain 参数 | 无通用默认值；若 backend 使用双阈值则 `retain_threshold <= accept_threshold` | 目标正样本 vs 电视/他人负样本 + hysteresis 实测 |
 | target_enter_confirm | 不允许单窗口 | false accept/false reject A/B |
 | target_end_grace_ms | 产品目标约 600～1000 ms | 中文自然停顿 + 电视持续声 |
-| pre_roll_ms | 小量、保护首音素 | 真实命令首字完整率 |
+| pre_roll_ms | 仅启用 leading trim 时需要；小量、保护首音素 | 真实命令首字完整率 |
 | tail_ms | 小量、保护尾音素 | 真实命令尾字完整率 |
-| no_target_deadline | 不超过现有 command-start 预算 | 首轮/follow-up 现有生命周期 |
+| no_target_deadline | 当前基线 gate 后首轮 5 s / follow-up 6 s；不得被 non-target `speech_start` 取消 | 复用现有 command-start 生命周期 |
 
 这些参数冻结后必须写入后续实现/验收文档；不能散落成无来源 magic number。
 
@@ -362,7 +353,7 @@ local wake/follow-up
 -> PCM ingress + Guard side analysis
 -> S3 speech_end
 -> DEVICE endpoint seals physical tail
--> Guard immediately yields/finalizes any holdback
+-> if leading holdback is enabled, release/finalize it immediately
 -> consumer drains normal EOF
 -> Sherpa STT_END
 -> existing local-first / Qwen fallback
@@ -385,6 +376,7 @@ gate
 -> SERVER_TARGET endpoint atomically seals logical_end
 -> existing MIC_CAPTURE_STOP tells S3 to stop this session
 -> late same-session PCM is ignored as sealed stale
+-> S3 may answer MIC_SESSION_END(reason=ha_stop); HA treats it as sealed-session terminal ack, not abort
 -> Sherpa consumer drains to logical_end
 -> normal STT_END
 -> existing local-first / Qwen fallback
@@ -397,7 +389,7 @@ gate
 -> S3 speech_start caused by TV
 -> Guard repeatedly sees confident non-target
 -> no target ever established
--> within existing command-start budget -> no_target_speaker
+-> within gate budget (wake 5 s / follow-up 6 s) -> no_target_speaker
 -> controlled cancel + existing MIC_CAPTURE_STOP
 -> no Sherpa final intent / no Qwen request
 ```
@@ -409,7 +401,7 @@ gate
 ```text
 model/profile/inference/CPU problem
 -> GuardState=FALLBACK
--> release any STT holdback from original start
+-> if leading holdback is enabled, release it from original start
 -> disable server/no-target decisions for this turn
 -> existing S3 speech_end + timeout path continues
 ```
@@ -421,6 +413,7 @@ model/profile/inference/CPU problem
 | device speech_end 与 server target endpoint 同时发生 | 第一个成功 CAS/原子封口者成为 endpoint_source；另一个 stale no-op。 |
 | server endpoint 后仍收到若干 MIC_PCM | 不追加到 logical STT view；不 abort/clear 当前正常 drain。 |
 | server endpoint 后收到设备 speech_end | 记录迟到 device endpoint，可忽略；不得改写 endpoint_source。 |
+| server endpoint 发出 MIC_CAPTURE_STOP 后收到 `MIC_SESSION_END(reason=ha_stop)` | 视为 sealed session 的预期设备收尾/ack；不得调用会 abort/clear 的 local finish 路径，不得改写 endpoint_source。 |
 | device endpoint 后 Guard 推理才返回 target_end | Guard callback stale；不得再发 MIC_CAPTURE_STOP 或改 logical end。 |
 | no-target cancel 后 target score 迟到 | stale；不得复活 session。 |
 | follow-up 新 session 到达时旧 Guard 仍有 worker | 旧 worker 取消/join 或结果按 session_id 丢弃；不影响新 session。 |
@@ -436,7 +429,7 @@ model/profile/inference/CPU problem
 | TSG-A01 | 安静短命令 | 目标用户单独讲话，S3 正常 speech_end | `device`；文本/本地路由与基线等价；无固定新增等待。 |
 | TSG-A02 | 电视先讲话后用户命令 | TV 持续，目标用户随后讲话并结束，S3 不 endpoint | 目标用户确认后可首部裁剪；最终 `server_target` 正常 Sherpa EOF。 |
 | TSG-A03 | 用户命令后电视继续 | 目标用户说完，TV 继续，S3 VAD 持续 speech | 约 0.6～1.0 s 级 target grace 后 `server_target`，不等 15～17 s。 |
-| TSG-A04 | 只有电视 | TV 为连续人声，目标用户未讲话，negative score 清晰 | 在现有 command-start 预算内受控 `no_target_speaker`；不进 Qwen。 |
+| TSG-A04 | 只有电视 | TV 为连续人声，目标用户未讲话，negative score 清晰 | gate 后首轮 5 s / follow-up 6 s 预算内受控 `no_target_speaker`；TV 的 `speech_start` 不延长该预算；不进 Qwen。 |
 | TSG-A05 | 只有电视但 speaker score uncertain | overlap/噪声导致无法可靠判别 | 不强制 no-target；回退原 device/timeout。 |
 | TSG-A06 | target 与 TV 高度重叠 | 目标用户和 TV 同时讲话，模型不稳定 | 允许 uncertain/fallback；不得声称 V1 完成分离。 |
 | TSG-A07 | 用户短暂停顿 | target 中间有短于 grace 的自然停顿 | 不得提前 server endpoint；整句保持连续。 |
@@ -452,12 +445,12 @@ model/profile/inference/CPU problem
 |---|---|---|
 | TSG-A13 | server endpoint 正常 drain | `input_finished=true`；consumer 到 logical_end 自然 EOF；`input_drained=true`；无 STT pipeline error。 |
 | TSG-A14 | server endpoint 后 late PCM | late PCM 被忽略，Sherpa 已发出的/待发的 logical audio 不被 clear。 |
-| TSG-A15 | server endpoint 后 late speech_end | 幂等忽略，不改 endpoint_source，不做 invalid_local_endpoint。 |
+| TSG-A15 | server endpoint 后 late device terminal | late `speech_end` 与 stop 触发的 `MIC_SESSION_END(ha_stop)` 都幂等收口；不改 endpoint_source，不做 invalid_local_endpoint，不 abort/clear 正在 drain 的 STT。 |
 | TSG-A16 | device/server race | endpoint exactly-once。 |
 | TSG-A17 | device endpoint 在 target confirm 前到达 | 立即 flush 原始命令区间并按旧 STT 处理，不丢该轮。 |
 | TSG-A18 | stop sender 失败 | HA normal EOF 仍完成；状态标 degraded；无无限 PCM 增长。 |
 | TSG-A19 | logical tail 裁剪 | Sherpa 只看到 logical_end 前数据，物理 tail 后段不进入 STT。 |
-| TSG-A20 | leading trim | 只在任何 PCM 尚未 yield 给 Sherpa 前推进 start；不得重复或 rewind。 |
+| TSG-A20 | leading trim（若启用） | 只在任何 PCM 尚未 yield 给 Sherpa 前推进 start；不得重复或 rewind。若 V1 经 A/B 决定不启用 leading trim，本项不作为 server endpoint 放行阻塞项。 |
 
 ### 9.3 路由非回归
 
@@ -499,11 +492,12 @@ model/profile/inference/CPU problem
    - stale callback。
 
 2. **AudioSessionManager / guarded stream 单测**
-   - logical start/end；
+   - server logical end；
+   - optional logical start/leading trim（若启用）；
    - normal drain；
    - late PCM；
    - endpoint race；
-   - stop-send failure；
+   - stop-send failure 与 stop 后 `MIC_SESSION_END(ha_stop)`；
    - no abort/clear regression。
 
 3. **HA Pipeline 集成测试**
@@ -526,7 +520,7 @@ model/profile/inference/CPU problem
 
 | 项目 | 当前事实 | 后续允许 | 禁止 |
 |---|---|---|---|
-| speaker embedding backend | repo 目前没有生产实现 | 选一个可在 NAS 实时运行的本地 backend，并记录模型版本/fingerprint | 写成“现有 Tivoo 已支持 speaker ID” |
+| speaker verification backend | repo 目前没有生产实现 | 选一个可在 NAS 实时运行的本地 backend，并记录模型版本/fingerprint | 写成“现有 Tivoo 已支持 speaker ID” |
 | similarity threshold | 当前无实测 | 用实际 S3 PCM 正/负样本校准 | 复制网上阈值/模型示例阈值 |
 | server normal endpoint API | 当前 AudioSessionManager 只有 device endpoint 与 abort/stop | 新增内部 normal-seal 语义并测试 | 直接拿 `async_stop_session()` 冒充正常 EOF |
 | logical_end_offset | 当前只有 physical `tail` | 为 server endpoint 增加独立 logical boundary | 修改/伪造物理 tail 来骗现有校验 |
@@ -541,12 +535,12 @@ model/profile/inference/CPU problem
 - enrollment profile 从实际 Tivoo/S3 SR-AFE 链生成或至少经同链校准。
 - 目标用户与真实电视对白存在可用 similarity 分离区间。
 - server endpoint 能在不调用 abort/clear 的情况下产生 Sherpa 正常 EOF。
-- server endpoint 后 late PCM / late speech_end 不会反杀已形成的正常 STT。
+- server endpoint 后 late PCM / late speech_end / stop 触发的 `MIC_SESSION_END(ha_stop)` 都不会反杀已形成的正常 STT。
 - device endpoint 普通场景无固定额外 speaker 等待。
 - Guard backend/profile/推理失败全部能完整回退当前稳定链。
 - HA local intent、Qwen、播放、follow-up 合同全部通过非回归。
 - 实际 NAS 上 inference 能跟上实时 step，无持续 backlog。
-- Control Center 能明确区分 device/server_target/timeout/cancel，且不保存原始 MIC PCM/embedding。
+- Control Center 能明确区分 device/server_target/timeout/cancel，且不保存原始 MIC PCM 或完整 speaker profile/特征。
 
 ## 13. 后续文档边界
 
@@ -554,7 +548,7 @@ model/profile/inference/CPU problem
 
 - speaker backend/profile/enrollment；
 - Guard 状态机与校准；
-- PCM holdback/首尾 logical boundary；
+- server logical-end / tail boundary；若真实 A/B 证明有必要，再加入 leading holdback/首部 logical boundary；
 - AudioSessionManager server normal endpoint；
 - late-frame/race/cleanup；
 - Pipeline/Control Center 接入；
