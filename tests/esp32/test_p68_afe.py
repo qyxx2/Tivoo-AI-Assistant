@@ -51,6 +51,7 @@ typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_ERR_INVALID_STATE -1
 #define ESP_ERR_NO_MEM -2
+#define ESP_ERR_INVALID_ARG -3
 #define ESP_ERR_TIMEOUT -3
 static inline const char *esp_err_to_name(int v) {(void)v;return "stub";}
 """,
@@ -139,9 +140,11 @@ void vQueueDelete(QueueHandle_t);
                     "-I", str(sr / "include/esp32s3"), "-I", str(sr / "src/include"),
                     "-I", str(MAIN.parent / "managed_components/espressif__cjson/cJSON"),
                     str(Path(__file__).with_name("p68_afe_runtime_host.c")),
-                    str(MAIN / "p68_afe_flow.c"), "-lm", "-o", str(exe)], check=True)
+                    str(MAIN / "p68_afe_flow.c"), str(MAIN / "wake_reference.c"),
+                    "-lm", "-o", str(exe)], check=True)
     results = {case: subprocess.run([str(exe), case], check=False, capture_output=True, text=True)
-               for case in ("recover", "buffer_fail", "vad_fail", "gate", "gate_cross", "capture_stall", "sr_config")}
+               for case in ("recover", "buffer_fail", "vad_fail", "gate", "gate_cross",
+                            "capture_stall", "wake_reference", "sr_config")}
     assert all(r.returncode == 0 for r in results.values()), {
         case: r.stderr for case, r in results.items() if r.returncode
     }

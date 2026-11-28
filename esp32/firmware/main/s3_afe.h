@@ -1,6 +1,7 @@
 #pragma once
 #include "esp_err.h"
 #include "p68_afe_flow.h"
+#include "wake_reference.h"
 
 /* Starts the sole consumer of b3's capture queue. AFE events are local only.
  * A sink runs synchronously in the fetch task; copy/enqueue, never block.
@@ -9,6 +10,8 @@
  * RX/TX -> fetch latency must be calibrated before a physical gate is used. */
 esp_err_t tivoo_s3_afe_start(tivoo_afe_sink_t sink, void *ctx);
 const char *tivoo_s3_afe_wake_word(int index);
+bool tivoo_s3_afe_snapshot_wake_reference(const tivoo_afe_event_t *wake,
+    tivoo_wake_reference_snapshot_t *out);
 
 /* Queue a logical-index control for the fetch owner, without waiting.
  * true means enqueued, not applied. A stale/overlapping OPEN emits GAP.

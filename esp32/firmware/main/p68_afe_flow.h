@@ -15,6 +15,7 @@ typedef struct {
     const int16_t *pcm; /* valid only during callback */
     size_t count;
     int word; /* one-based model metadata index, only for WAKE */
+    uint32_t wake_word_length_samples; /* only for authoritative WAKE */
 } tivoo_afe_event_t;
 typedef void (*tivoo_afe_sink_t)(void *ctx, const tivoo_afe_event_t *event);
 
@@ -40,4 +41,4 @@ void tivoo_afe_flow_prompt(tivoo_afe_flow_t *f, bool suppress, uint64_t wake_aft
 void tivoo_afe_flow_gap(tivoo_afe_flow_t *f);
 void tivoo_afe_flow_frame(tivoo_afe_flow_t *f, uint64_t first, const int16_t *pcm,
     size_t count, bool speech, bool vad_valid, int wake_state, int raw_channels,
-    int model, int word, size_t cache_samples);
+    int model, int word, uint32_t wake_word_length_samples, size_t cache_samples);

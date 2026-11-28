@@ -14,7 +14,14 @@ static unsigned budget, capture_count, feed_count, fetch_count;
 static unsigned reset_buffer_count, reset_vad_count, gaps;
 static bool initial_report, buffer_report, vad_report;
 static bool capture_valid, capability, stop_monitor, gate_mode, gate_requested, gate_cross;
-static unsigned starts, pcm_count;
+static bool reference_mode, reference_prompt_finished;
+static unsigned starts, pcm_count, wake_events;
+static uint32_t last_wake_length;
+static int16_t wake_snapshot_pcm[TIVOO_WAKE_REFERENCE_MAX_SAMPLES];
+static tivoo_wake_reference_snapshot_t wake_snapshot = {
+    .pcm = wake_snapshot_pcm,
+    .capacity_samples = TIVOO_WAKE_REFERENCE_MAX_SAMPLES,
+};
 static bool worker_mode;
 static uint64_t expected_feed_first;
 static uint64_t start_index;
@@ -43,6 +50,24 @@ static afe_fetch_result_t *fake_fetch(esp_afe_sr_data_t *d,TickType_t t) {
     (void)d; (void)t;
     if (!budget--) longjmp(*exit_task,1);
     ++fetch_count;
+    if (reference_mode) {
+        result.vad_state=VAD_SILENCE;
+        result.raw_data_channels=2;
+        result.wakenet_model_index=0;
+        result.wake_word_index=0;
+        result.wake_word_length=0;
+        result.wakeup_state=WAKENET_NO_DETECT;
+        if (fetch_count==2) {
+            result.wakeup_state=WAKENET_DETECTED;
+            result.wakenet_model_index=1;
+            result.wake_word_index=1;
+            result.wake_word_length=2400;
+        } else if (fetch_count==3) {
+            result.wakeup_state=WAKENET_CHANNEL_VERIFIED;
+            result.wake_word_length=2300;
+        }
+        for (size_t i=0;i<160;i++) enhanced[i]=(int16_t)(fetch_count*1000+i);
+    }
     if (gate_mode) {
         if (fetch_count==2) assert(reset_vad_count==1);
         result.vad_state=VAD_SPEECH;
@@ -84,6 +109,10 @@ void tivoo_s3_local_turn_tick(void) {
         gate_requested=true;
         tivoo_s3_afe_begin_prompt();
         assert(tivoo_s3_afe_finish_prompt(epoch_first+(gate_cross?80:0),true));
+    }
+    if (reference_mode && fetch_count==5 && !reference_prompt_finished) {
+        reference_prompt_finished=true;
+        assert(!tivoo_s3_afe_finish_prompt(flow->next,false));
     }
 }
 void tivoo_trace_start(void) {}
@@ -136,6 +165,22 @@ size_t heap_caps_get_largest_free_block(unsigned c) {(void)c;return 0;}
 size_t heap_caps_get_free_size(unsigned c) {(void)c;return 0;}
 static void sink(void *ctx,const tivoo_afe_event_t *e) {
     (void)ctx;
+    if(e->type==TIVOO_AFE_WAKE) {
+        assert(reference_mode);
+        ++wake_events;
+        last_wake_length=e->wake_word_length_samples;
+        assert(e->index==epoch_first+320 && last_wake_length==2300);
+        assert(tivoo_s3_afe_snapshot_wake_reference(e,&wake_snapshot));
+        assert(wake_snapshot.reference_start_afe_sample==epoch_first);
+        assert(wake_snapshot.reference_end_afe_sample==epoch_first+480);
+        assert(wake_snapshot.wake_event_offset_samples==320);
+        assert(wake_snapshot.wake_word_length_samples==2300);
+        assert(wake_snapshot.sample_count==480);
+        assert(wake_snapshot.pcm[0]==1000 && wake_snapshot.pcm[160]==2000);
+        assert(wake_snapshot.pcm[320]==3000 && wake_snapshot.pcm[479]==3159);
+        tivoo_s3_afe_begin_prompt();
+        assert(!tivoo_wake_reference_snapshot(e->index,e->wake_word_length_samples,&wake_snapshot));
+    }
     if(e->type==TIVOO_AFE_GAP)++gaps;
     if(e->type==TIVOO_AFE_START) {
         assert(fetch_count==2 && reset_vad_count==1);
@@ -210,9 +255,28 @@ int main(int argc,char **argv) {
     }
     cache[0]=-123;
     afe=&vendor; data=(esp_afe_sr_data_t *)1; input=in; feed_size=fetch_size=160;
-    flow=&state; tivoo_afe_flow_init(flow,1,sink,NULL);
+    downstream_sink=sink; downstream_ctx=NULL;
+    flow=&state; tivoo_afe_flow_init(flow,1,flow_event,NULL);
     controls=xQueueCreate(4,sizeof(gate_control_t));
     captured=xQueueCreate(CAPTURE_QUEUE_FRAMES,sizeof(captured_frame_t));
+    assert(tivoo_wake_reference_init(TIVOO_WAKE_REFERENCE_MAX_SAMPLES)==ESP_OK);
+    if (!strcmp(argv[1],"wake_reference")) {
+        reference_mode=capture_valid=true;
+        capture_feed(2);
+        run(fetch_task,5);
+        assert(wake_events==1 && last_wake_length==2300 && reference_prompt_finished);
+        assert(tivoo_wake_reference_snapshot(flow->next-160,0,&wake_snapshot));
+        assert(wake_snapshot.sample_count==160);
+        assert(wake_snapshot.reference_start_afe_sample==flow->next-160);
+        assert(wake_snapshot.reference_end_afe_sample==flow->next);
+        assert(wake_snapshot.pcm[0]==5000 && wake_snapshot.pcm[159]==5159);
+        atomic_store(&reset_requested,true);
+        atomic_store(&feed_paused,true);
+        run(fetch_task,1);
+        assert(!tivoo_wake_reference_snapshot(0,0,&wake_snapshot));
+        vQueueDelete(captured); vQueueDelete(controls);
+        return 0;
+    }
     if (!strcmp(argv[1],"capture_stall")) {
         worker_mode=capture_valid=true;
         expected_feed_first=80;

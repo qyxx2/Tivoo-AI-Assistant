@@ -25,6 +25,8 @@ static char *word_storage;
 static const char *words[AFE_MAX_WAKEWORD_NUM];
 static int word_count;
 static tivoo_afe_flow_t *flow;
+static tivoo_afe_sink_t downstream_sink;
+static void *downstream_ctx;
 static TaskHandle_t capture_handle, feed_handle, fetch_handle;
 /* 160 ms of owned, already aligned PCM. This is task-to-task PSRAM
  * storage, separate from the short internal ISR queue and DMA ring. */
@@ -49,6 +51,21 @@ static void update_max(atomic_uint *value, unsigned sample)
 const char *tivoo_s3_afe_wake_word(int index)
 {
     return index>0 && index<=word_count ? words[index-1] : NULL;
+}
+
+bool tivoo_s3_afe_snapshot_wake_reference(const tivoo_afe_event_t *wake,
+    tivoo_wake_reference_snapshot_t *out)
+{
+    return wake && wake->type==TIVOO_AFE_WAKE &&
+        tivoo_wake_reference_snapshot(wake->index,
+            wake->wake_word_length_samples,out);
+}
+
+static void flow_event(void *ctx, const tivoo_afe_event_t *event)
+{
+    (void)ctx;
+    if (event->type==TIVOO_AFE_GAP) tivoo_wake_reference_reset();
+    if (downstream_sink) downstream_sink(downstream_ctx,event);
 }
 
 bool tivoo_s3_afe_control(tivoo_afe_control_t control, uint64_t index)
@@ -79,8 +96,14 @@ static void apply_controls(void)
             (void)open_gate(command.index);
             break;
         case TIVOO_AFE_GATE_CLOSE: tivoo_afe_flow_close(flow); break;
-        case TIVOO_AFE_PROMPT_BEGIN: tivoo_afe_flow_prompt(flow,true,0); break;
-        case TIVOO_AFE_PROMPT_END: tivoo_afe_flow_prompt(flow,false,command.index); break;
+        case TIVOO_AFE_PROMPT_BEGIN:
+            tivoo_wake_reference_reset();
+            tivoo_afe_flow_prompt(flow,true,0);
+            break;
+        case TIVOO_AFE_PROMPT_END:
+            tivoo_wake_reference_reset();
+            tivoo_afe_flow_prompt(flow,false,command.index);
+            break;
         }
     }
 }
@@ -103,6 +126,7 @@ void tivoo_s3_afe_close_local_gate(void)
 void tivoo_s3_afe_begin_prompt(void)
 {
     if (flow) {
+        tivoo_wake_reference_reset();
         tivoo_afe_flow_prompt(flow,true,0);
         tivoo_trace_record((&(tivoo_trace_header_t){.kind=TIVOO_TRACE_GATE,
             .index=flow->have_next?flow->next:UINT64_MAX,.epoch=flow->have_next?epoch_first:UINT64_MAX,
@@ -115,6 +139,7 @@ bool tivoo_s3_afe_finish_prompt(uint64_t boundary, bool open)
     const bool valid=atomic_load(&usable) && !atomic_load(&reset_requested) &&
         !atomic_load(&fatal) && (!flow->have_next || boundary>=flow->next);
     const uint64_t wake_after=flow->have_next && boundary<flow->next ? flow->next : boundary;
+    tivoo_wake_reference_reset();
     tivoo_afe_flow_prompt(flow,false,wake_after);
     if (open && valid) return open_gate(boundary);
     tivoo_trace_record((&(tivoo_trace_header_t){.kind=TIVOO_TRACE_GATE,
@@ -346,9 +371,10 @@ static void fetch_task(void *arg)
         apply_controls();
         size_t count=(size_t)r->data_size/sizeof(int16_t);
         if (r->wakeup_state!=last_state || r->wakeup_state!=WAKENET_NO_DETECT) {
-            ESP_LOGI(TAG,"wake trace sample=%llu state=%d raw_ch=%d model=%d word=%d channel=%d",
+            ESP_LOGI(TAG,"wake trace sample=%llu state=%d raw_ch=%d model=%d word=%d channel=%d wake_word_length_samples=%d",
                 (unsigned long long)cursor,r->wakeup_state,r->raw_data_channels,
-                r->wakenet_model_index,r->wake_word_index,r->trigger_channel_id);
+                r->wakenet_model_index,r->wake_word_index,r->trigger_channel_id,
+                r->wake_word_length);
             last_state=r->wakeup_state;
         }
         /* After boot/reset, require a neutral detector result before arming. */
@@ -359,6 +385,8 @@ static void fetch_task(void *arg)
         if (atomic_load(&reset_requested)) continue;
         /* The vendor owns both pointers; copy before the next fetch. Cache
          * is recorded separately, never prepended or assigned a sample index. */
+        if (!flow->prompt)
+            (void)tivoo_wake_reference_push(cursor,r->data,count);
         tivoo_trace_record((&(tivoo_trace_header_t){.kind=TIVOO_TRACE_FETCH,
             .index=cursor,.epoch=epoch_first,.aux=flow->gate_open?flow->gate:UINT64_MAX,
             .count=count,.extra=r->vad_cache_size/sizeof(int16_t),
@@ -368,7 +396,9 @@ static void fetch_task(void *arg)
                    (flow->prompt?TIVOO_TRACE_PROMPT:0)}),r->data,r->vad_cache);
         tivoo_afe_flow_frame(flow,cursor,r->data,count,r->vad_state==VAD_SPEECH,vad_valid,
             wait_neutral ? WAKENET_NO_DETECT : r->wakeup_state,r->raw_data_channels,
-            r->wakenet_model_index,r->wake_word_index,r->vad_cache_size/sizeof(int16_t));
+            r->wakenet_model_index,r->wake_word_index,
+            r->wake_word_length>0 ? (uint32_t)r->wake_word_length : 0,
+            r->vad_cache_size/sizeof(int16_t));
         cursor+=count;
         if (esp_timer_get_time()-report>=10000000) {
             report=esp_timer_get_time();
@@ -481,7 +511,12 @@ esp_err_t tivoo_s3_afe_start(tivoo_afe_sink_t sink, void *ctx)
         captured=xQueueCreateStatic(CAPTURE_QUEUE_FRAMES,sizeof(captured_frame_t),
             capture_queue_storage,&capture_queue_control);
     if (!input || !flow || !controls || !captured) goto fail;
-    tivoo_afe_flow_init(flow,word_count,sink,ctx);
+    esp_err_t reference_err=tivoo_wake_reference_init(TIVOO_WAKE_REFERENCE_MAX_SAMPLES);
+    if (reference_err!=ESP_OK)
+        TIVOO_LOGW(TAG,"wake reference unavailable: %s",esp_err_to_name(reference_err));
+    downstream_sink=sink;
+    downstream_ctx=ctx;
+    tivoo_afe_flow_init(flow,word_count,flow_event,NULL);
     /* Preserve the proven feed placement on core1. Keep DMA capture above
      * AFE fetch on core0, and raise fetch from p5 to p8 so network bursts do
      * not leave it behind other application work. PCM refill shares p7 with

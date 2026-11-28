@@ -20,10 +20,14 @@ void tivoo_afe_interleave(int16_t *out, const int16_t *left,
 }
 
 static void emit(tivoo_afe_flow_t *f, tivoo_afe_event_type_t type,
-    uint64_t index, const int16_t *pcm, size_t count, int word)
+    uint64_t index, const int16_t *pcm, size_t count, int word,
+    uint32_t wake_word_length_samples)
 {
     if (f->sink) {
-        const tivoo_afe_event_t event={type,index,pcm,count,word};
+        const tivoo_afe_event_t event={
+            .type=type,.index=index,.pcm=pcm,.count=count,.word=word,
+            .wake_word_length_samples=wake_word_length_samples
+        };
         f->sink(f->ctx,&event);
     }
 }
@@ -45,7 +49,7 @@ void tivoo_afe_flow_close(tivoo_afe_flow_t *f)
 bool tivoo_afe_flow_open(tivoo_afe_flow_t *f, uint64_t first)
 {
     if (f->gate_open || f->prompt || (f->have_next && first<f->next)) {
-        emit(f,TIVOO_AFE_GAP,f->next,NULL,0,0);
+        emit(f,TIVOO_AFE_GAP,f->next,NULL,0,0,0);
         tivoo_afe_flow_close(f);
         return false;
     }
@@ -57,7 +61,7 @@ bool tivoo_afe_flow_open(tivoo_afe_flow_t *f, uint64_t first)
 
 void tivoo_afe_flow_prompt(tivoo_afe_flow_t *f, bool suppress, uint64_t wake_after)
 {
-    if (suppress && f->gate_open) emit(f,TIVOO_AFE_GAP,f->next,NULL,0,0);
+    if (suppress && f->gate_open) emit(f,TIVOO_AFE_GAP,f->next,NULL,0,0,0);
     tivoo_afe_flow_close(f);
     f->candidate=0;
     f->latched=false;
@@ -68,7 +72,7 @@ void tivoo_afe_flow_prompt(tivoo_afe_flow_t *f, bool suppress, uint64_t wake_aft
 
 void tivoo_afe_flow_gap(tivoo_afe_flow_t *f)
 {
-    emit(f,TIVOO_AFE_GAP,f->next,NULL,0,0);
+    emit(f,TIVOO_AFE_GAP,f->next,NULL,0,0,0);
     tivoo_afe_flow_close(f);
     f->candidate=0;
     f->latched=false;
@@ -122,11 +126,11 @@ static void start(tivoo_afe_flow_t *f, uint64_t first)
     size_t count=f->history_count;
     uint64_t index=first-count;
     size_t read=(f->write+TIVOO_AFE_HISTORY_SAMPLES-count)%TIVOO_AFE_HISTORY_SAMPLES;
-    emit(f,TIVOO_AFE_START,index,NULL,0,0);
+    emit(f,TIVOO_AFE_START,index,NULL,0,0,0);
     while (count) {
         size_t n=TIVOO_AFE_HISTORY_SAMPLES-read;
         if (n>count) n=count;
-        emit(f,TIVOO_AFE_PCM,index,f->history+read,n,0);
+        emit(f,TIVOO_AFE_PCM,index,f->history+read,n,0,0);
         index+=n;
         count-=n;
         read=0;
@@ -137,7 +141,7 @@ static void start(tivoo_afe_flow_t *f, uint64_t first)
 
 void tivoo_afe_flow_frame(tivoo_afe_flow_t *f, uint64_t first, const int16_t *pcm,
     size_t count, bool speech, bool vad_valid, int wake_state, int raw_channels,
-    int model, int word, size_t cache_samples)
+    int model, int word, uint32_t wake_word_length_samples, size_t cache_samples)
 {
     if (!pcm || !count || count>UINT64_MAX-first ||
         (f->have_next && first!=f->next)) {
@@ -152,7 +156,7 @@ void tivoo_afe_flow_frame(tivoo_afe_flow_t *f, uint64_t first, const int16_t *pc
     const int confirmed=detect(f,first,wake_state,raw_channels,model,word);
     if (confirmed) {
         tivoo_afe_flow_close(f);
-        emit(f,TIVOO_AFE_WAKE,first,NULL,0,confirmed);
+        emit(f,TIVOO_AFE_WAKE,first,NULL,0,confirmed,wake_word_length_samples);
         return;
     }
     if (!f->gate_open || f->prompt || f->next<=f->gate) return;
@@ -190,9 +194,9 @@ void tivoo_afe_flow_frame(tivoo_afe_flow_t *f, uint64_t first, const int16_t *pc
         return;
     }
     if (!f->speaking) start(f,first);
-    emit(f,TIVOO_AFE_PCM,first,pcm,count,0);
+    emit(f,TIVOO_AFE_PCM,first,pcm,count,0,0);
     if (!speech) {
-        emit(f,TIVOO_AFE_END,f->next,NULL,0,0);
+        emit(f,TIVOO_AFE_END,f->next,NULL,0,0,0);
         tivoo_afe_flow_close(f);
     }
 }

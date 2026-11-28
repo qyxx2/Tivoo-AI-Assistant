@@ -140,7 +140,7 @@ static void finish_command(void)
     state.next=first;
     for(unsigned j=0;j<3;j++) {
         for(unsigned i=0;i<160;i++) audio[i]=(int16_t)((int64_t)(first+j*160+i)-(int64_t)gate_index+1);
-        tivoo_afe_flow_frame(&state,first+j*160,audio,160,j<2,j!=0,0,1,1,1,0);
+        tivoo_afe_flow_frame(&state,first+j*160,audio,160,j<2,j!=0,0,1,1,1,0,0);
     }
     assert(speech_frames==2 && speech_end==1 && speech_samples==640);
 }

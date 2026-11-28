@@ -161,7 +161,8 @@ def test_prompt_real_adapter_dma_and_owner(tmp_path):
                     "-I", str(cjson), str(Path(__file__).with_name("p68_prompt_adapter_host.c")),
                     str(assets), *(str(MAIN / name) for name in (
                         "audio_capture.c", "audio_output_manager.c", "audio_resource.c",
-                        "p68_afe_flow.c", "p68_prompt.c", "p68_local_turn.c", "s3_local_turn.c")),
+                        "p68_afe_flow.c", "wake_reference.c", "p68_prompt.c",
+                        "p68_local_turn.c", "s3_local_turn.c")),
                     str(cjson / "cJSON.c"), "-lm", "-o", str(exe)], check=True)
     results = {case: subprocess.run([str(exe), case], capture_output=True, text=True)
                for case in ("ready1", "ready2", "ready3", "followup", "negative",

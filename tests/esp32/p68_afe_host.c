@@ -8,10 +8,13 @@ static size_t n;
 static unsigned wakes, starts, ends, faults;
 static uint64_t first, next;
 static int last_word;
+static uint32_t last_wake_length;
 static void sink(void *ctx, const tivoo_afe_event_t *e) {
     (void)ctx;
+    if (e->type != TIVOO_AFE_WAKE) assert(e->wake_word_length_samples == 0);
     switch (e->type) {
-    case TIVOO_AFE_WAKE: ++wakes; last_word=e->word; break;
+    case TIVOO_AFE_WAKE:
+        ++wakes; last_word=e->word; last_wake_length=e->wake_word_length_samples; break;
     case TIVOO_AFE_START: ++starts; first=next=e->index; n=0; break;
     case TIVOO_AFE_PCM:
         assert(e->index==next && n+e->count<=24000);
@@ -22,12 +25,16 @@ static void sink(void *ctx, const tivoo_afe_event_t *e) {
     }
 }
 static uint64_t cursor;
-static void frame(size_t count, bool speech, int state, int raw, int model, int word, size_t cache) {
+static void frame_meta(size_t count, bool speech, int state, int raw, int model, int word,
+    uint32_t wake_length, size_t cache) {
     int16_t pcm[1000];
     assert(count<=1000);
     for(size_t i=0;i<count;i++) pcm[i]=(int16_t)(cursor+i);
-    tivoo_afe_flow_frame(&flow,cursor,pcm,count,speech,true,state,raw,model,word,cache);
+    tivoo_afe_flow_frame(&flow,cursor,pcm,count,speech,true,state,raw,model,word,wake_length,cache);
     cursor+=count;
+}
+static void frame(size_t count, bool speech, int state, int raw, int model, int word, size_t cache) {
+    frame_meta(count,speech,state,raw,model,word,0,cache);
 }
 static void gate_regression(void) {
     static int16_t silence[160], voice[160];
@@ -36,25 +43,25 @@ static void gate_regression(void) {
         tivoo_afe_flow_init(&flow,1,sink,0);
         cursor=0; starts=ends=wakes=faults=0; n=0;
         tivoo_afe_flow_prompt(&flow,true,0);
-        tivoo_afe_flow_frame(&flow,0,voice,160,true,true,1,2,1,1,0);
+        tivoo_afe_flow_frame(&flow,0,voice,160,true,true,1,2,1,1,0,0);
         tivoo_afe_flow_prompt(&flow,false,240);
         assert(tivoo_afe_flow_open(&flow,240));
         // Frame overlaps gate: only the second half belongs to the command.
-        tivoo_afe_flow_frame(&flow,160,fast?voice:silence,160,true,true,-1,2,1,1,0);
+        tivoo_afe_flow_frame(&flow,160,fast?voice:silence,160,true,true,-1,2,1,1,0,0);
         assert(starts==0 && wakes==0);
         if (fast) {
-            tivoo_afe_flow_frame(&flow,320,voice,160,true,true,1,2,1,1,0);
+            tivoo_afe_flow_frame(&flow,320,voice,160,true,true,1,2,1,1,0,0);
             assert(starts==1 && first==240 && n==240 && wakes==0);
             assert(!memcmp(received,voice+80,80*sizeof(int16_t)));
             assert(!memcmp(received+80,voice,160*sizeof(int16_t)));
-            tivoo_afe_flow_frame(&flow,480,silence,160,false,true,0,2,0,0,0);
+            tivoo_afe_flow_frame(&flow,480,silence,160,false,true,0,2,0,0,0,0);
             assert(ends==1 && n==400);
         } else {
             for (int i=0;i<50;i++)
-                tivoo_afe_flow_frame(&flow,320+160*i,silence,160,true,true,0,2,0,0,0);
-            tivoo_afe_flow_frame(&flow,8320,silence,160,false,true,0,2,0,0,0);
+                tivoo_afe_flow_frame(&flow,320+160*i,silence,160,true,true,0,2,0,0,0,0);
+            tivoo_afe_flow_frame(&flow,8320,silence,160,false,true,0,2,0,0,0,0);
             assert(starts==0 && ends==0 && n==0);
-            tivoo_afe_flow_frame(&flow,8480,voice,160,true,true,0,2,0,0,0);
+            tivoo_afe_flow_frame(&flow,8480,voice,160,true,true,0,2,0,0,0,0);
             assert(starts==1 && first==480 && n==8160);
         }
     }
@@ -67,8 +74,9 @@ int main(void) {
     tivoo_afe_flow_init(&flow,1,sink,0);
     frame(160,false,-1,2,1,1,0); assert(wakes==0);
     frame(160,false,1,2,1,1,0);
-    frame(160,false,1,2,1,1,0); assert(wakes==0);
-    frame(160,false,-1,2,0,0,0);
+    frame_meta(160,false,1,2,1,1,2400,0); assert(wakes==0 && last_wake_length==0);
+    frame_meta(160,false,-1,2,0,0,2300,0);
+    assert(wakes==1 && last_word==1 && last_wake_length==2300);
     frame(160,false,-1,2,1,1,0); assert(wakes==1 && last_word==1);
     frame(160,false,0,2,0,0,0);
     frame(160,false,-1,2,1,1,0); assert(wakes==1);

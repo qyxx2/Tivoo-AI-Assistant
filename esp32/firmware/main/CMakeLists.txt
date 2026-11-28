@@ -3,6 +3,7 @@ idf_component_register(
         "s3_main.c"
         "audio_capture.c"
         "p68_afe_flow.c"
+        "wake_reference.c"
         "p68_local_turn.c"
         "p68_prompt.c"
         "p68_trace.c"
