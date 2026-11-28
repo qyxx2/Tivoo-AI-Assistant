@@ -322,3 +322,77 @@ async def test_local_pcm_observer_reports_accepted_offsets_without_owning_consum
         )
         assert [part async for part in audio] == [frame_2]
         assert manager.local_input_drained(SESSION_1)
+
+async def test_server_target_effective_end_never_rewinds_consumed_pcm():
+    manager = AudioSessionManager(AsyncMock())
+    await manager.async_start_session(local_start(), persistent=True, local_mode=True)
+    await manager.async_handle_gate(gate())
+
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=AsyncMock()
+    ) as audio:
+        pending = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        await manager.async_handle_activity(activity("speech_start"))
+        frames = [bytes([value]) * 640 for value in range(3)]
+        await manager.async_push_pcm(SESSION_1, frames[0])
+        assert await pending == frames[0]
+        await manager.async_push_pcm(SESSION_1, frames[1])
+        assert await anext(audio) == frames[1]
+        await manager.async_push_pcm(SESSION_1, frames[2])
+
+        assert await manager.async_server_target_endpoint(SESSION_1, 640)
+        assert manager.local_logical_end_offset(SESSION_1) == 1280
+        assert [part async for part in audio] == []
+        assert manager.local_input_drained(SESSION_1)
+
+
+async def test_server_target_requested_end_clamps_to_current_physical_tail():
+    manager = AudioSessionManager(AsyncMock())
+    await manager.async_start_session(local_start(), persistent=True, local_mode=True)
+    await manager.async_handle_gate(gate())
+
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=AsyncMock()
+    ) as audio:
+        pending = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        await manager.async_handle_activity(activity("speech_start"))
+        frames = [b"a" * 640, b"b" * 640]
+        await manager.async_push_pcm(SESSION_1, frames[0])
+        assert await pending == frames[0]
+        await manager.async_push_pcm(SESSION_1, frames[1])
+
+        assert await manager.async_server_target_endpoint(SESSION_1, 10 * 640)
+        assert manager.local_logical_end_offset(SESSION_1) == 2 * 640
+        assert [part async for part in audio] == [frames[1]]
+        assert manager.local_input_drained(SESSION_1)
+
+
+async def test_server_target_notifies_normal_speech_end_before_best_effort_stop():
+    observations = []
+    stop = AsyncMock(side_effect=RuntimeError("transport down"))
+    manager = AudioSessionManager(stop)
+    manager.on_activity = lambda session_id, state: observations.append(
+        (session_id, state, manager.local_endpoint_source(session_id))
+    )
+    await manager.async_start_session(local_start(), persistent=True, local_mode=True)
+    await manager.async_handle_gate(gate())
+
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=AsyncMock()
+    ) as audio:
+        pending = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        await manager.async_handle_activity(activity("speech_start"))
+        observations.clear()
+        await manager.async_push_pcm(SESSION_1, b"a" * 640)
+        assert await pending == b"a" * 640
+
+        assert await manager.async_server_target_endpoint(SESSION_1, 640)
+        assert observations == [(SESSION_1, "speech_end", "server_target")]
+        assert manager.local_endpoint_source(SESSION_1) == "server_target"
+        assert manager.local_logical_end_offset(SESSION_1) == 640
+        assert [part async for part in audio] == []
+        assert manager.local_input_drained(SESSION_1)
+        stop.assert_awaited_once_with(SESSION_1, "server_target")

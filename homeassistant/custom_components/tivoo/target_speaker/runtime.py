@@ -32,7 +32,9 @@ _DEFAULT_TARGET_END_GRACE_MS = 500
 _DEFAULT_TAIL_MS = 250
 _DEFAULT_PERSISTENT_UNCERTAIN_MS = 2_000
 
-TargetEndedCallback = Callable[[str, int], None | Awaitable[None]]
+TargetEndedCallback = Callable[
+    [str, int], bool | None | Awaitable[bool | None]
+]
 NoTargetCallback = Callable[[str], None | Awaitable[None]]
 GuardEventCallback = Callable[[str, str, dict[str, object]], None | Awaitable[None]]
 ServiceResolver = Callable[[Any, str], tuple[str, int]]

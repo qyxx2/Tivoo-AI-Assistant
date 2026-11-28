@@ -315,8 +315,15 @@ class AudioSessionManager:
             return None
         return session.endpoint_source
 
+    def local_logical_end_offset(self, session_id: str) -> int | None:
+        """Return the authoritative logical EOF for the active local session."""
+        session = self._active_session
+        if session is None or session.session_id != session_id or not session.local_mode:
+            return None
+        return session.logical_end_offset
+
     async def async_server_target_endpoint(
-        self, session_id: str, logical_end_offset: int
+        self, session_id: str, requested_end_offset: int
     ) -> bool:
         """Atomically seal a current local session at a server-selected EOF."""
         _require_uuid({"session_id": session_id}, "session_id")
@@ -326,18 +333,24 @@ class AudioSessionManager:
         if session.input_finished:
             return False
         if (
-            type(logical_end_offset) is not int
-            or logical_end_offset <= 0
-            or logical_end_offset > session.tail
-            or logical_end_offset % 2
+            type(requested_end_offset) is not int
+            or requested_end_offset <= 0
+            or requested_end_offset % 2
         ):
-            raise ValueError("logical_end_offset must be a received S16LE byte offset")
+            raise ValueError("requested_end_offset must be an S16LE byte offset")
 
+        consumer_cursor = max(session.cursors.values(), default=0)
+        effective_end = max(
+            consumer_cursor,
+            min(requested_end_offset, session.tail),
+        )
         session.endpoint_source = "server_target"
-        session.logical_end_offset = logical_end_offset
+        session.logical_end_offset = effective_end
         session.input_finished = True
         session.data_ready.set()
 
+        if self.on_activity is not None:
+            self.on_activity(session_id, "speech_end")
         await self._send_stop(session_id, "server_target")
         return True
 

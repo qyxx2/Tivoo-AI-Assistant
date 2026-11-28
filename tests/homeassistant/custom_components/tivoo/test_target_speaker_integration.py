@@ -1,0 +1,90 @@
+"""B12 production wiring from Guard target-end to normal local STT EOF."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+from custom_components.tivoo.assist_satellite import TivooAssistSatellite
+from custom_components.tivoo.audio_session import AudioSessionManager
+from test_audio_session import SESSION_1, SESSION_2
+from test_p68_local_session import activity, gate, local_start
+
+
+class _Guard:
+    def __init__(self) -> None:
+        self.target_ended = None
+        self.activities = []
+        self.session_ends = []
+
+    def set_target_ended_callback(self, callback) -> None:
+        self.target_ended = callback
+
+    def on_activity(self, session_id: str, state: str) -> None:
+        self.activities.append((session_id, state))
+
+    def on_session_end(self, session_id: str, reason: str) -> None:
+        self.session_ends.append((session_id, reason))
+
+
+async def test_target_end_callback_seals_only_current_turn_and_drains_normally(hass):
+    stop = AsyncMock()
+    manager = AudioSessionManager(stop)
+    guard = _Guard()
+    observer = Mock()
+    display = SimpleNamespace(update_voice=Mock())
+    adapter = SimpleNamespace(register_playback_handler=Mock())
+    entity = TivooAssistSatellite(
+        "entry",
+        manager,
+        adapter,
+        display,
+        control_center=observer,
+        target_speaker_guard=guard,
+    )
+    entity.hass = hass
+
+    await manager.async_start_session(
+        local_start(), persistent=True, local_mode=True
+    )
+    await manager.async_handle_gate(gate())
+
+    async with manager.audio_subscription(
+        SESSION_1, start=0, on_pull=AsyncMock()
+    ) as audio:
+        pending = asyncio.create_task(anext(audio))
+        await asyncio.sleep(0)
+        await manager.async_handle_activity(activity("speech_start"))
+        await manager.async_push_pcm(SESSION_1, b"a" * 640)
+        assert await pending == b"a" * 640
+
+        await entity.async_added_to_hass()
+        assert guard.target_ended is not None
+        entity.coordinator._session_id = SESSION_1
+        entity.coordinator._turn = SimpleNamespace(
+            session_id=SESSION_1,
+            local_mode=True,
+            context=SimpleNamespace(id="turn-1"),
+        )
+
+        assert not await guard.target_ended(SESSION_2, 640)
+        assert manager.local_endpoint_source(SESSION_1) is None
+        assert not observer.speech_ended.called
+
+        assert await guard.target_ended(SESSION_1, 640)
+        assert manager.local_endpoint_source(SESSION_1) == "server_target"
+        assert manager.local_logical_end_offset(SESSION_1) == 640
+        assert not manager.local_input_drained(SESSION_1)
+        assert [part async for part in audio] == []
+        assert manager.local_input_drained(SESSION_1)
+        observer.speech_ended.assert_called_once()
+        args, kwargs = observer.speech_ended.call_args
+        assert args == ("turn-1",)
+        assert isinstance(kwargs["mono"], float)
+        display.update_voice.assert_called_once()
+        assert guard.activities[-1] == (SESSION_1, "speech_end")
+        stop.assert_awaited_once_with(SESSION_1, "server_target")
+
+    entity.coordinator._session_id = None
+    entity.coordinator._turn = None
+    await entity.async_will_remove_from_hass()
+    assert guard.target_ended is None

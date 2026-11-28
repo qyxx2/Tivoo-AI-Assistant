@@ -499,28 +499,28 @@
 - server seal 成功后，在发送 stop 前/同一 HA 生命周期内只发一次正常 `on_activity(session_id, "speech_end")` 语义通知，让现有 coordinator 清 ACTIVE_LISTENING/记录 speech_ended；真正 `input_drained` 仍只由 iterator EOF callback 设置并取消 17 s timer。
 - requested_end = B7 `last_target_offset + configured tail_bytes`，第一版使用 bootstrap tail，frame/sample 对齐；若 consumer 已越过 requested_end，保留已交付 PCM并直接在 current cursor 形成 EOF。
 
-- [ ] **Step 1: RED effective cursor**
+- [x] **Step 1: RED effective cursor**
   - consumer 尚未读 requested_end 后的尾部：可裁未读 tail。
   - consumer 已读过 requested_end：effective_end=cursor，已交付 PCM 不回滚、不重复。
   - consumer 已读 physical tail：server_target 仍可 normal EOF，但不能声称裁掉历史 TV PCM。
-- [ ] **Step 2: RED coordinator normal end**
+- [x] **Step 2: RED coordinator normal end**
   - server seal 触发一次 speech_ended observation/display clear。
   - `input_drained` 只有 iterator 到 effective_end 才为 true；STT_END 前条件保持。
-- [ ] **Step 3: RED races/late terminal**
+- [x] **Step 3: RED races/late terminal**
   - device/server first winner exactly-once。
   - server seal 后 late PCM / late speech_end / `MIC_SESSION_END(ha_stop)` 幂等，不 abort/clear。
   - stop send failure 不撤销 HA normal EOF。
   - device endpoint 先到时不等 Guard、无固定 0.8～1.2 s 台阶。
-- [ ] **Step 4: RED routing**
+- [x] **Step 4: RED routing**
   - 同一 final transcript 的 local intent hit 仍本地。
   - miss 仍交 Qwen text；Guard 不改 transcript/prompt。
   - empty/failed STT 不因 target_seen 变 valid。
-- [ ] **Step 5: 最小 glue**
+- [x] **Step 5: 最小 glue**
   - runtime callback 只对 current session 调 `async_server_target_endpoint`；winner 失败即 stale。
   - 不接管 TTS/playback/display/follow-up owner。
-- [ ] **Step 6: GREEN + real pipeline regression**
+- [x] **Step 6: GREEN + real pipeline regression**
   - focused integration + local session + qwen + real Wyoming fake peer。
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
   - `git commit -m "feat(tivoo): finalize input from wake anchored target guard"`
 
 **Stop after this commit.**

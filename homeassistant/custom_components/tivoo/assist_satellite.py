@@ -180,6 +180,22 @@ class AudioSessionCoordinator:
         except Exception:
             _LOGGER.exception("Tivoo target speaker Guard callback failed: %s", method)
 
+    async def async_server_target_endpoint(
+        self, session_id: str, requested_end_offset: int
+    ) -> bool:
+        """Seal only the Guard result that still belongs to the current local turn."""
+        turn = self._turn
+        if (
+            turn is None
+            or not turn.local_mode
+            or turn.session_id != session_id
+            or self._session_id != session_id
+        ):
+            return False
+        return await self.ingress.async_server_target_endpoint(
+            session_id, requested_end_offset
+        )
+
     def _show(self, coroutine, name: str) -> None:
         self.entity.hass.async_create_task(coroutine, f"Tivoo display {name}")
 
@@ -1333,6 +1349,10 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         self.coordinator.ingress.on_end = self.coordinator.on_end
         self.coordinator.ingress.on_local_start = self.coordinator.on_local_start
         self.coordinator.ingress.on_gate = self.coordinator.on_gate
+        if self.target_speaker_guard is not None:
+            self.target_speaker_guard.set_target_ended_callback(
+                self.coordinator.async_server_target_endpoint
+            )
         self._unsubscribe_phase = self.hass.bus.async_listen(
             _ASTRBOT_PHASE_EVENT, self._on_astrbot_phase
         )
@@ -1451,6 +1471,8 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         if self._unsubscribe_phase is not None:
             self._unsubscribe_phase()
             self._unsubscribe_phase = None
+        if self.target_speaker_guard is not None:
+            self.target_speaker_guard.set_target_ended_callback(None)
         await self.coordinator.async_shutdown()
         if self._unsubscribe_stop is not None:
             self._unsubscribe_stop()
