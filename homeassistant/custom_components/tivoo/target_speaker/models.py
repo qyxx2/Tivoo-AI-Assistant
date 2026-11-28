@@ -44,6 +44,7 @@ class SpeakerAnalysis:
     end_offset: int
     score: float | None = None
     reason: str | None = None
+    inference_ms: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

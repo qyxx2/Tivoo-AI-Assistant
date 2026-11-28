@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from .models import SpeakerAnalysis
@@ -172,11 +172,18 @@ class BoundedWindowScheduler:
                 self._mark_degraded("stale_pending")
                 return
             try:
+                inference_started = time.monotonic()
                 analysis = await self._backend.async_analyze(
                     current.session_id,
                     current.start_offset,
                     current.end_offset,
                     current.pcm,
+                )
+                analysis = replace(
+                    analysis,
+                    inference_ms=max(
+                        0, round((time.monotonic() - inference_started) * 1000)
+                    ),
                 )
             except asyncio.CancelledError:
                 raise

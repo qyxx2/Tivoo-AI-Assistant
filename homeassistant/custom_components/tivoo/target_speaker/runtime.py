@@ -169,12 +169,23 @@ class TargetSpeakerGuardRuntime:
             self._start_followup(session_id, parent_session_id)
             return
 
+        previous_anchor_session_id = self._anchor_session_id
+        previous_generation = self._conversation_generation
         self._destroy_anchor()
         self._conversation_generation += 1
         self._anchor_session_id = session_id
         self._anchor_failed = False
         self._handoff_parent_session_id = None
         self._start_session(session_id, anchor_ready=False)
+        if previous_anchor_session_id is not None:
+            self._emit(
+                session_id,
+                "anchor_replaced",
+                {
+                    "previous_anchor_session_id": previous_anchor_session_id,
+                    "previous_generation": previous_generation,
+                },
+            )
         self._emit(session_id, "wait_anchor", {"anchor_session_id": session_id})
 
     def _start_followup(self, session_id: str, parent_session_id: str | None) -> None:
@@ -230,7 +241,9 @@ class TargetSpeakerGuardRuntime:
 
         if isinstance(reference, WakeReferenceFailure):
             self._anchor_failed = True
-            self._fallback(f"reference_failure:{reference.reason}")
+            reason = f"reference_failure:{reference.reason}"
+            self._emit(self._session_id, "anchor_failed", {"reason": reason})
+            self._fallback(reason)
             return
 
         if reference.session_id != self._anchor_session_id:
@@ -241,7 +254,9 @@ class TargetSpeakerGuardRuntime:
             client = self._client_factory(host, port)
         except Exception as err:  # noqa: BLE001 - Guard is fail-open
             self._anchor_failed = True
-            self._fallback(f"anchor_setup_error:{type(err).__name__}")
+            reason = f"anchor_setup_error:{type(err).__name__}"
+            self._emit(self._session_id, "anchor_failed", {"reason": reason})
+            self._fallback(reason)
             return
 
         self._client = client
@@ -265,7 +280,9 @@ class TargetSpeakerGuardRuntime:
         except Exception as err:  # noqa: BLE001 - backend is optional
             if self._anchor_is_current(generation, reference.session_id, client):
                 self._anchor_failed = True
-                self._fallback(f"anchor_open_error:{type(err).__name__}")
+                reason = f"anchor_open_error:{type(err).__name__}"
+                self._emit(self._session_id, "anchor_failed", {"reason": reason})
+                self._fallback(reason)
                 self._client = None
             await self._close_client(client)
             return
@@ -278,7 +295,9 @@ class TargetSpeakerGuardRuntime:
             return
         if ready.status != "ready":
             self._anchor_failed = True
-            self._fallback(f"anchor_degraded:{ready.reason or 'degraded'}")
+            reason = f"anchor_degraded:{ready.reason or 'degraded'}"
+            self._emit(self._session_id, "anchor_failed", {"reason": reason})
+            self._fallback(reason)
             self._client = None
             await self._close_client(client)
             return
@@ -457,12 +476,34 @@ class TargetSpeakerGuardRuntime:
                 analysis.end_offset - self._uncertain_start_offset
                 >= self._persistent_uncertain_bytes
             ):
+                self._emit(
+                    session_id,
+                    "analysis",
+                    {
+                        "decision": analysis.decision.value,
+                        "score": analysis.score,
+                        "inference_ms": analysis.inference_ms,
+                        "start_offset": analysis.start_offset,
+                        "end_offset": analysis.end_offset,
+                    },
+                )
                 self._fallback("persistent_uncertain")
                 return
         else:
             self._uncertain_start_offset = None
 
         transition = machine.push(analysis)
+        self._emit(
+            session_id,
+            "analysis",
+            {
+                "decision": analysis.decision.value,
+                "score": analysis.score,
+                "inference_ms": analysis.inference_ms,
+                "start_offset": analysis.start_offset,
+                "end_offset": analysis.end_offset,
+            },
+        )
         if transition is GuardTransition.FALLBACK:
             self._emit(session_id, "fallback", {"reason": analysis.reason or "state"})
             self._retire_scheduler()
@@ -550,6 +591,8 @@ class TargetSpeakerGuardRuntime:
             return
 
         self._handoff_parent_session_id = None
+        if self._anchor_session_id is not None:
+            self._emit(session_id, "anchor_destroyed", {"reason": reason})
         self._destroy_anchor()
         self._conversation_generation += 1
 
@@ -616,6 +659,8 @@ class TargetSpeakerGuardRuntime:
         if callback is None or session_id is None:
             return
         payload = dict(summary)
+        payload.setdefault("conversation_generation", self._conversation_generation)
+        payload.setdefault("session_generation", self._session_generation)
         if self._machine is not None and session_id == self._session_id:
             payload.setdefault("state", self._machine.state.value)
         if self._anchor_session_id is not None:

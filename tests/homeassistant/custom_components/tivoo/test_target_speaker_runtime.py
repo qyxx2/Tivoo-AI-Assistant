@@ -182,13 +182,23 @@ async def test_reference_failure_late_anchor_and_backend_error_are_fail_open() -
 async def test_persistent_uncertain_falls_back_without_target_end() -> None:
     factory = _Factory([[GuardDecision.UNCERTAIN] * 5])
     ended: list[tuple[str, int]] = []
-    runtime = _runtime(factory, ended=lambda *args: ended.append(args))
+    events: list[tuple[str, str, dict[str, object]]] = []
+    runtime = _runtime(
+        factory,
+        ended=lambda *args: ended.append(args),
+        events=lambda session_id, event, payload: events.append(
+            (session_id, event, payload)
+        ),
+    )
     try:
         runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
         runtime.on_reference(_reference(FIRST))
         await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
         await _feed(runtime, FIRST, 100)
         await _spin_until(lambda: runtime.current_state is GuardState.FALLBACK)
+        analyses = [payload for _, event, payload in events if event == "analysis"]
+        assert len(analyses) == len(factory.clients[0].calls)
+        assert all(payload["decision"] == "uncertain" for payload in analyses)
         assert ended == []
     finally:
         await runtime.async_close()
@@ -327,3 +337,78 @@ async def test_terminal_cleanup_closes_anchor_and_late_callbacks_cannot_reanimat
     assert len(factory.clients) == 1
     assert ended == []
     await runtime.async_close()
+
+
+async def test_guard_events_include_bounded_analysis_telemetry() -> None:
+    factory = _Factory([[GuardDecision.TARGET]])
+    events: list[tuple[str, str, dict[str, object]]] = []
+    runtime = _runtime(
+        factory,
+        events=lambda session_id, event, payload: events.append(
+            (session_id, event, payload)
+        ),
+    )
+    try:
+        runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
+        runtime.on_reference(_reference(FIRST))
+        await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
+        await _feed(runtime, FIRST, 50)
+        await _spin_until(lambda: any(event == "analysis" for _, event, _ in events))
+
+        analysis = next(payload for _, event, payload in events if event == "analysis")
+        assert analysis["decision"] == "target"
+        assert analysis["score"] == 0.8
+        assert isinstance(analysis["inference_ms"], int)
+        assert analysis["inference_ms"] >= 0
+        assert analysis["conversation_generation"] == 1
+        assert analysis["session_generation"] >= 1
+        assert "pcm" not in analysis
+        assert "embedding" not in analysis
+    finally:
+        await runtime.async_close()
+
+
+async def test_guard_events_cover_anchor_failure_replacement_and_destroy() -> None:
+    factory = _Factory([[]])
+    events: list[tuple[str, str, dict[str, object]]] = []
+    runtime = _runtime(
+        factory,
+        events=lambda session_id, event, payload: events.append(
+            (session_id, event, payload)
+        ),
+    )
+    try:
+        runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
+        runtime.on_reference(WakeReferenceFailure(FIRST, "bad_reference"))
+
+        runtime.on_local_start(SECOND_WAKE, parent_session_id=None, is_followup=False)
+        runtime.on_reference(_reference(SECOND_WAKE))
+        await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
+        await _spin_until(lambda: runtime.current_state is GuardState.WAIT_TARGET)
+        runtime.on_session_end(SECOND_WAKE, "conversation_complete")
+
+        failed = next(
+            payload for _, event, payload in events if event == "anchor_failed"
+        )
+        replaced = next(
+            payload for _, event, payload in events if event == "anchor_replaced"
+        )
+        ready = next(payload for _, event, payload in events if event == "anchor_ready")
+        destroyed = next(
+            payload for _, event, payload in events if event == "anchor_destroyed"
+        )
+
+        assert failed["anchor_session_id"] == FIRST
+        assert failed["conversation_generation"] == 1
+        assert failed["reason"] == "reference_failure:bad_reference"
+        assert replaced["previous_anchor_session_id"] == FIRST
+        assert replaced["previous_generation"] == 1
+        assert replaced["anchor_session_id"] == SECOND_WAKE
+        assert replaced["conversation_generation"] == 2
+        assert ready["anchor_session_id"] == SECOND_WAKE
+        assert ready["conversation_generation"] == 2
+        assert destroyed["anchor_session_id"] == SECOND_WAKE
+        assert destroyed["conversation_generation"] == 2
+        assert destroyed["reason"] == "conversation_complete"
+    finally:
+        await runtime.async_close()

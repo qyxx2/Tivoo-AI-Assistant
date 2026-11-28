@@ -4,7 +4,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from math import isfinite
+from math import ceil, isfinite
 
 from .models import (
     ConversationEvent,
@@ -47,7 +47,14 @@ class _Draft:
     local_calls: list[tuple[LocalToolCall, int]] = field(default_factory=list)
 
     qwen_calls: dict[str, tuple[QwenToolCall, int, int]] = field(default_factory=dict)
-    milestones: dict[str, int] = field(default_factory=dict)
+    milestones: dict[str, object] = field(default_factory=dict)
+    turn_started_mono: float | None = None
+    guard_times: dict[str, float] = field(default_factory=dict)
+    guard_decisions: dict[str, int] = field(default_factory=dict)
+    guard_latencies: list[int] = field(default_factory=list)
+    guard_score_last: float | None = None
+    guard_score_min: float | None = None
+    guard_score_max: float | None = None
     qwen_final: bool = False
 
     def mark(self, name: str, mono: float) -> bool:
@@ -105,6 +112,7 @@ class ControlCenterObserver:
         *,
         parent_turn_id: str | None,
         is_followup: bool,
+        mono: float | None = None,
     ) -> None:
         if turn_id not in self._active:
             self._active[turn_id] = _Draft(
@@ -112,6 +120,9 @@ class ControlCenterObserver:
                 session_id,
                 parent_turn_id if is_followup else None,
                 is_followup,
+                turn_started_mono=(
+                    mono if mono is not None and isfinite(mono) else None
+                ),
             )
 
     def active(self, turn_id: str) -> bool:
@@ -300,6 +311,137 @@ class ControlCenterObserver:
             if value is not None:
                 draft.milestones[f"qwen_{name}_ms"] = value
 
+    def endpoint_source(self, turn_id: str, source: str, *, mono: float) -> None:
+        """Record the first terminal input classification for one active turn."""
+        draft = self._active.get(turn_id)
+        if (
+            draft is None
+            or source not in {"device", "server_target", "timeout", "cancel"}
+            or not isfinite(mono)
+            or "endpoint_source" in draft.milestones
+        ):
+            return
+        draft.milestones["endpoint_source"] = source
+        draft.guard_times.setdefault("endpoint_ms", mono)
+
+    def guard_event(
+        self,
+        turn_id: str,
+        event: str,
+        summary: Mapping[str, object],
+        *,
+        mono: float,
+    ) -> None:
+        """Aggregate a bounded allow-list of Guard telemetry for one live turn."""
+        draft = self._active.get(turn_id)
+        if draft is None or not isfinite(mono) or not isinstance(summary, Mapping):
+            return
+
+        guard = draft.milestones.setdefault("guard", {})
+        if not isinstance(guard, dict):
+            return
+
+        anchor = guard.setdefault("anchor", {})
+        if not isinstance(anchor, dict):
+            return
+
+        root = summary.get("anchor_session_id")
+        generation = summary.get("conversation_generation")
+        if isinstance(root, str) and 0 < len(root) <= 128:
+            anchor.setdefault("root_session_id", root)
+        if type(generation) is int and generation >= 0:
+            anchor.setdefault("generation", generation)
+
+        anchor_events = {
+            "anchor_ready": ("ready", "ready_ms"),
+            "followup_anchor_reused": ("reused", "reused_ms"),
+            "anchor_failed": ("failed", "failed_ms"),
+            "anchor_replaced": ("replaced", "replaced_ms"),
+            "anchor_destroyed": ("destroyed", "destroyed_ms"),
+        }
+        if event in anchor_events:
+            status, timing = anchor_events[event]
+            anchor["status"] = status
+            draft.guard_times.setdefault(f"anchor.{timing}", mono)
+            previous = summary.get("previous_anchor_session_id")
+            if isinstance(previous, str) and 0 < len(previous) <= 128:
+                anchor["previous_root_session_id"] = previous
+            reason = summary.get("reason")
+            if isinstance(reason, str) and reason:
+                anchor["reason"] = reason[:128]
+            return
+
+        if event == "analysis":
+            decision = summary.get("decision")
+            if decision in {
+                "target",
+                "non_target",
+                "uncertain",
+                "insufficient_speech",
+                "degraded",
+            }:
+                draft.guard_decisions[decision] = (
+                    draft.guard_decisions.get(decision, 0) + 1
+                )
+
+            score = summary.get("score")
+            if type(score) in (int, float) and isfinite(float(score)):
+                value = float(score)
+                draft.guard_score_last = value
+                draft.guard_score_min = (
+                    value
+                    if draft.guard_score_min is None
+                    else min(draft.guard_score_min, value)
+                )
+                draft.guard_score_max = (
+                    value
+                    if draft.guard_score_max is None
+                    else max(draft.guard_score_max, value)
+                )
+
+            latency = summary.get("inference_ms")
+            if (
+                type(latency) is int
+                and 0 <= latency <= 60_000
+                and len(draft.guard_latencies) < 256
+            ):
+                draft.guard_latencies.append(latency)
+
+            state = summary.get("state")
+            if decision == "target" and state == "target_active":
+                end_offset = summary.get("end_offset")
+                if type(end_offset) is int and end_offset >= 0:
+                    guard["last_target_offset"] = end_offset
+            if state == "target_grace":
+                draft.guard_times.setdefault("target_grace_ms", mono)
+            return
+
+        if event == "target_active":
+            first = summary.get("first_target_offset")
+            last = summary.get("last_target_offset")
+            if type(first) is int and first >= 0:
+                guard.setdefault("first_target_offset", first)
+            if type(last) is int and last >= 0:
+                guard["last_target_offset"] = last
+            draft.guard_times.setdefault("first_target_ms", mono)
+            return
+
+        if event == "target_ended":
+            last = summary.get("last_target_offset")
+            requested = summary.get("requested_end_offset")
+            if type(last) is int and last >= 0:
+                guard["last_target_offset"] = last
+            if type(requested) is int and requested >= 0:
+                guard["requested_end_offset"] = requested
+            draft.guard_times.setdefault("target_ended_ms", mono)
+            return
+
+        if event == "fallback":
+            reason = summary.get("reason")
+            if isinstance(reason, str) and reason:
+                guard.setdefault("fallback_reason", reason[:128])
+            draft.guard_times.setdefault("fallback_ms", mono)
+
     def playback_state(
         self, turn_id: str, state: str, *, mono: float
     ) -> TurnSummary | None:
@@ -359,6 +501,46 @@ class ControlCenterObserver:
             if begin in marks and end in marks
         }
         milestones = dict(draft.milestones)
+        guard = milestones.get("guard")
+        if isinstance(guard, dict):
+            guard = dict(guard)
+            anchor = guard.get("anchor")
+            if isinstance(anchor, dict):
+                anchor = dict(anchor)
+                guard["anchor"] = anchor
+
+            if draft.turn_started_mono is not None:
+                for name, observed in draft.guard_times.items():
+                    value = round((observed - draft.turn_started_mono) * 1000)
+                    if name.startswith("anchor.") and isinstance(anchor, dict):
+                        anchor[name.split(".", 1)[1]] = value
+                    elif name != "endpoint_ms":
+                        guard[name] = value
+
+            backend: dict[str, object] = {}
+            if draft.guard_decisions:
+                backend["decisions"] = dict(draft.guard_decisions)
+            if draft.guard_score_last is not None:
+                backend["score"] = {
+                    "last": draft.guard_score_last,
+                    "min": draft.guard_score_min,
+                    "max": draft.guard_score_max,
+                }
+            if draft.guard_latencies:
+                ordered = sorted(draft.guard_latencies)
+
+                def percentile(fraction: float) -> int:
+                    return ordered[max(0, ceil(len(ordered) * fraction) - 1)]
+
+                backend["inference_ms"] = {
+                    "last": draft.guard_latencies[-1],
+                    "p50": percentile(0.50),
+                    "p95": percentile(0.95),
+                }
+            if backend:
+                guard["backend"] = backend
+            milestones["guard"] = guard
+
         if draft.qwen_calls:
             calls = [item[0] for item in draft.qwen_calls.values()]
             milestones["tool_count"] = len(calls)

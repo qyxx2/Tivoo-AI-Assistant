@@ -155,7 +155,7 @@ class AudioSessionCoordinator:
         try:
             if method == "speech_started":
                 kwargs["started_at"] = dt_util.utcnow()
-            if method != "begin_turn" and "mono" not in kwargs:
+            if "mono" not in kwargs:
                 kwargs["mono"] = self.entity.hass.loop.time()
             getattr(observer, method)(turn.context.id, *args, **kwargs)
         except Exception:
@@ -179,6 +179,20 @@ class AudioSessionCoordinator:
             getattr(guard, method)(*args, **kwargs)
         except Exception:
             _LOGGER.exception("Tivoo target speaker Guard callback failed: %s", method)
+
+    def on_guard_event(
+        self, session_id: str, event: str, summary: dict[str, object]
+    ) -> None:
+        """Correlate Guard observation only to the currently owning local turn."""
+        turn = self._turn
+        if (
+            turn is None
+            or not turn.local_mode
+            or self._session_id != session_id
+            or turn.session_id != session_id
+        ):
+            return
+        self._observe("guard_event", turn, event, summary)
 
     async def async_server_target_endpoint(
         self, session_id: str, requested_end_offset: int
@@ -279,15 +293,19 @@ class AudioSessionCoordinator:
     def on_local_start(self, session_id: str, phrase: str | None) -> None:
         self._session_id = session_id
         parent, self._qwen_followup_parent = self._qwen_followup_parent, None
+        self._start_turn(
+            PipelineStage.STT,
+            start=0,
+            confirmed=phrase is not None,
+            local_phrase=phrase,
+            local_mode=True,
+            parent_session_id=parent,
+        )
         self._guard(
             "on_local_start",
             session_id,
             parent_session_id=parent,
             is_followup=parent is not None,
-        )
-        self._start_turn(
-            PipelineStage.STT, start=0, confirmed=phrase is not None,
-            local_phrase=phrase, local_mode=True, parent_session_id=parent,
         )
 
     @callback
@@ -327,6 +345,9 @@ class AudioSessionCoordinator:
                     state=DisplayState.ACTIVE_LISTENING, preset="standby",
                 )
             else:
+                endpoint_source = self.ingress.local_endpoint_source(session_id)
+                if endpoint_source in {"device", "server_target"}:
+                    self._observe("endpoint_source", turn, endpoint_source)
                 self._observe("speech_ended", turn)
                 # Keep the upload deadline until the consumer actually drains.
                 self.display.update_voice(
@@ -1224,6 +1245,16 @@ class AudioSessionCoordinator:
             turn.context.id if turn is not None and reason == "followup" else None
         )
         if turn is not None:
+            if turn.local_mode:
+                endpoint_source = self.ingress.local_endpoint_source(session_id)
+                if endpoint_source in {"device", "server_target"}:
+                    self._observe("endpoint_source", turn, endpoint_source)
+                else:
+                    self._observe(
+                        "endpoint_source",
+                        turn,
+                        "timeout" if "timeout" in reason else "cancel",
+                    )
             status = "failed"
             if reason in {"superseded", "interrupted", "barge_in"}:
                 status = "interrupted"
@@ -1353,6 +1384,9 @@ class TivooAssistSatellite(AssistSatelliteEntity):
             self.target_speaker_guard.set_target_ended_callback(
                 self.coordinator.async_server_target_endpoint
             )
+            self.target_speaker_guard.set_guard_event_callback(
+                self.coordinator.on_guard_event
+            )
         self._unsubscribe_phase = self.hass.bus.async_listen(
             _ASTRBOT_PHASE_EVENT, self._on_astrbot_phase
         )
@@ -1473,6 +1507,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
             self._unsubscribe_phase = None
         if self.target_speaker_guard is not None:
             self.target_speaker_guard.set_target_ended_callback(None)
+            self.target_speaker_guard.set_guard_event_callback(None)
         await self.coordinator.async_shutdown()
         if self._unsubscribe_stop is not None:
             self._unsubscribe_stop()

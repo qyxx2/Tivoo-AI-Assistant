@@ -236,3 +236,36 @@ async def test_notified_turn_is_queryable_when_history_is_busy(hass, runtime):
     await hass.async_block_till_done()
     assert len(fetched) == 1
     assert fetched[0].result() == summary
+
+
+async def test_guard_milestones_round_trip_as_existing_turn_data(
+    hass, runtime, hass_ws_client
+):
+    guard_milestones = {
+        "endpoint_source": "server_target",
+        "guard": {
+            "anchor": {
+                "status": "ready",
+                "root_session_id": "root",
+                "generation": 3,
+                "ready_ms": 120,
+            },
+            "first_target_offset": 16000,
+            "last_target_offset": 32000,
+            "backend": {
+                "decisions": {"target": 2, "non_target": 3},
+                "score": {"last": 0.2, "min": 0.2, "max": 0.9},
+                "inference_ms": {"last": 42, "p50": 39, "p95": 55},
+            },
+            "fallback_reason": "device_endpoint",
+        },
+        "breakdown_partial": True,
+    }
+    turn = record(500, milestones=guard_milestones)
+    await runtime.history.async_append(turn)
+    client = await hass_ws_client(hass)
+
+    result = await request(client, "turn", turn_id="500")
+
+    assert result["success"]
+    assert result["result"]["milestones"] == guard_milestones

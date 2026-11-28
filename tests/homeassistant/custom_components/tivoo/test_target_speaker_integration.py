@@ -13,11 +13,15 @@ from test_p68_local_session import activity, gate, local_start
 class _Guard:
     def __init__(self) -> None:
         self.target_ended = None
+        self.guard_event = None
         self.activities = []
         self.session_ends = []
 
     def set_target_ended_callback(self, callback) -> None:
         self.target_ended = callback
+
+    def set_guard_event_callback(self, callback) -> None:
+        self.guard_event = callback
 
     def on_activity(self, session_id: str, state: str) -> None:
         self.activities.append((session_id, state))
@@ -76,6 +80,10 @@ async def test_target_end_callback_seals_only_current_turn_and_drains_normally(h
         assert not manager.local_input_drained(SESSION_1)
         assert [part async for part in audio] == []
         assert manager.local_input_drained(SESSION_1)
+        observer.endpoint_source.assert_called_once()
+        source_args, source_kwargs = observer.endpoint_source.call_args
+        assert source_args == ("turn-1", "server_target")
+        assert isinstance(source_kwargs["mono"], float)
         observer.speech_ended.assert_called_once()
         args, kwargs = observer.speech_ended.call_args
         assert args == ("turn-1",)
@@ -88,3 +96,4 @@ async def test_target_end_callback_seals_only_current_turn_and_drains_normally(h
     entity.coordinator._turn = None
     await entity.async_will_remove_from_hass()
     assert guard.target_ended is None
+    assert guard.guard_event is None

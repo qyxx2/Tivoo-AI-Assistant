@@ -572,8 +572,13 @@
 **Files:**
 - Modify: `homeassistant/custom_components/tivoo/control_center/observer.py`
 - Modify: `homeassistant/custom_components/tivoo/assist_satellite.py`
+- Modify: `homeassistant/custom_components/tivoo/target_speaker/models.py`（为现有 analysis 摘要补 backend call latency 字段）。
+- Modify: `homeassistant/custom_components/tivoo/target_speaker/window.py`（在现有 bounded worker 内测量单次 backend call latency）。
+- Modify: `homeassistant/custom_components/tivoo/target_speaker/runtime.py`（通过既有 observation callback 发出 lifecycle/analysis 摘要，不改变 endpoint 所有权）。
 - Create: `tests/homeassistant/custom_components/tivoo/test_control_center_target_speaker.py`
 - Modify: `tests/homeassistant/custom_components/tivoo/test_control_center_websocket.py`
+- Modify: `tests/homeassistant/custom_components/tivoo/test_target_speaker_runtime.py`
+- Modify: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
 - Regression: `tests/homeassistant/custom_components/tivoo/test_control_center_storage.py`, `tests/homeassistant/custom_components/tivoo/test_control_center_observer.py`, `tests/homeassistant/custom_components/tivoo/test_control_center_technical_log.py`（只运行，不因本批无关原因改写）。
 
 **Data contract:**
@@ -583,18 +588,19 @@
 - server-target “节省时间”只在有明确 baseline deadline 的情况下计算，不伪造“设备原本会在何时 endpoint”。
 - 相同 reference/backend/backlog 错误每轮只记录一次状态转移，不每 200～300 ms 刷 warning。
 
-- [ ] **Step 1: RED turn summary**
+- [x] **Step 1: RED turn summary**
   - device/server_target/timeout/cancel round-trip。
   - follow-up 的 guard milestones 属于 child turn，但 anchor root 可关联 parent。
-- [ ] **Step 2: RED stale/privacy**
+- [x] **Step 2: RED stale/privacy**
   - retired session event 不污染新 turn。
   - serialized history/log 不含 PCM bytes、embedding、model feature。
-- [ ] **Step 3: 实现 observer API**
+- [x] **Step 3: 实现 observer API**
   - 扩宽现有 `_Draft.milestones` 为 JSON-safe object 摘要；尽量复用现有 `TurnSummary.milestones: Mapping[str, object]`，不另建大 schema。
-- [ ] **Step 4: 实现 runtime observation glue**
+- [x] **Step 4: 实现 runtime observation glue**
   - 所有 observer 异常仍由现有 `_observe`/Guard observation boundary 隔离。
-- [ ] **Step 5: GREEN + Control Center regressions**
-- [ ] **Step 6: 提交**
+- [x] **Step 5: GREEN + Control Center regressions**
+  - 2026-11-28：B14/跨层定向回归 246 passed；最终 Tivoo 全量回归 885 passed / 1 inherited failure。唯一失败为 `test_diagnostics.py::test_codec_exposes_all_p6_message_types`：提交 `495a620` 已加入 `TYPE_WAKE_REFERENCE=0x29`，旧 `EXPECTED_MESSAGE_TYPES` 未同步；`diagnostics.py` 与该测试均未被 B14 修改，按本批边界不顺带修复。
+- [x] **Step 6: 提交**
   - `git commit -m "feat(tivoo): record wake anchor guard telemetry"`
 
 **Stop after this commit.**
