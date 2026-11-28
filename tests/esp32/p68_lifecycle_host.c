@@ -11,6 +11,7 @@
 #include "diagnostics.h"
 #include "audio_output_manager.h"
 #include "audio_resource.h"
+#include "wake_reference.h"
 #include "cJSON.h"
 
 static uint32_t connection=1;
@@ -25,6 +26,9 @@ void tivoo_test_log(const char *tag,const char *fmt,...) {
     va_list args; va_start(args,fmt); vprintf(fmt,args); va_end(args); puts("");
 }
 static unsigned starts, gates, retired, pcm_frames, ends, ack_states;
+static unsigned reference_snapshots, reference_fragments, reference_clears;
+static size_t reference_bytes;
+static bool large_reference;
 static char ack_state[16], ack_source[16], ack_audio[37];
 static char sid[37], parent[37], retired_id[37];
 static const char playback[]="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -33,6 +37,7 @@ const int16_t ready_03_start[1]={0}, ready_03_end[1]={0}, followup_01_start[1]={
 const int16_t local_success_01_start[2]={1,0}, local_success_01_end[1]={0};
 const int16_t local_failure_01_start[2]={2,0}, local_failure_01_end[1]={0};
 void *heap_caps_calloc(size_t n,size_t s,unsigned caps) { (void)caps; return calloc(n,s); }
+void *heap_caps_malloc(size_t n,unsigned caps) { (void)caps; return malloc(n); }
 void esp_fill_random(void *p,size_t n) { static unsigned v; memset(p,++v,n); }
 uint32_t esp_random(void) { return 0; }
 int64_t esp_timer_get_time(void) { return (int64_t)ms*1000; }
@@ -132,6 +137,50 @@ bool tivoo_diagnostics_send_mic(uint32_t e,uint8_t type,const void *data,size_t 
     cJSON_Delete(o);
     return true;
 }
+bool tivoo_diagnostics_wake_reference_capable(uint32_t e)
+{
+    return e==connection;
+}
+void tivoo_diagnostics_clear_mic_background(uint32_t e)
+{
+    assert(e==connection);
+    reference_bytes=0;
+    ++reference_clears;
+}
+bool tivoo_diagnostics_send_mic_background(
+    uint32_t e,uint8_t type,const void *data,size_t n)
+{
+    assert(e==connection && type==TVIO_TYPE_WAKE_REFERENCE && data && n>=62 && n<=4096);
+    assert(starts>0);
+    const uint8_t *p=data;
+    const size_t total=large_reference?64000U:8U;
+    const size_t remaining=total-reference_bytes;
+    const size_t chunk=remaining>4036U?4036U:remaining;
+    assert(!memcmp(p,sid,36));
+    assert(le32(p+36)==total);
+    assert(le32(p+40)==reference_bytes);
+    assert(le32(p+44)==2);
+    assert(le32(p+48)==2);
+    assert(n==60U+chunk);
+    reference_bytes+=chunk;
+    ++reference_fragments;
+    return !wire_blocked;
+}
+bool tivoo_s3_afe_snapshot_wake_reference(
+    const tivoo_afe_event_t *event,tivoo_wake_reference_snapshot_t *out)
+{
+    assert(event && out && out->pcm && out->capacity_samples>=4);
+    ++reference_snapshots;
+    const size_t samples=large_reference?32000U:4U;
+    assert(out->capacity_samples>=samples);
+    for(size_t i=0;i<samples;i++) out->pcm[i]=(int16_t)(i&0x7fff);
+    out->sample_count=samples;
+    out->reference_start_afe_sample=event->index-2;
+    out->reference_end_afe_sample=out->reference_start_afe_sample+samples;
+    out->wake_event_offset_samples=2;
+    out->wake_word_length_samples=event->wake_word_length_samples;
+    return true;
+}
 const char *tivoo_s3_afe_wake_word(int n) { return n==1?"wake":NULL; }
 bool tivoo_s3_afe_open_test_gate(void) { assert(drained); gate_open=true; return true; }
 void tivoo_s3_afe_close_local_gate(void) { gate_open=false; }
@@ -157,7 +206,8 @@ bool tivoo_audio_output_prompt_drain(uint32_t g,uint64_t *e,uint64_t *c)
 
 static void wake(void) {
     ++ms;
-    tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){.type=TIVOO_AFE_WAKE,.word=1});
+    tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){
+        .type=TIVOO_AFE_WAKE,.word=1,.index=100,.wake_word_length_samples=2});
 }
 static void message(bool followup,const char *id) {
     char json[80]; int n=snprintf(json,sizeof(json),"{\"session_id\":\"%s\"}",id);
@@ -228,20 +278,35 @@ int main(int argc, char **argv) {
         assert(!tivoo_s3_local_turn_bind_playback(sid,playback));
         return 0;
     }
+    if(argc==2 && strcmp(argv[1],"reference_max")==0) {
+        large_reference=true;
+        assert(tivoo_s3_local_turn_init(true,false,0,0)==ESP_OK);
+        wake();
+        for(unsigned i=0;i<20 && reference_bytes<64000U;i++)
+            tivoo_s3_local_turn_tick();
+        assert(reference_snapshots==1);
+        assert(reference_fragments==16);
+        assert(reference_bytes==64000U);
+        return 0;
+    }
     if(argc==2) {
         prompt_mode=true; drained=false;
         assert(tivoo_s3_local_turn_init(false,true,0,0)==ESP_OK);
         wake(); assert(starts==1 && gates==0 && prompt_owned);
+        assert(reference_snapshots==1 && reference_fragments==1);
         ms+=5001; tivoo_s3_local_turn_tick(); tivoo_s3_local_turn_tick();
         assert(recoveries==1 && discards==1 && !prompt_owned && !gate_open && !gates);
         wake(); assert(starts==1 && !gates);
+        assert(reference_snapshots==1 && reference_fragments==1);
         output_available=true; drained=true;
         wake(); tivoo_s3_local_turn_tick();
         assert(starts==2 && gates==1 && !prompt_owned && prompt_owner==2);
+        assert(reference_snapshots==2 && reference_fragments==2);
         return 0;
     }
     assert(tivoo_s3_local_turn_init(true,false,0,0)==ESP_OK);
     wake(); assert(starts==1 && gates==1);
+    assert(reference_snapshots==1 && reference_fragments==1 && reference_clears==1);
     char first[37]; strcpy(first,sid);
     command(); assert(pcm_frames==1);
     assert(tivoo_s3_local_turn_bind_playback(first,playback));
@@ -263,11 +328,13 @@ int main(int argc, char **argv) {
     message(true,third); message(true,third);
     ++ms; tivoo_s3_local_turn_tick();
     assert(starts==4 && gates==3 && strcmp(parent,third)==0 && strcmp(sid,third)!=0);
+    assert(reference_snapshots==3 && reference_fragments==3);
     message(true,third); tivoo_s3_local_turn_tick(); assert(starts==4);
     message(false,sid); tivoo_s3_local_turn_tick();
     ms+=3999; tivoo_s3_local_turn_tick(); assert(ends==0);
     ms+=2; tivoo_s3_local_turn_tick(); assert(ends==1 && !gate_open);
     wake(); assert(starts==5);
+    assert(reference_snapshots==4 && reference_fragments==4);
     ++connection; tivoo_s3_local_turn_tick(); assert(!gate_open);
     assert(!tivoo_s3_local_turn_bind_playback(sid,playback));
     return 0;

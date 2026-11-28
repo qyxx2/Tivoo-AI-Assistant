@@ -36,6 +36,7 @@
 #define TVIO_HEADER_SIZE 16U
 #define TVIO_MAX_JSON_PAYLOAD (16U * 1024U)
 #define TVIO_MAX_MIC_PCM_PAYLOAD (4U * 1024U)
+#define TVIO_MAX_WAKE_REFERENCE_PAYLOAD (4U * 1024U)
 #define TVIO_MAX_LOG_JSON 1024U
 #define LOG_QUEUE_DEPTH 16U
 /* 64 x 20 ms MIC frames = 1.28 s. Real hardware profiling measured
@@ -87,6 +88,9 @@ static size_t s_queue_count;
 static realtime_message_t s_message_queue[MESSAGE_QUEUE_DEPTH];
 static size_t s_message_head;
 static size_t s_message_count;
+static realtime_message_t s_background_message;
+static uint32_t s_background_generation;
+static bool s_background_pending;
 static bool s_prefer_message = true;
 static tivoo_diagnostics_message_handler_t s_message_handler;
 static tivoo_diagnostics_mic_capture_stop_handler_t s_mic_capture_stop_handler;
@@ -102,6 +106,7 @@ static atomic_uint s_mic_generation;
 static uint32_t s_next_generation;
 static atomic_bool s_mic_activity_enabled;
 static atomic_bool s_local_wake_accepted;
+static atomic_bool s_wake_reference_accepted;
 /* Low bit = available; revision prevents a quick false/true recovery from
  * resurrecting a previously accepted connection. HELLO snapshot is mutex-owned. */
 static atomic_uint s_local_wake_revision, s_local_wake_accepted_revision;
@@ -550,6 +555,7 @@ static char *build_hello_payload(size_t *payload_size, bool local_wake)
 #endif
     if (local_wake) {
         cJSON_AddItemToArray(capabilities, cJSON_CreateString(TVIO_LOCAL_WAKE_CAPABILITY));
+        cJSON_AddItemToArray(capabilities, cJSON_CreateString(TVIO_WAKE_REFERENCE_CAPABILITY));
     }
     cJSON_AddItemToObject(root, "capabilities", capabilities);
     cJSON_AddStringToObject(root, "reset_reason", reset_reason);
@@ -631,6 +637,7 @@ static bool supported_message_type(uint8_t type)
     case TVIO_TYPE_COMMAND_GATE:
     case TVIO_TYPE_FOLLOWUP_OPEN:
     case TVIO_TYPE_LOCAL_ACK_PLAY:
+    case TVIO_TYPE_WAKE_REFERENCE:
     case TVIO_TYPE_MIC_CAPTURE_STOP:
     case TVIO_TYPE_TTS_PLAY:
     case TVIO_TYPE_AUDIO_STOP:
@@ -666,6 +673,10 @@ static void clear_message_queue_locked(void)
         s_message_count--;
     }
     s_message_head = 0U;
+    free(s_background_message.payload);
+    memset(&s_background_message, 0, sizeof(s_background_message));
+    s_background_generation = 0U;
+    s_background_pending = false;
     s_prefer_message = true;
     queue_mutex_give();
 }
@@ -765,6 +776,27 @@ uint32_t tivoo_diagnostics_mic_generation(void)
     return atomic_load(&s_mic_generation);
 }
 
+bool tivoo_diagnostics_wake_reference_capable(uint32_t generation)
+{
+    return generation != 0U &&
+        atomic_load(&s_wake_reference_accepted) &&
+        generation == tivoo_diagnostics_local_wake_generation();
+}
+
+void tivoo_diagnostics_clear_mic_background(uint32_t generation)
+{
+    if (!generation || !queue_mutex_take(false)) {
+        return;
+    }
+    if (s_background_pending && s_background_generation == generation) {
+        free(s_background_message.payload);
+        memset(&s_background_message, 0, sizeof(s_background_message));
+        s_background_generation = 0U;
+        s_background_pending = false;
+    }
+    queue_mutex_give();
+}
+
 bool tivoo_diagnostics_send_mic(
     uint32_t generation, uint8_t type, const void *payload, size_t size)
 {
@@ -772,6 +804,47 @@ bool tivoo_diagnostics_send_mic(
         generation != tivoo_diagnostics_local_wake_generation())
         return false;
     return generation && enqueue_message(generation, type, payload, size);
+}
+
+bool tivoo_diagnostics_send_mic_background(
+    uint32_t generation, uint8_t type, const void *payload, size_t size)
+{
+    if (!generation || type != TVIO_TYPE_WAKE_REFERENCE ||
+        !atomic_load(&s_running) || !atomic_load(&s_ack_accepted) ||
+        !atomic_load(&s_wake_reference_accepted) ||
+        generation != tivoo_diagnostics_local_wake_generation() ||
+        size == 0U || size > TVIO_MAX_WAKE_REFERENCE_PAYLOAD || payload == NULL ||
+        !queue_mutex_take(false)) {
+        return false;
+    }
+    if (s_background_pending ||
+        generation != atomic_load(&s_mic_generation) ||
+        !atomic_load(&s_wake_reference_accepted)) {
+        queue_mutex_give();
+        return false;
+    }
+
+#ifdef ESP_PLATFORM
+    uint8_t *copy = heap_caps_malloc(
+        size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    uint8_t *copy = malloc(size);
+#endif
+    if (copy == NULL) {
+        queue_mutex_give();
+        return false;
+    }
+    memcpy(copy, payload, size);
+    s_background_message.type = type;
+    s_background_message.size = size;
+    s_background_message.payload = copy;
+    s_background_generation = generation;
+    s_background_pending = true;
+    queue_mutex_give();
+#ifdef ESP_PLATFORM
+    if (s_realtime_task != NULL) xTaskNotifyGive(s_realtime_task);
+#endif
+    return true;
 }
 
 void tivoo_diagnostics_set_message_handler(
@@ -867,6 +940,7 @@ static void disconnect_client_locked(int fd)
     atomic_store(&s_ack_accepted, false);
     atomic_store(&s_mic_generation, 0);
         atomic_store(&s_local_wake_accepted, false);
+        atomic_store(&s_wake_reference_accepted, false);
     s_tx_sequence = 0U;
     s_rx_sequence = 0U;
     s_rx_size = 0U;
@@ -939,13 +1013,25 @@ static void diagnostics_worker(void)
             continue;
         }
         const bool has_record = s_queue_count > 0U;
+        if (s_background_pending &&
+            s_background_generation != atomic_load(&s_mic_generation)) {
+            free(s_background_message.payload);
+            memset(&s_background_message, 0, sizeof(s_background_message));
+            s_background_generation = 0U;
+            s_background_pending = false;
+        }
 #ifdef ESP_PLATFORM
         const bool has_message = false;
+        const bool has_background = false;
         const bool send_realtime = false;
+        const bool send_background = false;
 #else
         const bool has_message = s_message_count > 0U;
+        const bool has_background = s_background_pending;
         const bool send_realtime =
             has_message && (!has_record || s_prefer_message);
+        const bool send_background =
+            !has_message && has_background && (!has_record || s_prefer_message);
 #endif
         diagnostic_record_t record = {0};
         realtime_message_t message = {0};
@@ -956,20 +1042,26 @@ static void diagnostics_worker(void)
             s_message_head = (s_message_head + 1U) % MESSAGE_QUEUE_DEPTH;
             s_message_count--;
             s_prefer_message = false;
+        } else if (send_background) {
+            message = s_background_message;
+            memset(&s_background_message, 0, sizeof(s_background_message));
+            s_background_generation = 0U;
+            s_background_pending = false;
+            s_prefer_message = false;
         } else if (has_record) {
             record = s_queue[s_queue_head];
             s_prefer_message = true;
         }
         queue_mutex_give();
 
-        if (!has_record && !has_message) {
+        if (!has_record && !has_message && !has_background) {
             mutex_give();
             worker_delay();
             continue;
         }
 
         bool sent = false;
-        if (send_realtime) {
+        if (send_realtime || send_background) {
             sent = send_message_locked(fd, message.type, message.payload, message.size);
             free(message.payload);
         } else {
@@ -1027,15 +1119,29 @@ static void realtime_worker(void)
                 mutex_give();
                 break;
             }
-            if (s_message_count == 0U) {
+            if (s_background_pending &&
+                s_background_generation != atomic_load(&s_mic_generation)) {
+                free(s_background_message.payload);
+                memset(&s_background_message, 0, sizeof(s_background_message));
+                s_background_generation = 0U;
+                s_background_pending = false;
+            }
+            realtime_message_t message = {0};
+            if (s_message_count > 0U) {
+                message = s_message_queue[s_message_head];
+                memset(&s_message_queue[s_message_head], 0, sizeof(realtime_message_t));
+                s_message_head = (s_message_head + 1U) % MESSAGE_QUEUE_DEPTH;
+                s_message_count--;
+            } else if (s_background_pending) {
+                message = s_background_message;
+                memset(&s_background_message, 0, sizeof(s_background_message));
+                s_background_generation = 0U;
+                s_background_pending = false;
+            } else {
                 queue_mutex_give();
                 mutex_give();
                 break;
             }
-            realtime_message_t message = s_message_queue[s_message_head];
-            memset(&s_message_queue[s_message_head], 0, sizeof(realtime_message_t));
-            s_message_head = (s_message_head + 1U) % MESSAGE_QUEUE_DEPTH;
-            s_message_count--;
             queue_mutex_give();
 
             const bool sent =
@@ -1091,6 +1197,7 @@ esp_err_t tivoo_diagnostics_start(void)
     atomic_store(&s_ack_accepted, false);
     atomic_store(&s_mic_generation, 0);
         atomic_store(&s_local_wake_accepted, false);
+        atomic_store(&s_wake_reference_accepted, false);
     s_tx_sequence = 0U;
     s_rx_sequence = 0U;
     s_rx_size = 0U;
@@ -1177,6 +1284,7 @@ void tivoo_diagnostics_stop(void)
         atomic_store(&s_ack_accepted, false);
         atomic_store(&s_mic_generation, 0);
         atomic_store(&s_local_wake_accepted, false);
+        atomic_store(&s_wake_reference_accepted, false);
         clear_message_queue_locked();
         mutex_give();
     }
@@ -1213,6 +1321,7 @@ void tivoo_diagnostics_client_connected(int fd)
     atomic_store(&s_ack_accepted, false);
     atomic_store(&s_mic_generation, 0);
         atomic_store(&s_local_wake_accepted, false);
+        atomic_store(&s_wake_reference_accepted, false);
     clear_message_queue_locked();
     s_client_fd = fd;
     s_hello_sent = false;
@@ -1275,13 +1384,18 @@ bool tivoo_diagnostics_client_data(int fd, const uint8_t *data, size_t size)
                                         : NULL;
             const bool valid = cJSON_IsBool(accepted) && cJSON_IsTrue(accepted);
             bool local = false;
+            bool reference = false;
             if (valid && (s_hello_local_wake_revision&1U)) {
                 const cJSON *caps = cJSON_GetObjectItemCaseSensitive(payload, "capabilities");
                 const cJSON *cap = NULL;
                 if (cJSON_IsArray(caps)) {
                     cJSON_ArrayForEach(cap, caps) {
-                        if (cJSON_IsString(cap) && strcmp(cJSON_GetStringValue(cap), TVIO_LOCAL_WAKE_CAPABILITY)==0)
+                        if (!cJSON_IsString(cap)) continue;
+                        const char *value = cJSON_GetStringValue(cap);
+                        if (strcmp(value, TVIO_LOCAL_WAKE_CAPABILITY)==0)
                             local = true;
+                        else if (strcmp(value, TVIO_WAKE_REFERENCE_CAPABILITY)==0)
+                            reference = true;
                     }
                 }
             }
@@ -1297,6 +1411,7 @@ bool tivoo_diagnostics_client_data(int fd, const uint8_t *data, size_t size)
             atomic_store(&s_mic_generation, s_next_generation);
             atomic_store(&s_local_wake_accepted_revision,s_hello_local_wake_revision);
             atomic_store(&s_local_wake_accepted, local);
+            atomic_store(&s_wake_reference_accepted, local && reference);
         } else if (!atomic_load(&s_ack_accepted) ||
                    ((message_type == TVIO_TYPE_STT_READY || message_type == TVIO_TYPE_FOLLOWUP_OPEN || message_type == TVIO_TYPE_LOCAL_ACK_PLAY) && !tivoo_diagnostics_local_wake_generation()) ||
                    (supported_message_type(message_type) &&
@@ -1381,6 +1496,7 @@ void tivoo_diagnostics_client_disconnected(int fd)
         atomic_store(&s_ack_accepted, false);
         atomic_store(&s_mic_generation, 0);
         atomic_store(&s_local_wake_accepted, false);
+        atomic_store(&s_wake_reference_accepted, false);
         s_tx_sequence = 0U;
         s_rx_sequence = 0U;
         s_rx_size = 0U;

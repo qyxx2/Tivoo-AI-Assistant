@@ -18,7 +18,7 @@ def test_local_lifecycle_adapter(tmp_path):
     headers = {
         "esp_err.h": "#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_ERR_NO_MEM -1\n",
         "esp_log.h": "#pragma once\ntypedef int esp_log_level_t;\nvoid tivoo_test_log(const char *,const char *,...);\n#define ESP_LOGI(tag, ...) tivoo_test_log(tag,__VA_ARGS__)\n",
-        "esp_heap_caps.h": "#include <stddef.h>\n#define MALLOC_CAP_SPIRAM 1\n#define MALLOC_CAP_8BIT 2\nvoid *heap_caps_calloc(size_t,size_t,unsigned);\n",
+        "esp_heap_caps.h": "#include <stddef.h>\n#define MALLOC_CAP_SPIRAM 1\n#define MALLOC_CAP_8BIT 2\nvoid *heap_caps_calloc(size_t,size_t,unsigned);\nvoid *heap_caps_malloc(size_t,unsigned);\n",
         "esp_random.h": "#include <stdint.h>\n#include <stddef.h>\nvoid esp_fill_random(void *,size_t);\nuint32_t esp_random(void);\n",
         "esp_timer.h": "#include <stdint.h>\nint64_t esp_timer_get_time(void);\n",
         "freertos/FreeRTOS.h": "typedef int portMUX_TYPE;\n#define portMUX_INITIALIZER_UNLOCKED 0\n#define portENTER_CRITICAL(lock) ((void)(lock))\n#define portEXIT_CRITICAL(lock) ((void)(lock))\n",
@@ -35,6 +35,9 @@ def test_local_lifecycle_adapter(tmp_path):
     subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                     "-D_POSIX_C_SOURCE=200809L", "-pthread",
                     "-Dtivoo_diagnostics_send_mic=host_diag_send_mic",
+                    "-Dtivoo_diagnostics_send_mic_background=host_diag_send_mic_background",
+                    "-Dtivoo_diagnostics_wake_reference_capable=host_diag_wake_reference_capable",
+                    "-Dtivoo_diagnostics_clear_mic_background=host_diag_clear_mic_background",
                     "-Dtivoo_diagnostics_local_wake_generation=host_diag_local_wake_generation",
                     "-I", str(MAIN), "-I", str(cjson), "-c",
                     str(MAIN / "diagnostics.c"), "-o", str(diag)], check=True)
@@ -50,6 +53,7 @@ def test_local_lifecycle_adapter(tmp_path):
     subprocess.run([str(exe), "normal_end"], check=True)
     subprocess.run([str(exe), "stale_fault"], check=True)
     subprocess.run([str(exe), "ack"], check=True)
+    subprocess.run([str(exe), "reference_max"], check=True)
 
     metrics = subprocess.run([str(exe), "metrics"], check=True, text=True, capture_output=True)
     lines = [line for line in metrics.stdout.splitlines() if line.startswith("turn_metrics ")]

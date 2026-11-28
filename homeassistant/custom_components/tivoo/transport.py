@@ -20,28 +20,35 @@ from .diagnostics import (
     TYPE_AUDIO_STATE,
     TYPE_AUDIO_STOP,
     TYPE_COMMAND_GATE,
-    TYPE_FOLLOWUP_OPEN,
-    TYPE_LOCAL_ACK_PLAY,
-    TYPE_STT_READY,
     TYPE_DEVICE_EVENT,
     TYPE_DEVICE_STATUS,
     TYPE_DIAGNOSTIC_LOG,
     TYPE_ERROR,
+    TYPE_FOLLOWUP_OPEN,
     TYPE_GET_STATUS,
     TYPE_HELLO,
     TYPE_HELLO_ACK,
+    TYPE_LOCAL_ACK_PLAY,
     TYPE_MIC_ACTIVITY,
     TYPE_MIC_PCM,
     TYPE_MIC_SESSION_END,
     TYPE_MIC_SESSION_START,
     TYPE_PING,
     TYPE_PONG,
+    TYPE_STT_READY,
     TYPE_TTS_PLAY,
+    TYPE_WAKE_REFERENCE,
     DiagnosticFrameStream,
     DiagnosticMessage,
     encode_message,
 )
 from .protocol import encode_command
+from .target_speaker.reference import (
+    WakeReference,
+    WakeReferenceAssembler,
+    WakeReferenceFailure,
+    WakeReferenceFragment,
+)
 
 _LOGGER = logging.getLogger("custom_components.tivoo")
 
@@ -50,6 +57,7 @@ DIAGNOSTIC_PORT = 7778
 
 MIC_ACTIVITY_CAPABILITY = "mic_activity_events"
 LOCAL_WAKE_CAPABILITY = "local_wake_stt_v1"
+WAKE_REFERENCE_CAPABILITY = "wake_reference_v1"
 _BASE_CAPABILITIES = {
     "spp_control",
     "spp_reverse",
@@ -141,6 +149,7 @@ class Esp32ConnectionAdapter:
         self._diagnostic_capabilities: set[str] | None = None
         self._status_control_writer: asyncio.StreamWriter | None = None
         self._mic_activity_capable = False
+        self._wake_reference_capable = False
         self._audio_session_manager: AudioSessionManager | None = None
         self._diagnostic_last_pong_at = 0.0
         self._device_status_request_id: str | None = None
@@ -154,6 +163,11 @@ class Esp32ConnectionAdapter:
         self._message_handlers: dict[
             int, Callable[[DiagnosticMessage], Awaitable[None]]
         ] = {}
+        self._wake_reference_assembler = WakeReferenceAssembler()
+        self._wake_reference_handler: (
+            Callable[[WakeReference | WakeReferenceFailure], None] | None
+        ) = None
+        self._message_handlers[TYPE_WAKE_REFERENCE] = self._handle_wake_reference
         self._technical_log_handler: Callable[[str, str, str], None] | None = None
         self._spp_reverse_handler: Callable[[bytes], Awaitable[None]] | None = None
         self._spp_state_handler: Callable[[str], Awaitable[None]] | None = None
@@ -201,6 +215,8 @@ class Esp32ConnectionAdapter:
             )
         self._writers.clear()
         self._diagnostic_capabilities = None
+        self._wake_reference_capable = False
+        self._wake_reference_assembler.clear()
         self._status_control_writer = None
         self._diagnostic_handshaken = False
         self._diagnostic_tx_sequence = 0
@@ -326,6 +342,50 @@ class Esp32ConnectionAdapter:
     def local_wake_capable(self) -> bool:
         return LOCAL_WAKE_CAPABILITY in (self._diagnostic_capabilities or ())
 
+    @property
+    def wake_reference_capable(self) -> bool:
+        return self._wake_reference_capable
+
+    def register_wake_reference_handler(
+        self,
+        handler: Callable[[WakeReference | WakeReferenceFailure], None],
+    ) -> None:
+        if not callable(handler):
+            raise TypeError("handler must be callable")
+        self._wake_reference_handler = handler
+
+    def _emit_wake_reference(
+        self, event: WakeReference | WakeReferenceFailure
+    ) -> None:
+        if self._wake_reference_handler is None:
+            return
+        try:
+            self._wake_reference_handler(event)
+        except Exception:
+            _LOGGER.warning("Tivoo wake-reference consumer failed", exc_info=True)
+
+    async def _handle_wake_reference(self, message: DiagnosticMessage) -> None:
+        fragment = None
+        try:
+            if not self.wake_reference_capable:
+                raise ValueError("wake reference capability is not negotiated")
+            fragment = WakeReferenceFragment.decode(message.payload)
+            complete = self._wake_reference_assembler.push(fragment)
+        except (TypeError, ValueError) as err:
+            self._emit_wake_reference(
+                WakeReferenceFailure(
+                    session_id=(
+                        fragment.session_id
+                        if fragment is not None
+                        else self._wake_reference_assembler.session_id
+                    ),
+                    reason=str(err),
+                )
+            )
+            return
+        if complete is not None:
+            self._emit_wake_reference(complete)
+
     def register_audio_session_manager(self, manager: AudioSessionManager) -> None:
         """Connect P6 MIC and interruption messages to one session manager."""
 
@@ -337,6 +397,11 @@ class Esp32ConnectionAdapter:
                 payload, persistent=self._mic_activity_capable or self.local_wake_capable,
                 local_mode=self.local_wake_capable,
             )
+            if payload.get("trigger_source") == "local_wake":
+                if self.wake_reference_capable:
+                    self._wake_reference_assembler.start_session(payload["session_id"])
+                else:
+                    self._wake_reference_assembler.clear()
             if (self.local_wake_capable and manager.on_local_start is None) or (
                 self._mic_activity_capable and not self.local_wake_capable and manager.on_activity is None
             ):
@@ -563,6 +628,8 @@ class Esp32ConnectionAdapter:
                     if channel == "diagnostic":
                         self._diagnostic_handshaken = False
                         self._diagnostic_capabilities = None
+                        self._wake_reference_capable = False
+                        self._wake_reference_assembler.clear()
                         self._status_control_writer = None
                         self._mic_activity_capable = False
                         self._diagnostic_tx_sequence = 0
@@ -635,8 +702,18 @@ class Esp32ConnectionAdapter:
                             }
                         else:
                             acknowledgement = {"accepted": True}
+                            accepted_capabilities = []
                             if LOCAL_WAKE_CAPABILITY in payload["capabilities"]:
-                                acknowledgement["capabilities"] = [LOCAL_WAKE_CAPABILITY]
+                                accepted_capabilities.append(LOCAL_WAKE_CAPABILITY)
+                                if (
+                                    WAKE_REFERENCE_CAPABILITY
+                                    in payload["capabilities"]
+                                ):
+                                    accepted_capabilities.append(
+                                        WAKE_REFERENCE_CAPABILITY
+                                    )
+                            if accepted_capabilities:
+                                acknowledgement["capabilities"] = accepted_capabilities
 
                         writer.write(
                             encode_message(
@@ -658,6 +735,10 @@ class Esp32ConnectionAdapter:
                         self._diagnostic_handshaken = True
                         self._emit_technical_log("INFO", "transport", "diagnostic channel ready")
                         self._diagnostic_capabilities = set(payload["capabilities"])
+                        self._wake_reference_capable = (
+                            WAKE_REFERENCE_CAPABILITY
+                            in acknowledgement.get("capabilities", ())
+                        )
                         self._mic_activity_capable = (
                             MIC_ACTIVITY_CAPABILITY in payload["capabilities"]
                         )

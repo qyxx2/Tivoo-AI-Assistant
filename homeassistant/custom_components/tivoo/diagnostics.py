@@ -9,6 +9,7 @@ HEADER = struct.Struct("<4sBBHII")
 HEADER_SIZE = HEADER.size
 MAX_JSON_PAYLOAD = 16 * 1024
 MAX_MIC_PCM_PAYLOAD = 4 * 1024
+MAX_WAKE_REFERENCE_PAYLOAD = 4 * 1024
 MAX_DIAGNOSTIC_PAYLOAD = 1024
 
 TYPE_HELLO = 0x01
@@ -26,6 +27,7 @@ TYPE_STT_READY = 0x25
 TYPE_COMMAND_GATE = 0x26
 TYPE_FOLLOWUP_OPEN = 0x27
 TYPE_LOCAL_ACK_PLAY = 0x28
+TYPE_WAKE_REFERENCE = 0x29
 TYPE_TTS_PLAY = 0x30
 TYPE_AUDIO_STOP = 0x31
 TYPE_AUDIO_STATE = 0x32
@@ -49,6 +51,7 @@ SUPPORTED_MESSAGE_TYPES = frozenset(
         TYPE_STT_READY,
         TYPE_FOLLOWUP_OPEN,
         TYPE_LOCAL_ACK_PLAY,
+        TYPE_WAKE_REFERENCE,
         TYPE_COMMAND_GATE,
         TYPE_MIC_CAPTURE_STOP,
         TYPE_TTS_PLAY,
@@ -84,6 +87,7 @@ ESP32_TO_HA_MESSAGE_TYPES = frozenset(
         TYPE_MIC_PCM,
         TYPE_MIC_SESSION_END,
         TYPE_MIC_ACTIVITY,
+        TYPE_WAKE_REFERENCE,
         TYPE_AUDIO_STATE,
         TYPE_AUDIO_INTERRUPTED,
         TYPE_DEVICE_EVENT,
@@ -108,6 +112,11 @@ def _validate_payload(message_type: int, payload_size: int) -> None:
         raise ValueError("payload exceeds the 16 KiB protocol limit")
     if message_type == TYPE_MIC_PCM and payload_size > MAX_MIC_PCM_PAYLOAD:
         raise ValueError("MIC_PCM payload exceeds the 4 KiB protocol limit")
+    if (
+        message_type == TYPE_WAKE_REFERENCE
+        and payload_size > MAX_WAKE_REFERENCE_PAYLOAD
+    ):
+        raise ValueError("WAKE_REFERENCE payload exceeds the 4 KiB protocol limit")
     if message_type == TYPE_DIAGNOSTIC_LOG and payload_size > MAX_DIAGNOSTIC_PAYLOAD:
         raise ValueError("diagnostic payload exceeds 1 KiB limit")
 

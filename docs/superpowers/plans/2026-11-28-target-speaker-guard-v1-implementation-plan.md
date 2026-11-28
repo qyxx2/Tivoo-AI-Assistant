@@ -186,32 +186,32 @@
 - `WakeReferenceAssembler.push(fragment) -> WakeReference | None`；每个 session 最多组装一次，内存上限 64 KiB。
 - `Esp32ConnectionAdapter.register_wake_reference_handler(handler)`：handler 只接完整 reference 或显式失败事件，不接 command PCM。
 
-- [ ] **Step 1: RED codec/capability tests**
+- [x] **Step 1: RED codec/capability tests**
   - 0x29 方向、4 KiB 上限、UUID/offset/length/alignment 校验。
   - 未协商 `wake_reference_v1` 时 S3 不发送、HA 不把 capability 当可用。
   - local_wake capability 原有协商不回归。
-- [ ] **Step 2: RED priority tests**
+- [x] **Step 2: RED priority tests**
   - 64-depth command FIFO 有流量时 background slot 不能挤占/覆盖 realtime message。
   - background 最多持有一个 fragment；不能一次 enqueue 整个 reference。
   - START 必须先于第一片 reference；后续 MIC_PCM 能越过尚未发送的 background reference。
-- [ ] **Step 3: RED assembler tests**
+- [x] **Step 3: RED assembler tests**
   - 16 个左右分片可重组 64 KiB reference。
   - session UUID/metadata/offset 不一致、缺片、重复片、超限全部失败且释放 buffer。
   - 新 local wake supersede 时旧 assembler 清理；follow-up 不期待第二份 reference。
-- [ ] **Step 4: 实现 S3 binding**
+- [x] **Step 4: 实现 S3 binding**
   - 只有现有 local-turn WAKE guard 已确认 `current generation + wake_phrase + audio resource` 可接管时才创建 anchor：先 `begin_turn()` 生成 UUID，紧接着获取 B5 snapshot，**必须发生在该 WAKE callback 调用 `tivoo_s3_local_turn_tick()` 启动 ready prompt 之前**。
   - detector WAKE 若因 generation/prompt/audio-resource 条件被现有代码拒绝，不创建 authoritative reference。
   - 只有 `TIVOO_TURN_START` 已成功入 realtime FIFO 后才允许驱动第一片 reference。
   - snapshot 发送完成或失败后立即释放 snapshot copy；常驻 ring 继续 bounded 覆盖。
-- [ ] **Step 5: 实现 HA codec/transport**
+- [x] **Step 5: 实现 HA codec/transport**
   - 0x29 不进入 `AudioSessionManager.async_push_pcm()`。
   - handler/assembler 异常只记录 reference failure；不得关闭整个 7778 或中止现有 MIC session。
-- [ ] **Step 6: GREEN + 回归**
+- [x] **Step 6: GREEN + 回归**
   - ESP32 diagnostics/turn tests。
   - `./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_transport.py tests/homeassistant/custom_components/tivoo/test_target_speaker_reference.py -q`
-- [ ] **Step 7: S3 build smoke**
+- [x] **Step 7: S3 build smoke**
   - 用锁定 IDF/ESP-SR 完整编译；检查新增 ring/snapshot 的内存分区，不改变 AFE effective pipeline。
-- [ ] **Step 8: 提交**
+- [x] **Step 8: 提交**
   - `git commit -m "feat(tivoo): transport wake reference fragments"`
 
 **Stop after this commit.**

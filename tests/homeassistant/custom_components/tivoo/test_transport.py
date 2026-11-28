@@ -2312,3 +2312,145 @@ async def test_server_sealed_local_session_ignores_late_transport_session_end():
         assert manager.local_endpoint_source(SESSION_1) == "server_target"
         assert [part async for part in audio] == []
         assert manager.local_input_drained(SESSION_1)
+
+
+def test_b6_wake_reference_wire_direction_and_payload_limit():
+    from custom_components.tivoo import diagnostics as codec
+
+    assert codec.TYPE_WAKE_REFERENCE == 0x29
+    assert codec.TYPE_WAKE_REFERENCE in codec.ESP32_TO_HA_MESSAGE_TYPES
+    assert codec.TYPE_WAKE_REFERENCE not in codec.HA_TO_ESP32_MESSAGE_TYPES
+    assert len(codec.encode_message(codec.TYPE_WAKE_REFERENCE, b"x" * 4096, 0)) == 4112
+    with pytest.raises(ValueError, match="4 KiB"):
+        codec.encode_message(codec.TYPE_WAKE_REFERENCE, b"x" * 4097, 0)
+
+
+async def test_b6_wake_reference_negotiates_reassembles_and_fails_without_touching_mic(
+    monkeypatch, socket_enabled
+):
+    import json
+    import struct
+    from unittest.mock import AsyncMock
+
+    from custom_components.tivoo.audio_session import AudioSessionManager
+    from custom_components.tivoo.target_speaker.reference import (
+        WakeReference,
+        WakeReferenceFailure,
+    )
+    from test_p68_local_session import local_start
+
+    manager = AudioSessionManager()
+    manager.on_local_start = lambda *args: None
+    push_pcm = AsyncMock()
+    monkeypatch.setattr(manager, "async_push_pcm", push_pcm)
+
+    adapter = transport.Esp32ConnectionAdapter(
+        "127.0.0.1", "11:75:58:97:49:98", retry_interval=5
+    )
+    adapter.register_audio_session_manager(manager)
+    reference_events = []
+    event_ready = asyncio.Event()
+
+    def on_reference(event):
+        reference_events.append(event)
+        if len(reference_events) >= 2:
+            event_ready.set()
+
+    adapter.register_wake_reference_handler(on_reference)
+
+    session_id = "11111111-1111-4111-8111-111111111111"
+    header = struct.Struct("<36sIIIIQ")
+
+    def reference(offset, pcm):
+        return header.pack(
+            session_id.encode("ascii"),
+            8,
+            offset,
+            2,
+            2,
+            1234,
+        ) + pcm
+
+    async def control(reader, writer):
+        await reader.read()
+
+    async def peer(reader, writer):
+        hello = {
+            "device_id": "tivoo-esp32",
+            "firmware_version": "0.1.0+abcdef0",
+            "protocol_version": 1,
+            "capabilities": [
+                *transport._BASE_CAPABILITIES,
+                "audio_resource_http",
+                "audio_control",
+                "local_wake_stt_v1",
+                "wake_reference_v1",
+            ],
+            "reset_reason": "ESP_RST_POWERON",
+        }
+        writer.write(_tvio_message(0x01, 0, json.dumps(hello).encode()))
+        await writer.drain()
+        assert await _read_tvio_message(reader) == (
+            0x02,
+            0,
+            {
+                "accepted": True,
+                "capabilities": ["local_wake_stt_v1", "wake_reference_v1"],
+            },
+        )
+        status = await _read_tvio_message(reader)
+        assert status[0] == 0x10
+
+        start = json.dumps(local_start()).encode()
+        writer.write(
+            _tvio_message(0x20, 1, start)
+            + _tvio_message(0x29, 2, reference(0, b"\x01\x00\x02\x00"))
+            + _tvio_message(0x29, 3, reference(4, b"\x03\x00\x04\x00"))
+            + _tvio_message(0x29, 4, reference(4, b"\x03\x00\x04\x00"))
+            + _tvio_message(0x04, 5, b"")
+        )
+        await writer.drain()
+        await reader.read()
+
+    control_server = await asyncio.start_server(control, "127.0.0.1", 0)
+    diagnostic_server = await asyncio.start_server(peer, "127.0.0.1", 0)
+    monkeypatch.setattr(
+        transport, "CONTROL_PORT", control_server.sockets[0].getsockname()[1]
+    )
+    monkeypatch.setattr(
+        transport, "DIAGNOSTIC_PORT", diagnostic_server.sockets[0].getsockname()[1]
+    )
+
+    await adapter.async_start()
+    try:
+        await asyncio.wait_for(event_ready.wait(), 2)
+        assert adapter.local_wake_capable
+        assert adapter.wake_reference_capable
+        assert manager.active_session_id == session_id
+        push_pcm.assert_not_awaited()
+
+        assert len(reference_events) == 2
+        assert isinstance(reference_events[0], WakeReference)
+        assert reference_events[0].session_id == session_id
+        assert reference_events[0].pcm == b"\x01\x00\x02\x00\x03\x00\x04\x00"
+        assert isinstance(reference_events[1], WakeReferenceFailure)
+        assert reference_events[1].session_id == session_id
+        assert adapter.states["diagnostic"] == "connected"
+    finally:
+        await adapter.async_stop()
+        control_server.close()
+        diagnostic_server.close()
+        await control_server.wait_closed()
+        await diagnostic_server.wait_closed()
+
+
+async def test_b6_wake_reference_capability_is_not_usable_without_ha_echo():
+    adapter = transport.Esp32ConnectionAdapter(None)
+    adapter._diagnostic_capabilities = {
+        transport.LOCAL_WAKE_CAPABILITY,
+        transport.WAKE_REFERENCE_CAPABILITY,
+    }
+    adapter._wake_reference_capable = False
+
+    assert adapter.local_wake_capable
+    assert not adapter.wake_reference_capable

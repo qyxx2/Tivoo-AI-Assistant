@@ -36,8 +36,10 @@ typedef void (*tivoo_diagnostics_mic_capture_stop_handler_t)(
 #define TVIO_TYPE_COMMAND_GATE 0x26U
 #define TVIO_TYPE_FOLLOWUP_OPEN 0x27U
 #define TVIO_TYPE_LOCAL_ACK_PLAY 0x28U
+#define TVIO_TYPE_WAKE_REFERENCE 0x29U
 #define TVIO_TYPE_AUDIO_STATE 0x32U
 #define TVIO_LOCAL_WAKE_CAPABILITY "local_wake_stt_v1"
+#define TVIO_WAKE_REFERENCE_CAPABILITY "wake_reference_v1"
 
 esp_err_t tivoo_diagnostics_start(void);
 void tivoo_diagnostics_enable_mic_activity(void);
@@ -48,7 +50,11 @@ void tivoo_diagnostics_enable_local_wake(void);
 /* Nonblocking availability publication; a changed HELLO requires a fresh ACK. */
 void tivoo_diagnostics_set_local_wake_available(bool available);
 uint32_t tivoo_diagnostics_local_wake_generation(void);
+bool tivoo_diagnostics_wake_reference_capable(uint32_t generation);
+void tivoo_diagnostics_clear_mic_background(uint32_t generation);
 bool tivoo_diagnostics_send_mic(
+    uint32_t generation, uint8_t type, const void *payload, size_t size);
+bool tivoo_diagnostics_send_mic_background(
     uint32_t generation, uint8_t type, const void *payload, size_t size);
 void tivoo_diagnostics_stop(void);
 

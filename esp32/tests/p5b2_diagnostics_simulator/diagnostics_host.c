@@ -203,6 +203,46 @@ int main(int argc, char **argv)
                 (void)snprintf(message, sizeof(message), "burst-%03lu", i);
                 tivoo_log_write(ESP_LOG_INFO, "host_test", "%s", message);
             }
+        } else if (strcmp(command, "background") == 0) {
+            char *hex_payload = strtok_r(NULL, " \t\r\n", &save);
+            uint8_t payload[4096];
+            size_t payload_size = 0U;
+            const bool ok =
+                hex_payload != NULL &&
+                decode_hex(hex_payload, payload, sizeof(payload), &payload_size) &&
+                tivoo_diagnostics_send_mic_background(
+                    tivoo_diagnostics_local_wake_generation(),
+                    TVIO_TYPE_WAKE_REFERENCE,
+                    payload,
+                    payload_size);
+            (void)printf("background %d\n", ok ? 1 : 0);
+            (void)fflush(stdout);
+        } else if (strcmp(command, "burst_start") == 0) {
+            char *count_value = strtok_r(NULL, " \t\r\n", &save);
+            const unsigned long count =
+                count_value == NULL ? 0 : strtoul(count_value, NULL, 10);
+            unsigned long accepted = 0;
+            const char payload[] = "{}";
+            for (unsigned long i = 0; i < count; i++) {
+                if (tivoo_diagnostics_send_mic(
+                        tivoo_diagnostics_local_wake_generation(),
+                        TVIO_TYPE_MIC_SESSION_START,
+                        payload,
+                        sizeof(payload) - 1U)) {
+                    accepted++;
+                }
+            }
+            (void)printf("burst_start %lu\n", accepted);
+            (void)fflush(stdout);
+        } else if (strcmp(command, "mic") == 0) {
+            const uint8_t payload[] = {1, 0, 2, 0};
+            const bool ok = tivoo_diagnostics_send_mic(
+                tivoo_diagnostics_local_wake_generation(),
+                TVIO_TYPE_MIC_PCM,
+                payload,
+                sizeof(payload));
+            (void)printf("mic %d\n", ok ? 1 : 0);
+            (void)fflush(stdout);
         } else if (strcmp(command, "mic_stop_off") == 0) {
             tivoo_diagnostics_set_mic_capture_stop_handler(NULL);
         } else if (strcmp(command, "stall_send") == 0) {

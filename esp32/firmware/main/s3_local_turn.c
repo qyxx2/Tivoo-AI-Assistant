@@ -12,7 +12,12 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#define WAKE_REFERENCE_HEADER_SIZE 60U
+#define WAKE_REFERENCE_FRAGMENT_MAX 4096U
+#define WAKE_REFERENCE_FRAGMENT_PCM_MAX     (WAKE_REFERENCE_FRAGMENT_MAX - WAKE_REFERENCE_HEADER_SIZE)
 
 static const char *TAG="local_turn";
 /* All PCM/state transitions run on the AFE fetch task. RX shares only a
@@ -61,6 +66,14 @@ static struct {
     bool ready, stop, reply_allowed, followup_requested, playback_completed;
     bool ack_requested, ack_success;
 } shared;
+static struct {
+    tivoo_wake_reference_snapshot_t snapshot;
+    uint8_t *fragment;
+    size_t offset_bytes;
+    uint32_t generation;
+    char session_id[37];
+    bool active, start_accepted;
+} wake_reference;
 
 static uint64_t now_ms(void) { return (uint64_t)esp_timer_get_time()/1000; }
 static void new_uuid(char out[37])
@@ -71,6 +84,103 @@ static void new_uuid(char out[37])
     id[8]=(id[8]&63)|0x80;
     snprintf(out,37,"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
         id[0],id[1],id[2],id[3],id[4],id[5],id[6],id[7],id[8],id[9],id[10],id[11],id[12],id[13],id[14],id[15]);
+}
+
+static void put_le32(uint8_t *out,uint32_t value)
+{
+    for (unsigned i=0;i<4;i++) out[i]=(uint8_t)(value>>(i*8U));
+}
+
+static void put_le64(uint8_t *out,uint64_t value)
+{
+    for (unsigned i=0;i<8;i++) out[i]=(uint8_t)(value>>(i*8U));
+}
+
+static void release_wake_reference(void)
+{
+    free(wake_reference.snapshot.pcm);
+    free(wake_reference.fragment);
+    memset(&wake_reference,0,sizeof(wake_reference));
+}
+
+static void prepare_wake_reference(const tivoo_afe_event_t *event)
+{
+    release_wake_reference();
+    tivoo_diagnostics_clear_mic_background(epoch);
+    if (!tivoo_diagnostics_wake_reference_capable(epoch)) return;
+
+    wake_reference.snapshot.pcm=heap_caps_malloc(
+        TIVOO_WAKE_REFERENCE_MAX_SAMPLES*sizeof(int16_t),
+        MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    wake_reference.fragment=heap_caps_malloc(
+        WAKE_REFERENCE_FRAGMENT_MAX,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if (!wake_reference.snapshot.pcm || !wake_reference.fragment) {
+        release_wake_reference();
+        return;
+    }
+    wake_reference.snapshot.capacity_samples=TIVOO_WAKE_REFERENCE_MAX_SAMPLES;
+    if (!tivoo_s3_afe_snapshot_wake_reference(event,&wake_reference.snapshot) ||
+        wake_reference.snapshot.sample_count==0 ||
+        wake_reference.snapshot.sample_count>TIVOO_WAKE_REFERENCE_MAX_SAMPLES ||
+        wake_reference.snapshot.wake_word_length_samples==0 ||
+        wake_reference.snapshot.wake_word_length_samples>wake_reference.snapshot.sample_count ||
+        wake_reference.snapshot.wake_event_offset_samples>=wake_reference.snapshot.sample_count) {
+        release_wake_reference();
+        return;
+    }
+
+    wake_reference.generation=epoch;
+    memcpy(wake_reference.session_id,uuid,sizeof(wake_reference.session_id));
+    wake_reference.active=true;
+}
+
+static void drive_wake_reference(void)
+{
+    if (!wake_reference.active) return;
+    if (!tivoo_diagnostics_wake_reference_capable(wake_reference.generation)) {
+        release_wake_reference();
+        return;
+    }
+
+    if (!wake_reference.start_accepted) {
+        if (!turn->start_sent ||
+            strcmp(wake_reference.session_id,uuid)!=0) return;
+        wake_reference.start_accepted=true;
+    }
+
+    const size_t total_bytes=wake_reference.snapshot.sample_count*sizeof(int16_t);
+    if (wake_reference.offset_bytes>=total_bytes) {
+        release_wake_reference();
+        return;
+    }
+    size_t chunk=total_bytes-wake_reference.offset_bytes;
+    if (chunk>WAKE_REFERENCE_FRAGMENT_PCM_MAX)
+        chunk=WAKE_REFERENCE_FRAGMENT_PCM_MAX;
+    chunk&=~(size_t)1U;
+    if (!chunk) {
+        release_wake_reference();
+        return;
+    }
+
+    uint8_t *out=wake_reference.fragment;
+    memcpy(out,wake_reference.session_id,36);
+    put_le32(out+36,(uint32_t)total_bytes);
+    put_le32(out+40,(uint32_t)wake_reference.offset_bytes);
+    put_le32(out+44,wake_reference.snapshot.wake_word_length_samples);
+    put_le32(out+48,wake_reference.snapshot.wake_event_offset_samples);
+    put_le64(out+52,wake_reference.snapshot.reference_start_afe_sample);
+    memcpy(out+WAKE_REFERENCE_HEADER_SIZE,
+        (const uint8_t *)wake_reference.snapshot.pcm+wake_reference.offset_bytes,
+        chunk);
+
+    if (!tivoo_diagnostics_send_mic_background(
+            wake_reference.generation,TVIO_TYPE_WAKE_REFERENCE,out,
+            WAKE_REFERENCE_HEADER_SIZE+chunk)) {
+        return;
+    }
+    wake_reference.offset_bytes+=chunk;
+    if (wake_reference.offset_bytes==total_bytes)
+        release_wake_reference();
 }
 
 static bool uuid_text(const char *value)
@@ -121,6 +231,9 @@ static void abort_turn(const char *reason)
 {
     if (prompt_generation) tivoo_prompt_cancel(&prompt);
     tivoo_turn_abort(turn,reason);
+    if (wake_reference.active && !wake_reference.start_accepted &&
+        strcmp(wake_reference.session_id,uuid)==0)
+        release_wake_reference();
     tivoo_s3_afe_close_local_gate();
     portENTER_CRITICAL(&lock);
     shared.reply_allowed=false;
@@ -346,12 +459,17 @@ static void begin_turn(uint32_t current, const char *wake_phrase, bool followup,
 static void local_turn_tick_impl(void)
 {
     if(!turn) return;
-    if(!turn->active) { poll_prompt(); return; }
+    if(!turn->active) {
+        poll_prompt();
+        drive_wake_reference();
+        return;
+    }
     uint32_t current=tivoo_diagnostics_local_wake_generation();
     if(current!=epoch) {
         log_turn_metrics(turn->abort_reason?turn->abort_reason:"disconnected");
         turn->active=false;
         pending_prompt=false;
+        release_wake_reference();
         if (prompt_generation) tivoo_prompt_cancel(&prompt);
         invalidate();
         tivoo_audio_resource_retire_local(uuid,epoch);
@@ -380,6 +498,7 @@ static void local_turn_tick_impl(void)
     poll_prompt();
     if (turn_fault_serial!=tivoo_audio_output_fault_serial()) abort_turn("audio_dma_fault");
     tivoo_turn_tick(turn,now_ms(),send_event,NULL);
+    drive_wake_reference();
     if(turn->complete && !turn->abort_reason && !prompt_generation) start_ack(now_ms());
     poll_prompt();
     if(turn->abort_reason) {
@@ -404,6 +523,7 @@ static void local_turn_event_impl(void *ctx, const tivoo_afe_event_t *event)
         const char *wake_phrase=tivoo_s3_afe_wake_word(event->word);
         if(!current || !wake_phrase) return;
         begin_turn(current,wake_phrase,false,now);
+        prepare_wake_reference(event);
         tivoo_s3_local_turn_tick();
         return;
     }

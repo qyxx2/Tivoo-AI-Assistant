@@ -984,3 +984,70 @@ def test_s3_realtime_uplink_is_bounded_and_separated_from_diagnostics_worker():
     ]
     assert "const bool has_message = false;" in worker
     assert "const bool send_realtime = false;" in worker
+
+
+@pytest.mark.enable_socket
+def test_b6_wake_reference_background_slot_is_negotiated_bounded_and_lower_priority(
+    tmp_path,
+):
+    process, _, port = _start_simulator(tmp_path)
+    client = None
+    try:
+        _command(process, "local_wake_on")
+        _command(process, "up")
+        client = _connect(port)
+        kind, seq, hello = _read_frame(client)
+        assert (kind, seq) == (0x01, 0)
+        assert "local_wake_stt_v1" in hello["capabilities"]
+        assert "wake_reference_v1" in hello["capabilities"]
+        _send_frame(
+            client,
+            0x02,
+            0,
+            b'{"accepted":true,"capabilities":["local_wake_stt_v1","wake_reference_v1"]}',
+        )
+
+        # Keep the TX worker inside a log send while both queues are filled.
+        _command(process, "stall_send 1")
+        _command(process, "log INFO b6 hold")
+        time.sleep(0.1)
+
+        reference = struct.pack(
+            "<36sIIIIQ",
+            b"11111111-1111-4111-8111-111111111111",
+            2,
+            0,
+            1,
+            0,
+            1234,
+        ) + b"\x01\x00"
+        _command(process, f"background {reference.hex()}")
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == "background 1"
+
+        # The one background slot neither gets overwritten nor consumes any of
+        # the 64 realtime FIFO entries.
+        _command(process, f"background {reference.hex()}")
+        assert process.stdout.readline().strip() == "background 0"
+        _command(process, "burst_start 62")
+        assert process.stdout.readline().strip() == "burst_start 62"
+        _command(process, "mic")
+        assert process.stdout.readline().strip() == "mic 1"
+        _command(process, "burst_start 1")
+        assert process.stdout.readline().strip() == "burst_start 1"
+
+        message_type, sequence, payload = _read_raw_frame(client)
+        assert (message_type, sequence) == (0x42, 1)
+        assert json.loads(payload)["message"] == "hold"
+
+        realtime = [_read_raw_frame(client) for _ in range(64)]
+        assert [item[0] for item in realtime[:62]] == [0x20] * 62
+        assert [item[1] for item in realtime] == list(range(2, 66))
+        assert all(item[2] == b"{}" for item in realtime[:62])
+        assert realtime[62] == (0x21, 64, b"\x01\x00\x02\x00")
+        assert realtime[63] == (0x20, 65, b"{}")
+        assert _read_raw_frame(client) == (0x29, 66, reference)
+    finally:
+        if client is not None:
+            client.close()
+        _stop(process)
