@@ -24,6 +24,10 @@
 - [Tivoo Control Center 合同矩阵](superpowers/specs/2026-11-26-tivoo-control-center-contract-matrix.md)：冻结 turn 身份、总耗时/分段耗时、本地与 Qwen 工具事实来源、健康状态、持久化、筛选、前端与性能边界。
 - [Tivoo Control Center 实施计划](superpowers/plans/2026-11-26-tivoo-control-center-implementation-plan.md)：B1–B10 已收尾并归档；每批独立测试、复核和提交。
 - [Tivoo Control Center B10 验收](superpowers/reports/2026-11-26-tivoo-control-center-acceptance.md)：195 项专项通过，103 条合同映射、同环境基线回归对照、性能边界及浏览器/全量测试 GAP。
+- [Wake-Anchored Target Activity Guard V1 设计](superpowers/specs/2026-11-27-target-speaker-guard-v1-design.md)：以本次唤醒为临时 speaker anchor，在电视/多人声干扰下做 target activity 判定；不引入永久声纹身份。
+- [Wake-Anchored Guard 合同矩阵](superpowers/specs/2026-11-27-target-speaker-guard-v1-contract-matrix.md)：S3 reference、HA side-tap、Sherpa target provider、fail-open、EOF、隐私与校准边界。
+- [Wake-Anchored Guard 实施计划](superpowers/plans/2026-11-28-target-speaker-guard-v1-implementation-plan.md)：B1–B16 已完成；B13 no-target 保持关闭，真人声学校准按问题驱动后续进行。
+- [Wake-Anchored Guard V1 验收](superpowers/reports/2026-11-28-wake-anchor-target-activity-v1-acceptance.md)：真实 S3/NAS/HA 工程验收 **PASS**；无真人声学样本，本轮校准 **SKIP**。
 - [P6.8 音频/AFE 设计](superpowers/specs/2026-11-18-p6-8-b0-3-audio-afe-design.md)：S3 双麦、AEC/VAD/WakeNet 的设计来源。
 - [P6.8 生命周期/显示设计](superpowers/specs/2026-11-18-p6-8-b0-5-lifecycle-display-design.md)：generation、播放 owner、表情与 follow-up 的设计来源。
 - [Tivoo 可旋转底座 CAD](../tivoo-rotating-base/README.md)：当前 136 × 114 mm 级圆角底座、108 mm 旋转盘和内部器件布局的参数化建模入口；V1 仍是概念/布局模型，不是打印定稿。

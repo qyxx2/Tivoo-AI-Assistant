@@ -45,6 +45,10 @@ void esp_fill_random(void *ptr,size_t n) {static unsigned seq;memset(ptr,++seq,n
 uint32_t esp_random(void) {return random_choice;}
 esp_err_t tivoo_audio_playback_init(void) {return ESP_OK;}
 uint32_t tivoo_diagnostics_local_wake_generation(void) {return connection;}
+void tivoo_diagnostics_clear_mic_background(uint32_t epoch) {(void)epoch;}
+bool tivoo_diagnostics_wake_reference_capable(uint32_t epoch) {(void)epoch;return false;}
+bool tivoo_diagnostics_send_mic_background(uint32_t epoch,uint8_t type,const void *ptr,size_t n)
+{(void)epoch;(void)type;(void)ptr;(void)n;assert(false);return false;}
 void tivoo_log_write(esp_log_level_t l,const char *m,const char *f,...) {(void)l;(void)m;(void)f;}
 bool tivoo_diagnostics_send_mic(uint32_t epoch,uint8_t type,const void *ptr,size_t n)
 {

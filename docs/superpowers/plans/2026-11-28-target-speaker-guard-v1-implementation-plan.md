@@ -668,6 +668,8 @@
 - 第二真人、不同距离/位置、交叉 speaker negative 均为 `[CALIBRATION]`；无条件时记录 SKIP，不阻塞第一版。
 - 若真实使用中已经出现 false target/missed target/截尾/延迟问题，本批必须记录该问题并回对应 owning config/Batch 做针对性校准，不在 B16 临时拍参数。
 
+**B16 closeout (2026-11-28):** **ENGINEERING PASS / CALIBRATION-SKIP**。真实 S3、NAS Sherpa、HA 已部署并通过最终回归；详细证据见 [V1 acceptance](../reports/2026-11-28-wake-anchor-target-activity-v1-acceptance.md)。
+
 **Measurements:**
 - S3 app hash、ESP-SR/model版本、effective AFE pipeline。
 - reference ring/snapshot bytes、fragment count、transport latency、command PCM continuity。
@@ -678,29 +680,29 @@
 - final transcript/local route/Qwen/playback non-regression。
 - Control Center 只保留允许摘要，原始 PCM/embedding 清理完成。
 
-- [ ] **Step 1: 全部自动化专项**
+- [x] **Step 1: 全部自动化专项**
   - ESP32 wake-reference/AFE/diagnostics/turn tests。
   - Sherpa target + existing KWS/STT/TTS tests。
   - HA target state/reference/backend/runtime/integration + local/Qwen/Control Center regressions。
-- [ ] **Step 2: 完整 build/import/static verification**
+- [x] **Step 2: 完整 build/import/static verification**
   - S3 locked build。
   - HA compile/import。
   - `git diff --check`。
-- [ ] **Step 3: 真实部署前核对**
+- [x] **Step 3: 真实部署前核对**
   - model fingerprint、bootstrap profile、`no_target_enabled=false` 与文档一致。
-- [ ] **Step 4: 工程 smoke**
+- [x] **Step 4: 工程 smoke**
   - reference/provider/scheduler/runtime/EOF 主链可运行；安静 device endpoint 无固定 Guard 等待。
-- [ ] **Step 5: fault/stress**
+- [x] **Step 5: fault/stress**
   - target provider unavailable、connection drop、queue overload、unload/supersede、持续输入。
-- [ ] **Step 6: 可选声学 smoke**
+- [x] **Step 6: 可选声学 smoke**
   - 有真人/TV 条件则记录；无条件标 `[CALIBRATION-SKIP]`，不作为工程 FAIL。
-- [ ] **Step 7: 问题驱动参数裁决**
+- [x] **Step 7: 问题驱动参数裁决**
   - 没有真实问题就不为调参而调参；若出现可复现问题，再回 owning config/Batch 修正并记录 before/after。
-- [ ] **Step 8: leading contamination 裁决**
+- [x] **Step 8: leading contamination 裁决**
   - 如果实际使用稳定出现 target 前 TV 污染 transcript，只记录 follow-up issue；根据 C087 修订合同后另建计划，不临时加 rewind/holdback。
-- [ ] **Step 9: 写 acceptance**
+- [x] **Step 9: 写 acceptance**
   - 区分 `ENGINEERING PASS/FAIL` 与 `CALIBRATION PASS/FAIL/SKIP`。
-- [ ] **Step 10: 文档收口提交**
+- [x] **Step 10: 文档收口提交**
   - `git commit -m "docs(tivoo): record wake anchored guard v1 acceptance"`
 
 **Stop after this commit.**
