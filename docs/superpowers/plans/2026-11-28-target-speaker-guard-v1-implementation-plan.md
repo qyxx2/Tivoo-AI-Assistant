@@ -237,7 +237,7 @@
 - `TargetSpeakerStateConfig(target_confirmations, end_confirmations, target_end_grace_bytes)`；runtime 负责把 B8 冻结的 ms 换算为 16 kHz S16LE byte 距离。
 - `non_target` 是默认唯一 target-end missing evidence；`uncertain` 和 `insufficient_speech` 都清除当前连续 missing/grace 进度，但不丢已确认 target identity。
 
-- [ ] **Step 1: RED**
+- [x] **Step 1: RED**
   - new session 无 anchor = WAIT_ANCHOR；analysis 在 WAIT_ANCHOR 无 authoritative effect。
   - anchor ready → WAIT_TARGET；需要连续 target 才 ACTIVE。
   - non_target 从 ACTIVE 进入 GRACE，grace 按 `analysis.end_offset` 的音频进度而非推理返回时间计算。
@@ -245,14 +245,14 @@
   - target 恢复回 ACTIVE，last_target_offset 更新。
   - 从未 ACTIVE 的 session 永远不能 TARGET_ENDED。
   - degraded/fallback 终态后任何 late analysis 都 no-op。
-- [ ] **Step 2: 运行 RED**
+- [x] **Step 2: 运行 RED**
   - `./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_target_speaker_state.py -q`
-- [ ] **Step 3: 最小实现**
+- [x] **Step 3: 最小实现**
   - 保留纯函数/纯状态性质，不导入 HA/asyncio/model/network。
   - 所有 offset 必须偶数且单调；无效/倒退 analysis 由测试锁定为拒绝或 fallback，不静默推进。
-- [ ] **Step 4: GREEN + compile**
+- [x] **Step 4: GREEN + compile**
   - focused test + `python -m compileall homeassistant/custom_components/tivoo/target_speaker`。
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
   - `git commit -m "refactor(tivoo): align guard state with wake anchors"`
 
 **Stop after this commit.**

@@ -1,4 +1,4 @@
-"""Target Speaker Guard V1 Batch 1 pure state-machine contracts."""
+"""Wake-Anchored Target Activity Guard V1 pure state-machine contracts."""
 
 from custom_components.tivoo.target_speaker import (
     GuardDecision,
@@ -20,45 +20,68 @@ def _analysis(decision, start_offset, end_offset, *, score=None, reason=None):
     )
 
 
-def _machine(*, enabled=True):
+def _machine(*, anchor_ready=False):
     config = TargetSpeakerStateConfig(
         target_confirmations=2,
         end_confirmations=2,
-        target_end_grace_ms=100,
+        target_end_grace_bytes=1280,
     )
-    return TargetSpeakerStateMachine(config, enabled=enabled)
+    machine = TargetSpeakerStateMachine(config)
+    if anchor_ready:
+        machine.begin_session(anchor_ready=True)
+    return machine
 
 
 def _confirm_target(machine):
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 0, 640), now_ms=0)
+        machine.push(_analysis(GuardDecision.TARGET, 0, 640))
         is GuardTransition.NONE
     )
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 640, 1280), now_ms=20)
+        machine.push(_analysis(GuardDecision.TARGET, 640, 1280))
         is GuardTransition.TARGET_CONFIRMED
     )
     assert machine.state is GuardState.TARGET_ACTIVE
 
 
-def test_requires_consecutive_target_evidence_and_keeps_earliest_stable_offset():
+def test_new_session_waits_for_anchor_and_pre_anchor_analysis_is_inert():
     machine = _machine()
+
+    assert machine.state is GuardState.WAIT_ANCHOR
+    assert (
+        machine.push(_analysis(GuardDecision.TARGET, 0, 640))
+        is GuardTransition.NONE
+    )
+    assert machine.state is GuardState.WAIT_ANCHOR
+    assert machine.first_target_offset is None
+    assert machine.last_target_offset is None
+
+    machine.anchor_ready()
 
     assert machine.state is GuardState.WAIT_TARGET
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 0, 640), now_ms=0)
+        machine.push(_analysis(GuardDecision.TARGET, 0, 640))
+        is GuardTransition.NONE
+    )
+
+
+def test_anchor_ready_requires_consecutive_target_evidence():
+    machine = _machine(anchor_ready=True)
+
+    assert (
+        machine.push(_analysis(GuardDecision.TARGET, 0, 640))
         is GuardTransition.NONE
     )
     assert (
-        machine.push(_analysis(GuardDecision.NON_TARGET, 640, 1280), now_ms=20)
+        machine.push(_analysis(GuardDecision.NON_TARGET, 640, 1280))
         is GuardTransition.NONE
     )
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 1280, 1920), now_ms=40)
+        machine.push(_analysis(GuardDecision.TARGET, 1280, 1920))
         is GuardTransition.NONE
     )
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 1920, 2560), now_ms=60)
+        machine.push(_analysis(GuardDecision.TARGET, 1920, 2560))
         is GuardTransition.TARGET_CONFIRMED
     )
 
@@ -67,74 +90,115 @@ def test_requires_consecutive_target_evidence_and_keeps_earliest_stable_offset()
     assert machine.last_target_offset == 2560
 
 
-def test_short_natural_pause_enters_grace_then_target_resumes():
-    machine = _machine()
+def test_non_target_grace_uses_audio_end_offsets_not_wall_time():
+    machine = _machine(anchor_ready=True)
     _confirm_target(machine)
 
     assert (
-        machine.push(
-            _analysis(GuardDecision.INSUFFICIENT_SPEECH, 1280, 1920),
-            now_ms=40,
-        )
+        machine.push(_analysis(GuardDecision.NON_TARGET, 1280, 1920))
         is GuardTransition.NONE
     )
     assert machine.state is GuardState.TARGET_GRACE
 
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 1920, 2560), now_ms=80)
-        is GuardTransition.NONE
-    )
-    assert machine.state is GuardState.TARGET_ACTIVE
-    assert machine.last_target_offset == 2560
-
-
-def test_sustained_non_target_after_grace_ends_confirmed_target():
-    machine = _machine()
-    _confirm_target(machine)
-
-    assert (
-        machine.push(_analysis(GuardDecision.NON_TARGET, 1280, 1920), now_ms=40)
+        machine.push(_analysis(GuardDecision.NON_TARGET, 1920, 2560))
         is GuardTransition.NONE
     )
     assert machine.state is GuardState.TARGET_GRACE
 
     assert (
-        machine.push(_analysis(GuardDecision.NON_TARGET, 1920, 2560), now_ms=80)
-        is GuardTransition.NONE
-    )
-    assert (
-        machine.push(_analysis(GuardDecision.NON_TARGET, 2560, 3200), now_ms=160)
+        machine.push(_analysis(GuardDecision.NON_TARGET, 2560, 3200))
         is GuardTransition.TARGET_ENDED
     )
     assert machine.state is GuardState.TARGET_ENDED
     assert machine.last_target_offset == 1280
 
 
-def test_uncertain_never_counts_as_stable_missing_target_evidence():
-    machine = _machine()
+def test_uncertain_breaks_grace_and_restarts_continuous_missing_evidence():
+    machine = _machine(anchor_ready=True)
     _confirm_target(machine)
 
+    machine.push(_analysis(GuardDecision.NON_TARGET, 1280, 1920))
+    machine.push(_analysis(GuardDecision.NON_TARGET, 1920, 2560))
+    assert machine.state is GuardState.TARGET_GRACE
+
     assert (
-        machine.push(_analysis(GuardDecision.UNCERTAIN, 1280, 1920), now_ms=40)
+        machine.push(_analysis(GuardDecision.UNCERTAIN, 2560, 3200))
+        is GuardTransition.NONE
+    )
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 3200, 3840))
+        is GuardTransition.NONE
+    )
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 3840, 4480))
         is GuardTransition.NONE
     )
     assert machine.state is GuardState.TARGET_GRACE
 
     assert (
-        machine.push(_analysis(GuardDecision.UNCERTAIN, 1920, 2560), now_ms=200)
+        machine.push(_analysis(GuardDecision.NON_TARGET, 4480, 5120))
+        is GuardTransition.TARGET_ENDED
+    )
+
+
+def test_insufficient_speech_breaks_grace_instead_of_counting_as_non_target():
+    machine = _machine(anchor_ready=True)
+    _confirm_target(machine)
+
+    machine.push(_analysis(GuardDecision.NON_TARGET, 1280, 1920))
+    machine.push(_analysis(GuardDecision.NON_TARGET, 1920, 2560))
+    assert (
+        machine.push(_analysis(GuardDecision.INSUFFICIENT_SPEECH, 2560, 3200))
         is GuardTransition.NONE
     )
+
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 3200, 3840))
+        is GuardTransition.NONE
+    )
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 3840, 4480))
+        is GuardTransition.NONE
+    )
+    assert machine.state is GuardState.TARGET_GRACE
+
+
+def test_target_resume_returns_active_and_updates_last_target_offset():
+    machine = _machine(anchor_ready=True)
+    _confirm_target(machine)
+
+    machine.push(_analysis(GuardDecision.NON_TARGET, 1280, 1920))
     assert machine.state is GuardState.TARGET_GRACE
 
     assert (
-        machine.push(_analysis(GuardDecision.NON_TARGET, 2560, 3200), now_ms=220)
+        machine.push(_analysis(GuardDecision.TARGET, 1920, 2560))
         is GuardTransition.NONE
     )
-    assert machine.state is GuardState.TARGET_GRACE
+    assert machine.state is GuardState.TARGET_ACTIVE
+    assert machine.last_target_offset == 2560
 
 
-def test_degraded_enters_terminal_fallback():
-    machine = _machine()
+def test_session_that_never_confirmed_target_cannot_end():
+    machine = _machine(anchor_ready=True)
+
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 0, 640))
+        is GuardTransition.NONE
+    )
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 640, 3200))
+        is GuardTransition.NONE
+    )
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 3200, 6400))
+        is GuardTransition.NONE
+    )
+    assert machine.state is GuardState.WAIT_TARGET
+
+
+def test_degraded_or_explicit_failure_enters_terminal_fallback():
+    machine = _machine(anchor_ready=True)
 
     assert (
         machine.push(
@@ -143,47 +207,71 @@ def test_degraded_enters_terminal_fallback():
                 0,
                 0,
                 reason="backend unavailable",
-            ),
-            now_ms=0,
+            )
         )
         is GuardTransition.FALLBACK
     )
     assert machine.state is GuardState.FALLBACK
-
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 0, 640), now_ms=20)
+        machine.push(_analysis(GuardDecision.TARGET, 0, 640))
         is GuardTransition.NONE
     )
     assert machine.state is GuardState.FALLBACK
 
+    other = _machine()
+    assert other.fallback("reference unavailable") is GuardTransition.FALLBACK
+    assert other.state is GuardState.FALLBACK
 
-def test_reset_clears_target_history_for_every_session():
-    machine = _machine()
+
+def test_begin_session_resets_target_history_and_can_start_with_ready_anchor():
+    machine = _machine(anchor_ready=True)
     _confirm_target(machine)
-    assert machine.first_target_offset == 0
-    assert machine.last_target_offset == 1280
 
-    machine.reset(enabled=True)
+    machine.begin_session(anchor_ready=True)
 
     assert machine.state is GuardState.WAIT_TARGET
     assert machine.first_target_offset is None
     assert machine.last_target_offset is None
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 5000, 5640), now_ms=1000)
+        machine.push(_analysis(GuardDecision.TARGET, 5000, 5640))
         is GuardTransition.NONE
     )
     assert machine.state is GuardState.WAIT_TARGET
 
 
-def test_disabled_state_ignores_analysis_until_reset_enabled():
-    machine = _machine(enabled=False)
-
-    assert machine.state is GuardState.DISABLED
+def test_invalid_or_regressing_offsets_fail_open_after_anchor_ready():
+    odd = _machine(anchor_ready=True)
     assert (
-        machine.push(_analysis(GuardDecision.TARGET, 0, 640), now_ms=0)
+        odd.push(_analysis(GuardDecision.TARGET, 1, 640))
+        is GuardTransition.FALLBACK
+    )
+    assert odd.state is GuardState.FALLBACK
+
+    stale = _machine(anchor_ready=True)
+    assert (
+        stale.push(_analysis(GuardDecision.TARGET, 0, 640))
         is GuardTransition.NONE
     )
-    assert machine.state is GuardState.DISABLED
+    assert (
+        stale.push(_analysis(GuardDecision.TARGET, 0, 640))
+        is GuardTransition.FALLBACK
+    )
+    assert stale.state is GuardState.FALLBACK
 
-    machine.reset(enabled=True)
-    assert machine.state is GuardState.WAIT_TARGET
+
+def test_terminal_target_ended_ignores_late_analysis():
+    machine = _machine(anchor_ready=True)
+    _confirm_target(machine)
+    machine.push(_analysis(GuardDecision.NON_TARGET, 1280, 1920))
+    machine.push(_analysis(GuardDecision.NON_TARGET, 1920, 2560))
+    assert (
+        machine.push(_analysis(GuardDecision.NON_TARGET, 2560, 3200))
+        is GuardTransition.TARGET_ENDED
+    )
+
+    assert (
+        machine.push(_analysis(GuardDecision.TARGET, 3200, 3840))
+        is GuardTransition.NONE
+    )
+    assert machine.state is GuardState.TARGET_ENDED
+    assert machine.last_target_offset == 1280

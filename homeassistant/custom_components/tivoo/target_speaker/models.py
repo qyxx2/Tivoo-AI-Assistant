@@ -1,4 +1,4 @@
-"""Pure data models for Target Speaker Guard."""
+"""Pure data models for Wake-Anchored Target Activity Guard."""
 
 from dataclasses import dataclass
 from enum import StrEnum
@@ -15,9 +15,9 @@ class GuardDecision(StrEnum):
 
 
 class GuardState(StrEnum):
-    """Per-session Target Speaker Guard state."""
+    """Per-session Wake-Anchored Target Activity Guard state."""
 
-    DISABLED = "disabled"
+    WAIT_ANCHOR = "wait_anchor"
     WAIT_TARGET = "wait_target"
     TARGET_ACTIVE = "target_active"
     TARGET_GRACE = "target_grace"
@@ -52,4 +52,4 @@ class TargetSpeakerStateConfig:
 
     target_confirmations: int
     end_confirmations: int
-    target_end_grace_ms: int
+    target_end_grace_bytes: int

@@ -1,4 +1,4 @@
-"""Target Speaker Guard pure-domain API."""
+"""Wake-Anchored Target Activity Guard pure-domain API."""
 
 from .models import (
     GuardDecision,
