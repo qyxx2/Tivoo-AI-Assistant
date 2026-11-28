@@ -649,3 +649,157 @@ def test_dual_endpoint_start_failure_closes_listeners_and_executors(monkeypatch,
             await conflict.wait_closed()
 
     asyncio.run(scenario())
+
+
+def test_target_activity_custom_events_are_device_endpoint_only() -> None:
+    from sherpa_wyoming.providers.target_activity import (
+        TARGET_ANCHOR,
+        TARGET_ANCHOR_READY,
+    )
+    from wyoming.event import Event
+
+    async def scenario() -> None:
+        legacy, device = _free_port(), _free_port()
+        bundle = ModelBundle(
+            FakeKeywordSpotter(),
+            FakeRecognizer(),
+            FakeTts(),
+            target_activity_model=None,
+            target_activity_unavailable_reason="not_configured",
+        )
+        config = ServiceConfig(
+            wake_word_phrase="test",
+            host="127.0.0.1",
+            port=legacy,
+            device_stt_port=device,
+        )
+        task = asyncio.create_task(
+            run_server(
+                config,
+                keyword_generator=lambda *_: None,
+                model_loader=lambda _: bundle,
+            )
+        )
+        try:
+            await _wait_for_server(legacy)
+            await _wait_for_server(device)
+            device_reader, device_writer = await _connect(device)
+            await async_write_event(
+                Event(
+                    type=TARGET_ANCHOR,
+                    data={
+                        "anchor_session_id": "11111111-1111-4111-8111-111111111111",
+                        "sample_rate": 16000,
+                        "width": 2,
+                        "channels": 1,
+                        "wake_word_length_samples": 8000,
+                        "wake_event_offset_samples": 16000,
+                    },
+                    payload=np.zeros(32000, dtype="<i2").tobytes(),
+                ),
+                device_writer,
+            )
+            response = await _receive(device_reader, TARGET_ANCHOR_READY)
+            assert response.data["status"] == "degraded"
+            assert response.data["reason"] == "not_configured"
+
+            legacy_reader, legacy_writer = await _connect(legacy)
+            await async_write_event(
+                Event(
+                    type=TARGET_ANCHOR,
+                    data={
+                        "anchor_session_id": "11111111-1111-4111-8111-111111111111",
+                        "sample_rate": 16000,
+                        "width": 2,
+                        "channels": 1,
+                        "wake_word_length_samples": 8000,
+                        "wake_event_offset_samples": 16000,
+                    },
+                    payload=np.zeros(32000, dtype="<i2").tobytes(),
+                ),
+                legacy_writer,
+            )
+            error = await _receive(legacy_reader, "error")
+            assert error.data["code"] == "invalid_event"
+
+            for writer in (device_writer, legacy_writer):
+                writer.close()
+                await writer.wait_closed()
+        finally:
+            await _stop_server(task)
+
+    asyncio.run(scenario())
+
+
+def test_target_activity_queue_full_degrades_instead_of_breaking_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sherpa_wyoming import run
+    from sherpa_wyoming.execution import ExecutionQueueFull
+    from sherpa_wyoming.providers.target_activity import (
+        TARGET_ANCHOR,
+        TARGET_ANCHOR_READY,
+    )
+    from wyoming.event import Event
+
+    async def scenario() -> None:
+        class RejectingTargetExecutor:
+            async def run(self, *_args, **_kwargs):
+                raise ExecutionQueueFull("full")
+
+        class FakeExecutors:
+            def __init__(self, _config) -> None:
+                self.target = RejectingTargetExecutor()
+
+            def shutdown(self) -> None:
+                return None
+
+        monkeypatch.setattr(run, "ModelExecutors", FakeExecutors)
+        legacy, device = _free_port(), _free_port()
+        bundle = ModelBundle(
+            FakeKeywordSpotter(),
+            FakeRecognizer(),
+            FakeTts(),
+            target_activity_model=None,
+            target_activity_unavailable_reason="not_configured",
+        )
+        config = ServiceConfig(
+            wake_word_phrase="test",
+            host="127.0.0.1",
+            port=legacy,
+            device_stt_port=device,
+        )
+        task = asyncio.create_task(
+            run.run_server(
+                config,
+                keyword_generator=lambda *_: None,
+                model_loader=lambda _: bundle,
+            )
+        )
+        try:
+            await _wait_for_server(device)
+            reader, writer = await _connect(device)
+            await async_write_event(
+                Event(
+                    type=TARGET_ANCHOR,
+                    data={
+                        "anchor_session_id": "11111111-1111-4111-8111-111111111111",
+                        "sample_rate": 16000,
+                        "width": 2,
+                        "channels": 1,
+                        "wake_word_length_samples": 8000,
+                        "wake_event_offset_samples": 16000,
+                    },
+                    payload=np.zeros(32000, dtype="<i2").tobytes(),
+                ),
+                writer,
+            )
+            response = await _receive(reader, TARGET_ANCHOR_READY)
+            assert response.data["status"] == "degraded"
+            assert response.data["reason"] == "server_busy"
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            await _stop_server(task)
+
+    asyncio.run(scenario())

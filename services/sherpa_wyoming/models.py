@@ -3,16 +3,19 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import sherpa_onnx
 
 from .config import ServiceConfig
 from .model_utils import (
+    TARGET_ACTIVITY_MODEL_SHA256,
     ModelAssetError,
     ModelPaths,
     get_model_paths,
     verify_model_files,
+    verify_target_activity_model,
 )
 
 _LOGGER = logging.getLogger("tivoo.sherpa_wyoming.models")
@@ -23,12 +26,21 @@ class ModelLoadError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class TargetActivityModel:
+    extractor: Any
+    model_id: str
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class ModelBundle:
-    """The three service-lifetime model objects, loaded exactly once."""
+    """Core models plus the optional service-lifetime target extractor."""
 
     keyword_spotter: Any
     stt_recognizer: Any
     tts_engine: Any
+    target_activity_model: TargetActivityModel | None = None
+    target_activity_unavailable_reason: str | None = "not_configured"
 
 
 def _load_keyword_spotter(
@@ -100,6 +112,18 @@ def _load_tts_engine(
     return sherpa_onnx.OfflineTts(tts_config)
 
 
+def _load_target_activity_extractor(
+    config: ServiceConfig, path: Path
+) -> sherpa_onnx.SpeakerEmbeddingExtractor:
+    extractor_config = sherpa_onnx.SpeakerEmbeddingExtractorConfig()
+    extractor_config.model = str(path)
+    extractor_config.num_threads = config.target_activity_num_threads
+    extractor_config.provider = "cpu"
+    if not extractor_config.validate():
+        raise ValueError("Sherpa rejected the CAMPPlus speaker model configuration")
+    return sherpa_onnx.SpeakerEmbeddingExtractor(extractor_config)
+
+
 def load_models(config: ServiceConfig) -> ModelBundle:
     """Verify every asset first, then initialize the complete model bundle."""
 
@@ -133,8 +157,41 @@ def load_models(config: ServiceConfig) -> ModelBundle:
             time.perf_counter() - started,
         )
 
+    target_activity_model: TargetActivityModel | None = None
+    target_activity_reason: str | None = "not_configured"
+    if config.target_activity_model is not None:
+        try:
+            target_path = verify_target_activity_model(
+                config.models_dir, config.target_activity_model
+            )
+            extractor = _load_target_activity_extractor(config, target_path)
+            target_activity_model = TargetActivityModel(
+                extractor=extractor,
+                model_id=target_path.name,
+                sha256=TARGET_ACTIVITY_MODEL_SHA256,
+            )
+            target_activity_reason = None
+            _LOGGER.info(
+                "model_loaded model=target_activity provider=cpu model_id=%s",
+                target_path.name,
+            )
+        except ModelAssetError as exc:
+            target_activity_reason = f"asset_error:{exc}"
+            _LOGGER.warning(
+                "optional_model_unavailable model=target_activity reason=asset_error"
+            )
+        except Exception as exc:  # noqa: BLE001
+            target_activity_reason = f"load_error:{type(exc).__name__}"
+            _LOGGER.warning(
+                "optional_model_unavailable model=target_activity reason=load_error "
+                "error_type=%s",
+                type(exc).__name__,
+            )
+
     return ModelBundle(
         keyword_spotter=loaded["KWS"],
         stt_recognizer=loaded["STT"],
         tts_engine=loaded["TTS"],
+        target_activity_model=target_activity_model,
+        target_activity_unavailable_reason=target_activity_reason,
     )

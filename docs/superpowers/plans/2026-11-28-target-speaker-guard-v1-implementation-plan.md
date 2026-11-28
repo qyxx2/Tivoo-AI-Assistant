@@ -330,11 +330,15 @@
 - Modify: `services/sherpa_wyoming/run.py`
 - Modify: `services/sherpa_wyoming/MODEL_SHA256SUMS`
 - Modify: `services/sherpa_wyoming/MODEL_SOURCES.md`
+- Modify: `deploy/nas/compose/sherpa-wyoming.yml`
+- Modify: `deploy/nas/scripts/prepare-sherpa-wyoming-models.sh`
 - Create: `tests/services/sherpa_wyoming/test_target_activity.py`
 - Modify: `tests/services/sherpa_wyoming/test_config.py`
 - Modify: `tests/services/sherpa_wyoming/test_models.py`
 - Modify: `tests/services/sherpa_wyoming/test_server.py`
 - Modify: `tests/services/sherpa_wyoming/test_runtime.py`
+- Modify: `tests/services/sherpa_wyoming/test_compose.py`
+- Create: `docs/superpowers/reports/2026-11-28-target-activity-provider-b9.md`
 
 **Deployment contract (CAMPPlus PASS path):**
 - Model path: `speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`。
@@ -349,26 +353,27 @@
 - server → `tivoo.target_decision`：`decision=target|non_target|uncertain|insufficient_speech|degraded`、同一 session/offset、有限 score、inference_ms、reason。
 - 一个 Wyoming connection 只拥有一个 anchor；重复 anchor 或 malformed state 不覆盖旧 anchor。connection close 立即释放 embedding。
 
-- [ ] **Step 1: RED optional model loading**
+- [x] **Step 1: RED optional model loading**
   - target model 缺失/坏 hash 时 KWS/STT/TTS server 仍能启动，target anchor 返回 degraded/unavailable。
   - 模型存在且 hash 正确时只加载一次。
-- [ ] **Step 2: RED protocol/session tests**
+- [x] **Step 2: RED protocol/session tests**
   - window 不能早于 anchor ready。
   - anchor/window PCM 必须 16 kHz mono S16LE、长度/offset 有界。
   - duplicate anchor、window session mismatch、connection close 清 anchor。
-- [ ] **Step 3: RED bounded execution**
+- [x] **Step 3: RED bounded execution**
   - queue full / inference exception → current target session degraded；不无限排队。
   - response 的 offsets 原样关联请求，绝不由 server wall clock 猜音频边界。
-- [ ] **Step 4: 实现 B8 bootstrap anchor slice + decision rule**
-  - window/step/margin 使用 B8 bootstrap profile；threshold/confirm/grace/tail 集中配置，禁止按用户分叉。
+- [x] **Step 4: 实现 B8 bootstrap anchor slice + decision rule**
+  - Sherpa provider 集中配置 window/margin 与 target/non-target threshold；`250 ms` step 保留为 B8 compute/scheduling bootstrap，由 B10 window scheduler 实际消费，禁止按用户分叉。
+  - `target_confirmations/end_confirmations/grace/tail` 继续由 B7 状态机及后续 runtime/endpoint 层统一消费，不在逐窗 Sherpa provider 复制一套未使用配置。
   - bootstrap 参数允许后续基于真实问题调整，不需要先重做多真人 gate。
   - 不在普通日志写 embedding/reference PCM。
-- [ ] **Step 5: Wyoming compatibility regression**
+- [x] **Step 5: Wyoming compatibility regression**
   - Describe/device ASR 仍只对 HA 宣告原 `Sherpa ONNX Paraformer Device Endpoint`；custom target events 是项目内部扩展，不把第二套 ASR/VAD 注册给 HA。
   - 现有 KWS/STT/TTS tests 全部保持。
-- [ ] **Step 6: 真实 NAS smoke**
+- [x] **Step 6: 真实 NAS smoke**
   - 使用同一 sherpa_onnx 2.0.1 CPU runtime；重复 B8 chosen window 的 p95，确认仍 < step。
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
   - `git commit -m "feat(sherpa): add ephemeral target activity provider"`
 
 **Stop after this commit.**

@@ -90,3 +90,52 @@ def test_device_stt_port_is_explicit_and_distinct():
     for port in ("10400", "-1", "65536", "bad"):
         with pytest.raises(ValueError, match="DEVICE_STT_PORT"):
             load_config({**env, "DEVICE_STT_PORT": port})
+
+
+def test_load_config_target_activity_bootstrap_profile() -> None:
+    config = load_config(
+        {
+            "WAKE_WORD_PHRASE": "Hi Tivoo",
+            "TARGET_ACTIVITY_MODEL": "speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+        }
+    )
+
+    assert config.target_activity_model == "speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+    assert config.target_activity_num_threads == 1
+    assert config.target_activity_pre_margin_ms == 100
+    assert config.target_activity_post_margin_ms == 200
+    assert config.target_activity_window_ms == 1000
+    assert config.target_activity_step_ms == 250
+    assert config.target_activity_target_threshold == 0.45
+    assert config.target_activity_non_target_threshold == 0.20
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"TARGET_ACTIVITY_NUM_THREADS": "0"}, "TARGET_ACTIVITY_NUM_THREADS"),
+        ({"TARGET_ACTIVITY_PRE_MARGIN_MS": "-1"}, "TARGET_ACTIVITY_PRE_MARGIN_MS"),
+        ({"TARGET_ACTIVITY_POST_MARGIN_MS": "-1"}, "TARGET_ACTIVITY_POST_MARGIN_MS"),
+        ({"TARGET_ACTIVITY_WINDOW_MS": "0"}, "TARGET_ACTIVITY_WINDOW_MS"),
+        ({"TARGET_ACTIVITY_STEP_MS": "0"}, "TARGET_ACTIVITY_STEP_MS"),
+        (
+            {"TARGET_ACTIVITY_WINDOW_MS": "500", "TARGET_ACTIVITY_STEP_MS": "750"},
+            "TARGET_ACTIVITY_STEP_MS",
+        ),
+        ({"TARGET_ACTIVITY_TARGET_THRESHOLD": "nan"}, "TARGET_ACTIVITY_TARGET_THRESHOLD"),
+        ({"TARGET_ACTIVITY_TARGET_THRESHOLD": "1.1"}, "TARGET_ACTIVITY_TARGET_THRESHOLD"),
+        ({"TARGET_ACTIVITY_NON_TARGET_THRESHOLD": "-0.1"}, "TARGET_ACTIVITY_NON_TARGET_THRESHOLD"),
+        (
+            {
+                "TARGET_ACTIVITY_NON_TARGET_THRESHOLD": "0.45",
+                "TARGET_ACTIVITY_TARGET_THRESHOLD": "0.45",
+            },
+            "TARGET_ACTIVITY_NON_TARGET_THRESHOLD",
+        ),
+    ],
+)
+def test_load_config_rejects_invalid_target_activity_profile(
+    overrides: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_config({"WAKE_WORD_PHRASE": "Hi Tivoo", **overrides})

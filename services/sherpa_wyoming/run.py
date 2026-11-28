@@ -8,8 +8,8 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
-from functools import partial
 from dataclasses import replace
+from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,12 @@ from .execution import BoundedExecutor, ExecutionQueueFull
 from .model_utils import WAKE_WORD_ID, generate_kws_keywords
 from .models import ModelBundle, load_models
 from .providers.stt import STTProvider, STTSession
+from .providers.target_activity import (
+    TARGET_ANCHOR,
+    TARGET_WINDOW,
+    TargetActivityProvider,
+    TargetActivitySession,
+)
 from .providers.tts import TTSProvider, TTSStreamSession
 from .providers.wake import WakeWordProvider, WakeWordSession
 
@@ -133,11 +139,15 @@ class ModelExecutors:
         # request at a time until the shared model object is proven thread-safe.
         self.stt = BoundedExecutor(max_workers=1, max_pending=pending, name="stt")
         self.tts = BoundedExecutor(max_workers=1, max_pending=pending, name="tts")
+        # Target activity is deliberately independent from STT. Its real-time
+        # window stream gets one running slot plus one bounded pending slot.
+        self.target = BoundedExecutor(max_workers=1, max_pending=1, name="target")
 
     def shutdown(self) -> None:
         self.kws.shutdown()
         self.stt.shutdown()
         self.tts.shutdown()
+        self.target.shutdown()
 
 
 class WyomingEventHandler(AsyncEventHandler):
@@ -152,20 +162,25 @@ class WyomingEventHandler(AsyncEventHandler):
         wake_provider: WakeWordProvider,
         stt_provider: STTProvider,
         tts_provider: TTSProvider,
+        target_provider: TargetActivityProvider,
         executors: ModelExecutors,
+        allow_target_activity: bool = False,
     ) -> None:
         super().__init__(reader, writer)
         self.info = info
         self.wake_provider = wake_provider
         self.stt_provider = stt_provider
         self.tts_provider = tts_provider
+        self.target_provider = target_provider
         self.executors = executors
+        self._allow_target_activity = allow_target_activity
 
         self._request_id: str | None = None
         self._provider: str | None = None
         self._wake_session: WakeWordSession | None = None
         self._stt_session: STTSession | None = None
         self._tts_session: TTSStreamSession | None = None
+        self._target_session: TargetActivitySession | None = None
         self._tts_input: asyncio.Queue[Event] | None = None
         self._tts_task: asyncio.Task[None] | None = None
         self._tts_completion: asyncio.Task[None] | None = None
@@ -183,8 +198,20 @@ class WyomingEventHandler(AsyncEventHandler):
             return True
 
         if self._provider is None:
-            # Advertised ASR-only endpoint must never accept other Providers.
-            if not self.info.wake and not self.info.tts and not Transcribe.is_type(event.type):
+            is_target_event = event.type in (TARGET_ANCHOR, TARGET_WINDOW)
+            if is_target_event:
+                if not self._allow_target_activity:
+                    await self._send_error(
+                        "target activity is only available on the device endpoint",
+                        "invalid_event",
+                    )
+                    return True
+                self._begin_request("target")
+                self._target_session = self.target_provider.create_session()
+                return await self._handle_target(event)
+            # Advertised ASR-only endpoint accepts ASR plus the internal target
+            # extension above; it still exposes no second Wyoming provider.
+            if self._allow_target_activity and not Transcribe.is_type(event.type):
                 await self._send_error("device endpoint accepts only ASR", "invalid_event")
                 return True
             if Detect.is_type(event.type):
@@ -214,6 +241,8 @@ class WyomingEventHandler(AsyncEventHandler):
             return await self._handle_nonstream_tts(event)
         if self._provider == "tts_stream":
             return await self._handle_streaming_tts(event)
+        if self._provider == "target":
+            return await self._handle_target(event)
 
         await self._send_error(
             "connection has an invalid request state", "invalid_state"
@@ -310,6 +339,36 @@ class WyomingEventHandler(AsyncEventHandler):
         elif isinstance(result, Error):
             await self.write_event(result.event())
             self._finish_request("error", "stt", error_code=result.code)
+        return True
+
+    async def _handle_target(self, event: Event) -> bool:
+        assert self._target_session is not None
+        if event.type not in (TARGET_ANCHOR, TARGET_WINDOW):
+            await self._send_error(
+                "target activity connection accepts only target events",
+                "invalid_event",
+            )
+            return True
+
+        operation = (
+            self._target_session.prepare_anchor
+            if event.type == TARGET_ANCHOR
+            else self._target_session.analyze
+        )
+        try:
+            response = await self.executors.target.run(operation, event)
+        except ExecutionQueueFull:
+            response = self._target_session.degrade_event(event, "server_busy")
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning(
+                "provider_request_failed request_id=%s provider=target error_type=%s",
+                self._request_id,
+                type(exc).__name__,
+            )
+            response = self._target_session.degrade_event(
+                event, f"inference_error:{type(exc).__name__}"
+            )
+        await self.write_event(response)
         return True
 
     async def _handle_nonstream_tts(self, event: Event) -> bool:
@@ -503,6 +562,7 @@ class WyomingEventHandler(AsyncEventHandler):
         self._wake_session = None
         self._stt_session = None
         self._tts_session = None
+        self._target_session = None
         self._tts_input = None
         self._tts_task = None
 
@@ -522,6 +582,9 @@ class WyomingEventHandler(AsyncEventHandler):
         elif self._provider == "stt" and self._stt_session is not None:
             self._stt_session.cancel()
             self._finish_request("cancelled", "stt")
+        elif self._provider == "target" and self._target_session is not None:
+            self._target_session.close()
+            self._reset_request()
         elif self._provider == "tts_stream":
             completion = self._tts_completion
             if self._tts_task is not None:
@@ -544,13 +607,20 @@ def create_handler_factory(
     wake_provider = WakeWordProvider(config, models.keyword_spotter)
     stt_provider = STTProvider(config, models.stt_recognizer)
     tts_provider = TTSProvider(config, models.tts_engine)
+    target_provider = TargetActivityProvider(
+        config,
+        models.target_activity_model,
+        models.target_activity_unavailable_reason,
+    )
     return partial(
         WyomingEventHandler,
         info=info,
         wake_provider=wake_provider,
         stt_provider=stt_provider,
         tts_provider=tts_provider,
+        target_provider=target_provider,
         executors=executors,
+        allow_target_activity=False,
     )
 
 
@@ -623,6 +693,7 @@ async def run_server(
             await device_server.start(partial(
                 handler_factory,
                 info=build_wyoming_info(service_config, device_endpoint=True),
+                allow_target_activity=True,
             ))
         await server.run(handler_factory)
     except Exception as exc:

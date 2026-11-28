@@ -13,3 +13,4 @@ f7000ec3a90544c0c7c16090d8951779c2b322e14dad5006290f498567d439ea  kws/sherpa-onn
 eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718  tts/matcha-icefall-zh-baker/date.fst
 743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd  tts/matcha-icefall-zh-baker/number.fst
 0574a135aa1db2de6e181050db2ec528496cacd4a4701fc5d7faf9f9804c0081  tts/vocos-22khz-univ.onnx
+e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25  speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx

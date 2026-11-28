@@ -26,6 +26,14 @@ class ServiceConfig:
     tts_chunk_bytes: int = 4_096
     max_pending_per_model: int = 1
     device_stt_port: int | None = None
+    target_activity_model: str | None = None
+    target_activity_num_threads: int = 1
+    target_activity_pre_margin_ms: int = 100
+    target_activity_post_margin_ms: int = 200
+    target_activity_window_ms: int = 1000
+    target_activity_step_ms: int = 250
+    target_activity_target_threshold: float = 0.45
+    target_activity_non_target_threshold: float = 0.20
 
 
 def _parse_int(environ: Mapping[str, str], key: str, default: int) -> int:
@@ -87,6 +95,14 @@ def load_config(
     tts_queue_bytes = _parse_int(values, "TTS_QUEUE_BYTES", 131_072)
     tts_chunk_bytes = _parse_int(values, "TTS_CHUNK_BYTES", 4_096)
     max_pending_per_model = _parse_int(values, "MAX_PENDING_PER_MODEL", 1)
+    target_activity_model = values.get("TARGET_ACTIVITY_MODEL", "").strip() or None
+    target_activity_num_threads = _parse_int(values, "TARGET_ACTIVITY_NUM_THREADS", 1)
+    target_activity_pre_margin_ms = _parse_int(values, "TARGET_ACTIVITY_PRE_MARGIN_MS", 100)
+    target_activity_post_margin_ms = _parse_int(values, "TARGET_ACTIVITY_POST_MARGIN_MS", 200)
+    target_activity_window_ms = _parse_int(values, "TARGET_ACTIVITY_WINDOW_MS", 1000)
+    target_activity_step_ms = _parse_int(values, "TARGET_ACTIVITY_STEP_MS", 250)
+    target_activity_target_threshold = _parse_float(values, "TARGET_ACTIVITY_TARGET_THRESHOLD", 0.45)
+    target_activity_non_target_threshold = _parse_float(values, "TARGET_ACTIVITY_NON_TARGET_THRESHOLD", 0.20)
 
     for key, value in (
         ("KWS_NUM_THREADS", kws_num_threads),
@@ -96,8 +112,30 @@ def load_config(
         ("TTS_NUM_THREADS", tts_num_threads),
         ("TTS_MAX_SENTENCE_CHARS", tts_max_sentence_chars),
         ("MAX_PENDING_PER_MODEL", max_pending_per_model),
+        ("TARGET_ACTIVITY_NUM_THREADS", target_activity_num_threads),
+        ("TARGET_ACTIVITY_WINDOW_MS", target_activity_window_ms),
+        ("TARGET_ACTIVITY_STEP_MS", target_activity_step_ms),
     ):
         _positive(key, value)
+
+    if target_activity_pre_margin_ms < 0:
+        raise ValueError("TARGET_ACTIVITY_PRE_MARGIN_MS cannot be negative")
+    if target_activity_post_margin_ms < 0:
+        raise ValueError("TARGET_ACTIVITY_POST_MARGIN_MS cannot be negative")
+    if target_activity_step_ms > target_activity_window_ms:
+        raise ValueError("TARGET_ACTIVITY_STEP_MS cannot exceed TARGET_ACTIVITY_WINDOW_MS")
+    if (
+        not math.isfinite(target_activity_target_threshold)
+        or not 0.0 <= target_activity_target_threshold <= 1.0
+    ):
+        raise ValueError("TARGET_ACTIVITY_TARGET_THRESHOLD must be between 0 and 1")
+    if (
+        not math.isfinite(target_activity_non_target_threshold)
+        or not 0.0 <= target_activity_non_target_threshold < target_activity_target_threshold
+    ):
+        raise ValueError(
+            "TARGET_ACTIVITY_NON_TARGET_THRESHOLD must be between 0 and target threshold"
+        )
 
     if not math.isfinite(kws_score) or kws_score < 0:
         raise ValueError("KWS_SCORE must be finite and non-negative")
@@ -131,4 +169,12 @@ def load_config(
         tts_queue_bytes=tts_queue_bytes,
         tts_chunk_bytes=tts_chunk_bytes,
         max_pending_per_model=max_pending_per_model,
+        target_activity_model=target_activity_model,
+        target_activity_num_threads=target_activity_num_threads,
+        target_activity_pre_margin_ms=target_activity_pre_margin_ms,
+        target_activity_post_margin_ms=target_activity_post_margin_ms,
+        target_activity_window_ms=target_activity_window_ms,
+        target_activity_step_ms=target_activity_step_ms,
+        target_activity_target_threshold=target_activity_target_threshold,
+        target_activity_non_target_threshold=target_activity_non_target_threshold,
     )

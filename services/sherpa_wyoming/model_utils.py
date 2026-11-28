@@ -11,6 +11,12 @@ KWS_MODEL = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 WAKE_WORD_ID = "tivoo-wake"
 STT_MODEL = "sherpa-onnx-paraformer-zh-small-2024-03-09"
 TTS_MODEL = "matcha-icefall-zh-baker"
+TARGET_ACTIVITY_MODEL_RELATIVE_PATH = (
+    "speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+)
+TARGET_ACTIVITY_MODEL_SHA256 = (
+    "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
+)
 DEFAULT_MANIFEST_PATH = Path(__file__).with_name("MODEL_SHA256SUMS")
 CUSTOM_KWS_LEXICON_PATH = Path(__file__).with_name("custom_en.phone")
 
@@ -160,6 +166,35 @@ def verify_model_files(
         verified[relative_path] = path
 
     return verified
+
+
+def verify_target_activity_model(
+    models_dir: Path,
+    configured_model: str,
+    manifest_path: Path | None = None,
+) -> Path:
+    """Verify the optional pinned target-activity model without gating core models."""
+
+    if configured_model != TARGET_ACTIVITY_MODEL_RELATIVE_PATH:
+        raise ModelAssetError(
+            "TARGET_ACTIVITY_MODEL must be " + TARGET_ACTIVITY_MODEL_RELATIVE_PATH
+        )
+    entries = _read_manifest(manifest_path or DEFAULT_MANIFEST_PATH)
+    manifest_digest = entries.get(TARGET_ACTIVITY_MODEL_RELATIVE_PATH)
+    if manifest_digest != TARGET_ACTIVITY_MODEL_SHA256:
+        raise ModelAssetError(
+            "target activity checksum manifest does not contain the pinned model digest"
+        )
+    path = Path(models_dir) / TARGET_ACTIVITY_MODEL_RELATIVE_PATH
+    if not path.is_file():
+        raise ModelAssetError(f"target activity model file is missing: {path}")
+    actual = _sha256(path)
+    if actual != TARGET_ACTIVITY_MODEL_SHA256:
+        raise ModelAssetError(
+            "SHA-256 mismatch for target activity model: "
+            f"expected {TARGET_ACTIVITY_MODEL_SHA256}, got {actual}"
+        )
+    return path
 
 
 def _kws_lexicon_for_phrase(paths: ModelPaths, phrase: str) -> Path:

@@ -37,7 +37,7 @@ def test_compose_uses_existing_external_ha_network() -> None:
     assert network["name"].startswith("${HA_DOCKER_NETWORK")
 
 
-def test_compose_persists_all_three_model_directories() -> None:
+def test_compose_persists_core_and_optional_target_model_directories() -> None:
     service = _compose()["services"]["sherpa-wyoming"]
     mounts = service["volumes"]
 
@@ -45,6 +45,7 @@ def test_compose_persists_all_three_model_directories() -> None:
         "/models/kws",
         "/models/stt",
         "/models/tts",
+        "/models/speaker",
     }
     assert all(mount["type"] == "bind" for mount in mounts)
     assert all(mount["source"].startswith("${NAS_MODELS_DIR") for mount in mounts)
@@ -75,3 +76,24 @@ def test_compose_passes_only_the_runtime_settings_needed_by_service() -> None:
     assert service["environment"]["MODELS_DIR"] == "/models"
     assert service["environment"]["PORT"] == 10400
     assert service["environment"]["DEVICE_STT_PORT"] == 10401
+    assert service["environment"]["TARGET_ACTIVITY_MODEL"] == (
+        "${TARGET_ACTIVITY_MODEL:-speaker/"
+        "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx}"
+    )
+
+
+def test_model_preparation_includes_pinned_target_activity_asset() -> None:
+    script = (
+        ROOT / "deploy/nas/scripts/prepare-sherpa-wyoming-models.sh"
+    ).read_text(encoding="utf-8")
+
+    assert (
+        'TARGET_ACTIVITY_FILE="speaker/'
+        '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"'
+    ) in script
+    assert (
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+        "speaker-recongition-models/"
+        "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+    ) in script
+    assert '"$TARGET_ACTIVITY_FILE"' in script

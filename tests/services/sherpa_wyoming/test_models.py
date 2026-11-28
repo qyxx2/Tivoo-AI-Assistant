@@ -6,9 +6,12 @@ import pytest
 from sherpa_wyoming import models
 from sherpa_wyoming.config import load_config
 from sherpa_wyoming.model_utils import (
+    TARGET_ACTIVITY_MODEL_RELATIVE_PATH,
+    TARGET_ACTIVITY_MODEL_SHA256,
     ModelAssetError,
     get_model_paths,
     verify_model_files,
+    verify_target_activity_model,
 )
 
 
@@ -201,3 +204,102 @@ def test_load_models_passes_cpu_provider_and_contract_arguments(
         + str(get_model_paths(valid_model_assets).tts_number_fst)
     )
     assert captured["tts"]["max_num_sentences"] == 1
+
+
+def _stub_core_model_loaders(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(models, "_load_keyword_spotter", lambda *_: object())
+    monkeypatch.setattr(models, "_load_stt_recognizer", lambda *_: object())
+    monkeypatch.setattr(models, "_load_tts_engine", lambda *_: object())
+
+
+def test_target_activity_model_is_optional_when_not_configured(
+    valid_model_assets: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_core_model_loaders(monkeypatch)
+    config = load_config(
+        {"WAKE_WORD_PHRASE": "Hi Tivoo", "MODELS_DIR": str(valid_model_assets)}
+    )
+
+    bundle = models.load_models(config)
+
+    assert bundle.target_activity_model is None
+    assert bundle.target_activity_unavailable_reason == "not_configured"
+
+
+def test_missing_target_activity_model_does_not_break_core_bundle(
+    valid_model_assets: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_core_model_loaders(monkeypatch)
+    config = load_config(
+        {
+            "WAKE_WORD_PHRASE": "Hi Tivoo",
+            "MODELS_DIR": str(valid_model_assets),
+            "TARGET_ACTIVITY_MODEL": "speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+        }
+    )
+
+    bundle = models.load_models(config)
+
+    assert bundle.keyword_spotter is not None
+    assert bundle.stt_recognizer is not None
+    assert bundle.tts_engine is not None
+    assert bundle.target_activity_model is None
+    assert bundle.target_activity_unavailable_reason.startswith("asset_error:")
+
+
+def test_target_activity_extractor_loads_once_after_optional_verification(
+    valid_model_assets: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_core_model_loaders(monkeypatch)
+    model_path = (
+        valid_model_assets
+        / "speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+    )
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    model_path.write_bytes(b"speaker model fixture")
+    monkeypatch.setattr(
+        models,
+        "verify_target_activity_model",
+        lambda *_args, **_kwargs: model_path,
+    )
+    created = object()
+    calls: list[Path] = []
+    monkeypatch.setattr(
+        models,
+        "_load_target_activity_extractor",
+        lambda _config, path: calls.append(path) or created,
+    )
+    config = load_config(
+        {
+            "WAKE_WORD_PHRASE": "Hi Tivoo",
+            "MODELS_DIR": str(valid_model_assets),
+            "TARGET_ACTIVITY_MODEL": "speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+        }
+    )
+
+    bundle = models.load_models(config)
+
+    assert calls == [model_path]
+    assert bundle.target_activity_model is not None
+    assert bundle.target_activity_model.extractor is created
+    assert bundle.target_activity_model.model_id == "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+    assert bundle.target_activity_model.sha256 == models.TARGET_ACTIVITY_MODEL_SHA256
+    assert bundle.target_activity_unavailable_reason is None
+
+
+def test_production_manifest_pins_b8_target_activity_fingerprint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model_path = tmp_path / TARGET_ACTIVITY_MODEL_RELATIVE_PATH
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    model_path.write_bytes(b"fixture bytes; digest is patched to B8 fingerprint")
+    monkeypatch.setattr(
+        "sherpa_wyoming.model_utils._sha256",
+        lambda path: TARGET_ACTIVITY_MODEL_SHA256,
+    )
+
+    verified = verify_target_activity_model(
+        tmp_path, TARGET_ACTIVITY_MODEL_RELATIVE_PATH
+    )
+
+    assert verified == model_path

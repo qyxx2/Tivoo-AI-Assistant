@@ -41,11 +41,13 @@ TTS_FILES=(
   "tts/$TTS_MODEL/number.fst"
 )
 VOCOS_FILE="tts/vocos-22khz-univ.onnx"
+TARGET_ACTIVITY_FILE="speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 
 KWS_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$KWS_MODEL.tar.bz2"
 STT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$STT_MODEL.tar.bz2"
 TTS_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$TTS_MODEL.tar.bz2"
 VOCOS_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-22khz-univ.onnx"
+TARGET_ACTIVITY_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 
 mkdir -p "$MODELS_DIR"
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tivoo-sherpa-models.XXXXXX")"
@@ -78,7 +80,7 @@ verify_asset() {
 }
 
 # Existing files are validated before downloads. Invalid files are never replaced.
-ALL_FILES=("${KWS_FILES[@]}" "${STT_FILES[@]}" "${TTS_FILES[@]}" "$VOCOS_FILE")
+ALL_FILES=("${KWS_FILES[@]}" "${STT_FILES[@]}" "${TTS_FILES[@]}" "$VOCOS_FILE" "$TARGET_ACTIVITY_FILE")
 for relative_path in "${ALL_FILES[@]}"; do
   target="$MODELS_DIR/$relative_path"
   if [[ -e "$target" || -L "$target" ]]; then
@@ -164,8 +166,19 @@ if [[ ! -f "$MODELS_DIR/$VOCOS_FILE" ]]; then
   mv -- "$MODELS_DIR/$VOCOS_FILE.tmp.$$" "$MODELS_DIR/$VOCOS_FILE"
 fi
 
+if [[ ! -f "$MODELS_DIR/$TARGET_ACTIVITY_FILE" ]]; then
+  echo "target activity: downloading pinned CAMPPlus model asset"
+  target_activity_tmp="$TEMP_DIR/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+  curl --fail --location --retry 2 --connect-timeout 20 --max-time 900 \
+    --output "$target_activity_tmp" "$TARGET_ACTIVITY_URL"
+  verify_asset "$target_activity_tmp" "$TARGET_ACTIVITY_FILE"
+  mkdir -p "$(dirname "$MODELS_DIR/$TARGET_ACTIVITY_FILE")"
+  cp -- "$target_activity_tmp" "$MODELS_DIR/$TARGET_ACTIVITY_FILE.tmp.$$"
+  mv -- "$MODELS_DIR/$TARGET_ACTIVITY_FILE.tmp.$$" "$MODELS_DIR/$TARGET_ACTIVITY_FILE"
+fi
+
 (
   cd "$MODELS_DIR"
   sha256sum --check "$MANIFEST"
 )
-echo "Model preparation complete: all required P7A model assets match MODEL_SHA256SUMS."
+echo "Model preparation complete: all Sherpa model assets match MODEL_SHA256SUMS."

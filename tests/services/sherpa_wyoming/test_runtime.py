@@ -266,3 +266,36 @@ def test_streaming_tts_sessions_share_the_bounded_model_executor() -> None:
         executor.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_target_executor_is_independent_and_bounded_to_one_pending() -> None:
+    from sherpa_wyoming.run import ModelExecutors
+
+    async def scenario() -> None:
+        executors = ModelExecutors(
+            ServiceConfig(wake_word_phrase="test", max_pending_per_model=5)
+        )
+        started = threading.Event()
+        release = threading.Event()
+        stt_ran = threading.Event()
+
+        def blocked_target() -> None:
+            started.set()
+            assert release.wait(2)
+
+        first = asyncio.create_task(executors.target.run(blocked_target))
+        assert await asyncio.to_thread(started.wait, 1)
+        second = asyncio.create_task(executors.target.run(lambda: None))
+        await asyncio.sleep(0.02)
+
+        with pytest.raises(ExecutionQueueFull):
+            await executors.target.run(lambda: None)
+
+        await executors.stt.run(stt_ran.set)
+        assert stt_ran.is_set()
+
+        release.set()
+        await asyncio.gather(first, second)
+        executors.shutdown()
+
+    asyncio.run(scenario())

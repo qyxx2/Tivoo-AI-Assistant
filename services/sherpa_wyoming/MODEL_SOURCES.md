@@ -63,6 +63,17 @@ object is constructed.
   event wiring against official samples, not the user's private phrase or
   Tivoo microphone acoustics.
 
+## Optional target activity — CAMPPlus wake-anchor bootstrap
+
+- Runtime path: `speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`.
+- Official sherpa-onnx release asset: https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
+- GitHub Release asset metadata rechecked during B9: 28,281,139 bytes, SHA-256 `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`. The release `checksum.txt` records the same digest.
+- Model lineage: 3D-Speaker / ModelScope `iic/speech_campplus_sv_zh-cn_16k-common`; runtime API is sherpa-onnx `SpeakerEmbeddingExtractor`, CPU provider, one thread.
+- This fingerprint is intentionally pinned to the exact binary benchmarked by B8 and rechecked on the real NAS in B9. Same-named mirrors with a different digest are rejected rather than silently substituted. Changing the binary requires the backend requalification required by the target-speaker contract.
+- The runtime service never downloads weights. `prepare-sherpa-wyoming-models.sh` downloads the pinned asset only when it is absent, verifies `MODEL_SHA256SUMS`, and refuses to overwrite an existing invalid file.
+- The model remains an optional runtime capability: absent file, manifest mismatch or load failure disables only target activity. Existing Wake/KWS, Paraformer STT and Matcha/Vocos TTS remain startup-critical and unchanged.
+- Target embeddings are connection-local ephemeral state. They are never returned by the Wyoming extension or persisted by this service.
+
 ## Speech recognition — Paraformer zh-small INT8
 
 - Model: sherpa-onnx-paraformer-zh-small-2024-03-09
@@ -105,7 +116,10 @@ upstream HiFi-GAN default.
 
 ## Runtime validation
 
-model_utils.verify_model_files() checks every required model path against
-MODEL_SHA256SUMS before models.load_models() constructs any model. It does
-not download models, extract archives, generate keywords or silently select
-an alternate model. Model preparation remains a separate deployment task.
+model_utils.verify_model_files() checks every startup-critical KWS/STT/TTS
+path against MODEL_SHA256SUMS before those model objects are constructed.
+verify_target_activity_model() separately verifies the optional pinned CAMPPlus
+asset when TARGET_ACTIVITY_MODEL is configured; failure leaves the core model
+bundle available and marks target activity unavailable. Neither verifier
+downloads models, extracts archives, generates keywords or silently selects an
+alternate model. Model preparation remains a separate deployment task.
