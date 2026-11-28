@@ -398,23 +398,23 @@
 - `BoundedWindowScheduler.on_pcm(session_id, start_offset, pcm) -> None`：同步、轻量；只维护一个 rolling window + one in-flight + one latest pending candidate。
 - scheduler callback `on_analysis(session_id, analysis)`、`on_degraded(session_id, reason)`；不直接调用 `AudioSessionManager`。
 
-- [ ] **Step 1: RED provider resolution**
+- [x] **Step 1: RED provider resolution**
   - selected local pipeline 必须还是现有 device endpoint；拿到的 host/port 与 HA STT provider 相同。
   - provider unavailable/pipeline changed → Guard backend unavailable，但不影响原 STT setup。
-- [ ] **Step 2: RED custom Wyoming client**
+- [x] **Step 2: RED custom Wyoming client**
   - anchor ready/window decision round-trip、disconnect、server degraded、malformed reply。
   - 取消旧 request 后 late response 不能误配新 session。
-- [ ] **Step 3: RED scheduler**
+- [x] **Step 3: RED scheduler**
   - 20 ms / 640-byte ingress 可形成 B8 bootstrap `1000/250 ms` window/step。
   - 始终只保留 current rolling window、一个 in-flight 和一个 latest pending；pending 被新 window 替换，不形成 N 秒 backlog。
   - inference result 超过 bootstrap freshness budget → degraded，不补做 stale endpoint；该 budget 为统一配置，可在集成压力测试后调整。
   - callback 抛异常被 scheduler/runtime 边界隔离，不传播回 `AudioSessionManager._push_ingress`。
-- [ ] **Step 4: 实现**
+- [x] **Step 4: 实现**
   - HA event loop 只做 bytes ring/async socket；无 ONNX/sherpa inference。
   - WAIT_ANCHOR 最多保留一个 analysis window 所需 PCM；anchor 太晚则上层 fallback，不复制完整 HANDOFF history。
-- [ ] **Step 5: GREEN + local pipeline regression**
+- [x] **Step 5: GREEN + local pipeline regression**
   - target backend tests + Control Center health/local pipeline existing tests。
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
   - `git commit -m "feat(tivoo): add bounded target activity client"`
 
 **Stop after this commit.**
