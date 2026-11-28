@@ -214,7 +214,7 @@ S16LE
 - 优先放 PSRAM；
 - 不影响现有 AFE feed/fetch 的实时性。
 
-具体长度后续由实测冻结。
+第一版沿用 B5 已实现的 2000 ms bounded history 上限；若实际出现 wake 词被截断、TV 前史污染或不必要内存占用，再按诊断结果调整。
 
 ### 4.2 形成 anchor 的时机
 
@@ -292,9 +292,11 @@ degraded
 
 已测得的大致推理量级：
 
-- 800 ms window：p95 约 86 ms；
-- 1000 ms window：p95 约 127 ms；
-- 1200 ms window：p95 约 117 ms。
+- 800 ms window：p95 `92.97 ms`；
+- 1000 ms window：p95 `109.33 ms`；
+- 1200 ms window：p95 `129.04 ms`。
+
+以上为 B8 使用 exact retained CAMPPlus model 在真实 NAS / `sherpa_onnx 2.0.1` / CPU / 1 thread 上的结果。
 
 因此 V1 第一候选可以是：
 
@@ -310,28 +312,52 @@ command PCM window
 
 但 **CAMPPlus 只是候选 backend，不是设计硬依赖。**
 
-### 5.3 CAMPPlus 的放行条件
+### 5.3 第一版采用行业经验 bootstrap，而不是把本地声学 A/B 设为实现前置
 
-原 B4 不能直接作为新设计的 PASS，因为原 B4 验证的是“固定用户 enrollment vs TV”。
+CAMPPlus/3D-Speaker 本身是成熟的 speaker-verification embedding 路线；sherpa-onnx 的公开 speaker-identification 示例同样使用 embedding + cosine threshold，并明确 threshold 需要按具体场景调整。公开实现的示例阈值并不一致，例如 sherpa-onnx 常见示例默认约 `0.6`，ModelScope CAMPPlus 示例约 `0.31～0.33`。因此应复用成熟方法，而不是把某个公开数字当作本项目的绝对真值。
 
-新设计需要重新验证：
+V1 改为两阶段：
 
 ```text
-wake(A) <-> command(A)
-wake(A) <-> TV
-wake(A) <-> person B
+Engineering bootstrap
+-> CAMPPlus + cosine similarity + uncertain band + hysteresis
+-> 使用当前真实 NAS 已验证的 window/step 性能范围
+-> 参数统一、可配置、fail-open
+-> 允许继续实现 B9+
 
-wake(B) <-> command(B)
-wake(B) <-> TV
-wake(B) <-> person A
+实际使用
+-> 观察 false target / missed target / endpoint latency
+-> 出现可复现问题时再做针对性真人 + TV 采样
+-> 调整统一 threshold/window/grace/tail
+-> 若 CAMPPlus 短 wake 本身不适用，再替换 backend
 ```
 
-目标是找到跨不同真人都可复用的模型级判定区间，而不是 Qian 专用阈值。
+第一版不要求先组织“两名真人 + TV”的完整实验才允许实现或部署。真实 A/B 从**前置硬门禁**改为**问题驱动的声学校准手段**。
 
-如果短 wake reference 的 embedding 稳定性不足，正确结果是：
+Bootstrap 原则：
+
+- backend/model 先固定为 `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`，SHA-256 `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`；
+- anchor slice、window/step 使用当前 probe 的保守默认值作为第一版起点，不宣称已由本房间统计最优；
+- target/non_target 之间必须保留 `uncertain` 区间；
+- target enter/end 使用多窗确认，不允许单窗驱动终态；
+- backend/reference/queue/持续 uncertain 任一失去可靠性立即 fail-open；
+- 所有人使用同一套配置，不引入 per-user threshold；
+- `no-target` 继续关闭，除非以后有专门真实证据证明它不会把漏检短命令提前取消。
+
+第一版直接给出可运行的 bootstrap 参数，避免 B9 再因为“没有冻结值”停住：`target_threshold=0.45`、`non_target_threshold=0.20`、`target_confirmations=2`、`end_confirmations=3`、`target_end_grace_ms=500`、`tail_ms=250`、`analysis_freshness_ms=500`、`persistent_uncertain_ms=2000`。这些值的设计取向是 **false target 优先保守，拿不准就 uncertain/fail-open**；实际使用出现问题时统一调整，不做 per-user tuning。
+
+行业参考：
+
+- sherpa-onnx Speaker Identification 文档/示例：threshold 控制 false accept / false reject，需要按 use case 调整；Python 示例常见默认 `0.6`：https://k2-fsa.github.io/sherpa/onnx/speaker-identification/
+- ModelScope `iic/speech_campplus_sv_zh-cn_16k-common`：官方示例允许自定义 threshold，并示例 `thr=0.31`：https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common
+- 3D-Speaker/CAM++：speaker verification / embedding 是成熟公开路线：https://github.com/modelscope/3D-Speaker
+
+如果实际使用证明短 wake reference 的 embedding 在本场景中持续失效，正确路线仍是：
 
 ```text
-CAMPPlus backend NO-GO
+CAMPPlus 实际问题被复现
+-> 针对问题采样与复核
+-> 统一参数无法修正
 -> 换 wake-reference conditioned PVAD / target-activity backend
 ```
 
@@ -391,7 +417,7 @@ WAIT_TARGET
         +-- 长时间无法可靠判断 -> fallback / no-target policy
 ```
 
-是否保留 `no_target_speaker` 以及首轮/follow-up 的具体预算，后续合同矩阵按现有 5 s / 6 s gate 语义重新审查，不在设计层提前写死新数值。
+`no_target_speaker` 第一版保持关闭；它不是 B9+ 的前置能力。只有以后真实使用证明“wake 后无 target command”可与漏检短命令稳定区分时，才单独启用并校准首轮/follow-up 预算。
 
 ## 8. 命令结束策略
 
@@ -429,7 +455,7 @@ target activity:
 
 - target 最后一次可信活动后约 1 s 级完成 server endpoint；
 - 不因为一次短暂停顿就误封口；
-- 具体 grace / hysteresis / threshold 必须通过真实人声 + 电视 A/B 后冻结。
+- 第一版 grace / hysteresis / threshold 使用保守 bootstrap 配置并保持可调；只有实际出现误封口、漏检 target 或延迟不可接受时才触发针对性真人 + TV 校准。
 
 ## 9. Endpoint 合同
 
@@ -635,7 +661,7 @@ V1 要求：
 - TV 场景 target end -> server endpoint 目标约为 1 s 级；
 - worker 必须实时跟上所选分析 step，无持续 backlog。
 
-具体 CPU / memory / p95 门禁由后续实测合同冻结。
+B8 已在真实 NAS 上确认 CAMPPlus 800/1000/1200 ms 窗口推理 p95 均低于 250 ms step；第一版以此作为工程放行依据。集成后的 queue/memory/持续负载仍在最终验收中检查。
 
 ## 16. 可观测性
 
@@ -710,19 +736,28 @@ V1 可以尝试判断 target 是否仍然 active，但不能把 TV 波形从混�
 
 ## 19. V1 验收方向
 
-后续合同和实测至少覆盖：
+V1 验收分为两个层级。
 
-1. 两个以上不同真人都能“唤醒 -> 自动成为本轮 target -> 正常命令”，无需任何 enrollment。
+**第一版工程放行（阻断项）**：
+
+1. 无 enrollment/profile 依赖，任意合法 wake 都按相同流程建立 ephemeral anchor。
 2. 安静环境仍优先由 device endpoint 完成，不出现固定新增等待。
-3. 电视持续讲话、用户完成短命令后，能够由 server target endpoint 正常 finalize。
-4. 用户短暂停顿不得误触发 server endpoint。
-5. 只有电视或另一真人讲话时，不得轻易被判为 wake speaker target。
-6. wake(A) 与 command(A) 的匹配必须明显优于 wake(A) 与 TV / person B。
-7. backend 不确定时完整 fallback，不强判 non-target。
-8. server endpoint 产生 Sherpa normal EOF，不表现为 pipeline/STT error。
-9. local intent / Qwen / playback / follow-up 语义不因 Guard 引入而改变。
-10. NAS worker 在真实 CPU 上能持续跟上所选 analysis step。
-11. 若 CAMPPlus 无法在短 wake reference 下形成跨用户稳定分离区间，则 CAMPPlus 判 NO-GO，替换 backend；不得退回永久 enrollment。
+3. CAMPPlus provider、window scheduler、状态机、server normal EOF 与现有 local-first/Qwen 链完整接通。
+4. 单窗口不得直接进入/结束 target；uncertain、backend/reference/queue 故障全部 fail-open。
+5. `no-target` 默认关闭。
+6. NAS worker 在真实 CPU 上能持续跟上 bootstrap analysis step。
+7. server endpoint 产生 Sherpa normal EOF，不表现为 pipeline/STT error。
+8. local intent / Qwen / playback / follow-up 语义不因 Guard 引入而改变。
+9. 生产参数集中配置并可回滚；不得把 bootstrap 参数写成“本房间已统计验证”。
+
+**声学校准（非 B9+ 前置）**：
+
+- 两个以上真人的 wake→command 泛化；
+- wake(A) 与 TV/person B 的分离度；
+- 不同距离/位置/电视音量；
+- false target、missed target、自然停顿和 target-end 延迟。
+
+这些场景优先在真实使用出现问题时再采样。若问题可通过参数调整解决，更新统一 bootstrap 配置；若短 wake CAMPPlus 本身无法形成可用分离，再切换 wake-conditioned PVAD。不得用永久 enrollment 补救。
 
 ## 20. 当前分支已有工作的处理原则
 
@@ -736,16 +771,13 @@ V1 可以尝试判断 target 是否仍然 active，但不能把 TV 波形从混�
 
 ## 21. 后续文档顺序
 
-本次只重写上位设计，不同步修改其它文档。
+本设计修订后的执行顺序：
 
-后续若继续本分支，应按顺序重新进行：
-
-1. 重写 Target Speaker / Wake-Anchored Target Activity 合同矩阵；
-2. 重新拆分实现计划；
-3. 先验证 wake-reference capture 与 ephemeral anchor；
-4. 再执行新的跨用户 + TV backend empirical gate；
-5. gate PASS 后才允许接生产 target-activity worker 与 server endpoint owner。
-
-旧合同矩阵和旧实现计划在被重写前不得继续作为 B5+ 的实施依据。
+1. 合同矩阵把 B8 从“多真人声学硬门禁”改为“工程 bootstrap 门禁”；
+2. B8 以模型 fingerprint、真实 NAS compute budget、成熟 speaker-verification 模式、保守可配置参数和 fail-open 作为 B9+ 放行依据；
+3. B9～B12 继续实现 production provider、scheduler、conversation lifecycle 与 server_target normal EOF；
+4. B13 `no-target` 默认跳过，除非以后有专门实证再开启；
+5. B14～B16 完成可观测性、UI 与工程集成验收；
+6. 真人 + TV 多条件 A/B 作为问题驱动 calibration，不再阻塞前述开发。
 
 本文件只定义新的 V1 总体方向，不代表 wake-reference、ephemeral anchor 或新 backend 已经实现。

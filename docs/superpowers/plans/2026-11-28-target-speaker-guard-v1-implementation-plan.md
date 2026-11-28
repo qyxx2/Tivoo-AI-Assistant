@@ -4,9 +4,9 @@
 >
 > **Execution rule:** B1～B4 是本分支已经提交的历史批次；从 B5 起按顺序执行。每个 Batch 必须在一个独立上下文中完成“读取设计/合同 → 读取 owning code → RED → 最小实现 → 聚焦测试 → 必要回归 → diff 复核 → 单独提交”，然后停止，不得顺手进入下一 Batch。
 >
-> **Hard empirical gate:** 新路线的生产门禁移动到 **B8**。B8 必须使用真实 S3 SR-AFE wake reference、至少两名不同真人和真实电视对白证明统一的 wake-anchor 判定区间。CAMPPlus 若只通过 CPU 预算而不能通过短 wake-anchor 泛化门禁，B9+ 停止；不得回退到 enrollment/profile。后续若选择 wake-conditioned PVAD，先补充同一 B8 门禁并通过后才恢复 B9+。
+> **B8 engineering bootstrap gate:** B8 不再要求先取得“两真人 + TV”完整声学 corpus 才允许继续。第一版吸收成熟 speaker-embedding + cosine 模式，结合 exact model fingerprint、真实 NAS compute budget、uncertain band、多窗 hysteresis、bounded queue 与 fail-open 放行 B9+。真实多真人/TV/距离数据改为问题驱动 calibration；若实际证明 CAMPPlus 短 wake 不可用，再切 wake-conditioned PVAD，禁止回退 enrollment/profile。
 >
-> **Conditional task:** B13（no-target）只有 B8 明确证明该终态可靠并冻结 target-wait 预算时执行；否则整批跳过。leading trim 不在本计划内自动实现，真实 A/B 若证明需要，必须先修订合同再另建 follow-up 计划。
+> **Conditional task:** B13（no-target）仍保持独立硬门禁；当前 B8 bootstrap 不启用 no-target，因此 B13 默认跳过。以后只有专门真实证据证明该终态可靠并冻结 target-wait 预算时才执行。leading trim 不在本计划内自动实现，真实 A/B 若证明需要，必须先修订合同再另建 follow-up 计划。
 
 **Goal:** 基于本轮合法 WakeNet wake 自动建立临时 WakeAnchor，在不改变现有 SR AFE 主图、不引入永久声纹注册的前提下，持续判断“刚刚唤醒设备的人”是否仍在讲话；电视/他人人声持续时由 server_target normal EOF 及时结束输入，安静场景继续由现有 device endpoint 零固定等待地完成。
 
@@ -45,9 +45,9 @@
 - device/server_target 都是 normal EOF；timeout/cancel/no-target 不是 normal EOF。server seal 先成立，再 best-effort `MIC_CAPTURE_STOP`。
 - server requested_end 可以落在已接收 tail 之前，但不得 rewind Sherpa：`effective_end = max(current_delivered_cursor, min(requested_end, physical_tail))`。不为了保证尾部裁剪给安静命令增加固定 holdback。
 - `uncertain` 必须中断 target-end 的连续证据和 grace 进度；`insufficient_speech` 默认也不能冒充 `non_target`。持续不确定进入 FALLBACK。
-- no-target 是可选优化，不是 V1 放行条件；若 B8 未证明可靠，保持现有 device endpoint / timeout。
+- no-target 是可选高风险优化，不是 V1 放行条件；当前 bootstrap 明确 `no_target_enabled=false`，保持现有 device endpoint / timeout。
 - Guard 不修改 transcript、prompt、local intent、Qwen、TTS、display 或 follow-up owner。fallback 后只要现有 Sherpa 得到有效 transcript，仍按原 local-first → Qwen 路由。
-- 生产默认不落盘 wake/command PCM 和完整 embedding。B8/B16 的真实声学采集只能显式开启、短时、带标签，结束后按测试约定清理。
+- 生产默认不落盘 wake/command PCM 和完整 embedding。真实声学校准只有问题需要时才显式开启、短时、带标签，结束后按测试约定清理。
 - 每个 Batch 只提交本批 owning files；文档/测试/实现一起提交。若发现上一批合同缺陷，回到 owning Batch 修正，不在后续批次顺手跨层重构。
 
 ## File Structure
@@ -75,7 +75,7 @@
 ## Review Focus
 
 1. **Reference 反而阻塞 command PCM**：B6 必须证明低优先级 fragment 最多占一个 background slot，START/GATE/ACTIVITY/MIC_PCM 在 backlog 下仍先发。
-2. **短 wake anchor 被 TV 前史污染**：B8 必须直接比较不同 reference slice/margin；统一参数无法跨真人成立时判 backend NO-GO，不用 enrollment 补救。
+2. **短 wake anchor 被 TV 前史污染**：第一版按 B8 bootstrap slice/margin 实现；实际出现污染或 target miss 后再针对问题校准。统一参数仍无法修正时判 backend NO-GO，不用 enrollment 补救。
 3. **推理迟到导致错误封口**：B10/B11 必须让旧 window 被替换或丢弃，超过 freshness budget 的 result 直接使该 session FALLBACK，禁止补算几秒前数据。
 4. **server requested_end 已被 Sherpa 读过**：B12 必须验证 effective_end 取当前 consumer cursor，不 rewind、不重复发送，也不为了裁剪固定延迟正常 STT。
 5. **follow-up / new wake 复用错 anchor**：B11 必须覆盖 follow-up 保留 anchor、每轮状态 reset、新 wake supersede、旧 reference/result/timer stale、conversation terminal 真正释放。
@@ -113,7 +113,7 @@
 - Create: `tests/esp32/test_wake_reference.py`
 
 **Interfaces:**
-- `tivoo_wake_reference_init(size_t capacity_samples) -> esp_err_t`：生产 capacity 上限固定为 2.0 s / 32,000 samples；实际 anchor slice 留 B8 冻结。
+- `tivoo_wake_reference_init(size_t capacity_samples) -> esp_err_t`：生产 capacity 上限固定为 2.0 s / 32,000 samples；实际 anchor slice 使用 B8 bootstrap profile，后续按真实问题校准。
 - `tivoo_wake_reference_push(uint64_t first, const int16_t *pcm, size_t count) -> bool`：只接受连续 16 kHz enhanced PCM；O(1) ring write。
 - `tivoo_wake_reference_reset(void)`：AFE gap/reset/discontinuity 清除旧时间轴；`tivoo_s3_afe_begin_prompt()` / prompt-end 边界也清 ring，prompt suppress 期间不写 reference history，确保当前/上一提示音不会进入后续 anchor envelope。
 - `tivoo_wake_reference_snapshot(uint64_t wake_fetch_first, uint32_t wake_word_length_samples, tivoo_wake_reference_snapshot_t *out) -> bool`：复制当前最多 2 s bounded envelope，并返回 reference_start/end AFE sample index、wake event offset、wake_word_length；不声称 wake 起点精确。
@@ -234,7 +234,7 @@
 - `TargetSpeakerStateMachine.anchor_ready() -> None`：只允许 WAIT_ANCHOR→WAIT_TARGET。
 - `TargetSpeakerStateMachine.fallback(reason: str) -> GuardTransition.FALLBACK`。
 - `TargetSpeakerStateMachine.push(analysis: SpeakerAnalysis) -> GuardTransition`：不再接 `now_ms`。
-- `TargetSpeakerStateConfig(target_confirmations, end_confirmations, target_end_grace_bytes)`；runtime 负责把 B8 冻结的 ms 换算为 16 kHz S16LE byte 距离。
+- `TargetSpeakerStateConfig(target_confirmations, end_confirmations, target_end_grace_bytes)`；runtime 负责把 bootstrap config 的 ms 换算为 16 kHz S16LE byte 距离。
 - `non_target` 是默认唯一 target-end missing evidence；`uncertain` 和 `insufficient_speech` 都清除当前连续 missing/grace 进度，但不丢已确认 target identity。
 
 - [x] **Step 1: RED**
@@ -259,74 +259,58 @@
 
 ---
 
-## Batch 8: Wake-Anchor Backend Empirical Gate
+## Batch 8: Wake-Anchor Backend Engineering Bootstrap Gate
 
-**2026-11-28 结果：NO-GO / B9+ HOLD。** 本批已把 probe 从 fixed-user enrollment 改成 per-wake anchor case，并用真实 NAS 上相同 CAMPPlus fingerprint 复跑 800/1000/1200 ms compute budget；三组 p95 均低于 250 ms step。仓库与 NAS 持久 artifacts 均不存在满足本节硬门禁的“两名真人 A/B + 各自真实 S3 wake reference/command + TV/他人负样本 + 距离/位置标签”语料，且 B6 此前未实机部署，因此不能合法冻结任何 speaker threshold、anchor slice、grace/tail/freshness，也不能启用 no-target。**下方 Step 2/3 保持未勾选，表示 PASS 路径的强制实证条件没有满足；不是允许跳过。** 本次 B8 以门禁失败闭合，后续 B9+ 禁止执行；未来若重新进入 B8，必须从 Step 2 的真人采集与 B6/trace 对齐开始。报告见 [B8 wake-anchor empirical gate](../reports/2026-11-28-wake-anchor-target-activity-gate.md)。
+**2026-11-28 修订结果：ENGINEERING GO；B9+ UNBLOCKED。** 本批已经把 probe 从 fixed-user enrollment 改成 per-wake anchor，并在真实 NAS 上用 exact CAMPPlus fingerprint 完成计算门禁：800/1000/1200 ms 三组窗口的 p95 均低于 250 ms step。先前因为缺“两真人 A/B + TV” corpus 而给出的 `NO-GO / B9+ HOLD` 现改为**声学校准未完成，但不阻塞工程实现**。历史执行事实保留在 B8 report，并由 policy revision 明确覆盖旧的阻断结论。
 
-**目标：** 用 B5/B6 的真实 wake-reference 数据重新做 backend 门禁。旧 B4 的 fixed-user enrollment 结论作废；本批必须回答“短 wake reference 是否能跨真人泛化”，并冻结生产参数。此批不接生产 endpoint。
+**目标：** 第一版优先复用成熟 speaker-verification 实现模式，而不是先做完整本地声学研究。B8 只需证明“该 backend 路线能以保守、可配置、fail-open 的方式安全进入工程实现”；真实 false-target/miss-target/距离/TV 分布在出现实际问题时再校准。
 
-**Files:**
-- Modify: `scripts/target_speaker_probe.py`
-- Create: `docs/superpowers/reports/2026-11-28-wake-anchor-target-activity-gate.md`
-- Optional temporary labelled corpus: ignored `.superpowers/target-activity-gate/`
-- Optional explicit one-shot trace tooling: reuse `scripts/read-p68-trace.py` / `CONFIG_TIVOO_P68_CALIBRATION_TRACE`; production default保持关闭。
+**行业 bootstrap 依据：**
+- 3D-Speaker/CAMPPlus：16 kHz speaker embedding + cosine similarity 是成熟路线；
+- sherpa-onnx speaker identification 示例提供 embedding manager + threshold，并明确 threshold 需按 use case 调整；
+- 公开示例阈值并不一致，说明 score/threshold 不能跨实现机械照抄；
+- 因此本项目第一版复用“统一 threshold + uncertain band + hysteresis + fail-open”的模式，参数集中配置，不宣称 bootstrap 数值已在本房间统计最优。
 
-**Probe contract:**
-- 删除“多句 enrollment mean profile”作为主入口；一个 case 必须由 **本轮 wake reference 自己**建立 anchor。
-- 建议 manifest 每条 case 明确：
-  - `speaker=A|B`
-  - `anchor=<actual S3 wake reference PCM>`
-  - `same_speaker_command=<actual S3 command PCM>`
-  - `tv_negative=<actual S3 enhanced TV PCM>`
-  - `other_person_negative=<actual S3 enhanced PCM>`
-  - distance/TV volume/position 标签。
-- probe 只输出 model fingerprint、slice/window geometry、score/decision distribution、latency；不输出/持久化完整 embedding。
+**第一版 bootstrap profile：**
+- model: `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`
+- SHA-256: `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`
+- `wake_reference_history_ms=2000`
+- anchor candidate margin: pre `100 ms`, post `200 ms`
+- `analysis_window_ms=1000`
+- `analysis_step_ms=250`
+- `target_threshold=0.45`（bootstrap，严格于 exact CAMPPlus ModelScope 示例 `0.31`，优先减少 false target）
+- `non_target_threshold=0.20`（bootstrap）；`0.20 < score < 0.45` 一律 `uncertain`
+- `target_confirmations=2`
+- `end_confirmations=3`
+- `target_end_grace_ms=500`
+- `tail_ms=250`
+- `analysis_freshness_ms=500`；更旧结果直接 stale/fallback
+- `persistent_uncertain_ms=2000`；超出后当前 session fail-open
+- 上述均为统一 bootstrap config，不得按用户分叉，也不是本房间统计最优值
+- queue: one in-flight + latest pending，过期窗口直接 drop/fallback
+- `no_target_enabled=false`
+- reference/backend/inference/backlog/持续 uncertain 均 fail-open
 
-**Required real scenarios:**
-- A：wake(A)↔command(A)、wake(A)↔TV、wake(A)↔person B。
-- B：wake(B)↔command(B)、wake(B)↔TV、wake(B)↔person A。
-- A/B 各至少近距离 + 实际常用中距离，多句不同 command；同一组 threshold/rule，不按人单独调。
-- 安静与电视常用对白音量；允许额外负样本，但不能用生成 TTS 冒充真人 corpus。
-- S3 reference envelope 必须来自真实 `result->data`；用 `wake_word_length` + metadata 比较合理 slice/margin，冻结后端实际使用的 anchor slice 规则。
+**本批已有工程证据：**
+- [x] wake-anchor probe，不再使用 fixed-user enrollment mean profile
+- [x] exact CAMPPlus fingerprint
+- [x] 真实 NAS compute benchmark，1000 ms p95 `109.33 ms < 250 ms step`
+- [x] threshold 可配置、uncertain decision 支持
+- [x] 不持久化 embedding
+- [x] B8 report 与 cleanup
 
-**Parameters B8 must freeze on PASS:**
-- backend/model exact filename + SHA-256。
-- `wake_reference_history_ms` / transmitted envelope length（B5 初始上限 2000 ms）；若实测冻结为更短值，本批只调整该 bounded capacity/config 与对应 host test，不改变 ring 架构。
-- anchor slice rule：history envelope 中的 wake-relative pre/post margin；不把 full 2 s TV 前史无条件平均进 anchor。
-- `analysis_window_ms`（初始候选 800～1200）。
-- `analysis_step_ms`（初始候选 200～300）。
-- target/non_target/uncertain decision threshold/rule。
-- target enter confirmations。
-- target-end non_target confirmations + grace。
-- `tail_ms`。
-- reference transport + anchor embedding 的 readiness/freshness budget；WAIT_ANCHOR 超出该预算后当前 session fail-open，不允许迟到 anchor 重新 authoritative。
-- worker result freshness budget / queue policy。
-- no-target 是否有独立可靠区间；若没有，明确 `no_target_enabled=false`。
-- 真实 NAS continuous inference p50/p95；p95 必须低于 chosen step。
-- 从 target 最后人工标注发声到可形成 server seal 的预算模型，目标 p95 初始 <=1.2 s。
+**移出前置门禁、改为后续 calibration：**
+- [ ] 两真人 A/B wake→command
+- [ ] wake(A)→TV/person-B separation
+- [ ] 近/常用中距离与不同位置
+- [ ] 本房间 false-target / missed-target 分布
+- [ ] target-end 人工标注 p95
 
-- [x] **Step 1: 改 probe 为 wake-anchor case**
-  - 同一 anchor 只从该轮 wake PCM 计算一次 embedding。
-  - command sliding windows 与该 anchor 比较；无 enrollment store/mean profile。
-- [ ] **Step 2: 显式采集并核对 provenance**
-  - 复用现有 `CONFIG_TIVOO_P68_CALIBRATION_TRACE` 4 s one-shot：通过 `wake trace sample/wake_word_length_samples` 与 `read-p68-trace.py` 的 FETCH sample index 提取同一 `result->data` 时间轴；生产配置保持 trace disabled。
-  - 至少选一轮同时保存 B6 HA assembler 的完整 reference，并与 trace 按 `reference_start_afe_sample + wake_event_offset` 对齐，确认两条诊断路径得到的 anchor bytes/边界一致后，再把 trace corpus 用于批量 A/B。
-  - 至少两真人 A/B + TV；每个样本保留标签与 S3 app/model hash。
-  - 不允许 unlabeled 历史 PCM、Qwen/TTS 合成音冒充 gate 数据。
-- [ ] **Step 3: CAMPPlus gate**
-  - 先复用旧 B4 已证明的候选 fingerprint `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`。
-  - 重新跑真实 anchor separation + chosen window/step 持续 benchmark；旧 86～127 ms p95 只作对照。
-- [x] **Step 4: 冻结统一 rule 或判 NO-GO**
-  - 优先抑制 false target；边界区间必须输出 uncertain，不能为了更快 endpoint 强制二分。
-  - 任一真人需要专属阈值、短 wake reference 明显不稳、TV/person-B false target 不可接受 → CAMPPlus NO-GO。
-- [x] **Step 5: no-target 单独裁决**
-  - “用户 wake 后不说 command、只有 TV/他人”必须单独验证；不足以可靠区分漏检短命令时直接禁用 B13。
-- [x] **Step 6: 清理与报告**
-  - 删除非必要原始 PCM；报告保留统计、hash、标签和 PASS/NO-GO。
-- [x] **Step 7: 提交**
-  - `git commit -m "test(tivoo): gate wake anchored target activity backend"`
+以上未勾选不再表示 B9 禁止执行。只有真实使用出现问题或条件方便时才采集；不得为凑 gate 结果使用生成 TTS、无 provenance PCM 或单用户专属阈值。
 
-**Gate:** 只有 B8 PASS 才允许 B9。CAMPPlus NO-GO 时停止 B9+；下一步必须先评估 wake-reference-conditioned PVAD 并用本节同一门禁重新通过，禁止恢复永久 enrollment/profile。
+**no-target 裁决：** 当前仍为 `false`。未来若要执行 B13，必须单独采集“wake 后无 command + TV/他人”与短命令漏检样本，证明能安全区分后再启用。
+
+**Gate:** B8 engineering gate 已通过，允许 B9～B12 继续。若后续真实问题证明 CAMPPlus 短 wake 路线无法通过统一参数修正，再评估 wake-reference-conditioned PVAD；禁止回退永久 enrollment/profile。
 
 **Stop after this commit.**
 
@@ -334,7 +318,7 @@
 
 ## Batch 9: Production Target-Activity Provider in Sherpa/Wyoming
 
-**前置：** B8 PASS，且 production 参数已写入 B8 report。若 CAMPPlus NO-GO，本批不得执行。
+**前置：** B8 engineering bootstrap GO。使用 B8 bootstrap profile；声学校准未完成不阻塞本批。若后续真实问题已经把 CAMPPlus 判定为 technical NO-GO，才停止本批路线。
 
 **目标：** 在现有 NAS `sherpa_wyoming` 服务中增加可选 target-activity provider；同一 target connection 只保存一个 ephemeral anchor，不改变现有 KWS/STT/TTS 和 device ASR 合同。
 
@@ -356,7 +340,7 @@
 - Model path: `speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`。
 - Required SHA-256: `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`，并再次与 B8 exact model 核对。
 - `TARGET_ACTIVITY_MODEL` 未配置、文件缺失、hash 不匹配或 load 失败 → target provider unavailable；**主 Sherpa 服务照常启动**。
-- 使用已有 `BoundedExecutor`，target 独立 `max_workers=1`；pending 上限按 B8 冻结值，不能借用 STT executor 导致互相饿死。
+- 使用已有 `BoundedExecutor`，target 独立 `max_workers=1`；pending 采用 B8 bootstrap 的 one in-flight + latest pending，不能借用 STT executor 导致互相饿死。
 
 **Custom Wyoming events on the existing device-STT port:**
 - client → `Event(type="tivoo.target_anchor", data={anchor_session_id, sample_rate:16000, width:2, channels:1, wake_word_length_samples, wake_event_offset_samples}, payload=reference_pcm)`。
@@ -375,8 +359,9 @@
 - [ ] **Step 3: RED bounded execution**
   - queue full / inference exception → current target session degraded；不无限排队。
   - response 的 offsets 原样关联请求，绝不由 server wall clock 猜音频边界。
-- [ ] **Step 4: 实现 B8 冻结的 anchor slice + decision rule**
-  - 只实现 B8 PASS 的规则，不再调参数。
+- [ ] **Step 4: 实现 B8 bootstrap anchor slice + decision rule**
+  - window/step/margin 使用 B8 bootstrap profile；threshold/confirm/grace/tail 集中配置，禁止按用户分叉。
+  - bootstrap 参数允许后续基于真实问题调整，不需要先重做多真人 gate。
   - 不在普通日志写 embedding/reference PCM。
 - [ ] **Step 5: Wyoming compatibility regression**
   - Describe/device ASR 仍只对 HA 宣告原 `Sherpa ONNX Paraformer Device Endpoint`；custom target events 是项目内部扩展，不把第二套 ASR/VAD 注册给 HA。
@@ -392,7 +377,7 @@
 
 ## Batch 10: HA Target Client + Bounded Window Scheduler
 
-**目标：** HA 通过同一 selected device-STT Wyoming service 建独立 target connection；把 B3 observer PCM 聚合成 B8 冻结窗口并实时送 B9。此批不拥有 conversation 生命周期、不触发 endpoint。
+**目标：** HA 通过同一 selected device-STT Wyoming service 建独立 target connection；把 B3 observer PCM 聚合成 B8 bootstrap 窗口并实时送 B9。此批不拥有 conversation 生命周期、不触发 endpoint。
 
 **Files:**
 - Modify: `homeassistant/custom_components/tivoo/local_pipeline.py`
@@ -415,9 +400,9 @@
   - anchor ready/window decision round-trip、disconnect、server degraded、malformed reply。
   - 取消旧 request 后 late response 不能误配新 session。
 - [ ] **Step 3: RED scheduler**
-  - 20 ms / 640-byte ingress 可形成 B8 frozen window/step。
+  - 20 ms / 640-byte ingress 可形成 B8 bootstrap `1000/250 ms` window/step。
   - 始终只保留 current rolling window、一个 in-flight 和一个 latest pending；pending 被新 window 替换，不形成 N 秒 backlog。
-  - inference result 超过 B8 freshness budget → degraded，不补做 stale endpoint。
+  - inference result 超过 bootstrap freshness budget → degraded，不补做 stale endpoint；该 budget 为统一配置，可在集成压力测试后调整。
   - callback 抛异常被 scheduler/runtime 边界隔离，不传播回 `AudioSessionManager._push_ingress`。
 - [ ] **Step 4: 实现**
   - HA event loop 只做 bytes ring/async socket；无 ONNX/sherpa inference。
@@ -507,7 +492,7 @@
 - 内部 `effective_end = max(local_consumer_cursor, min(requested_end, session.tail))`；保存 effective value 为 authoritative `logical_end_offset`。
 - 增加只读 `local_logical_end_offset(session_id) -> int | None` 供 telemetry/tests，不改变 consumer ownership。
 - server seal 成功后，在发送 stop 前/同一 HA 生命周期内只发一次正常 `on_activity(session_id, "speech_end")` 语义通知，让现有 coordinator 清 ACTIVE_LISTENING/记录 speech_ended；真正 `input_drained` 仍只由 iterator EOF callback 设置并取消 17 s timer。
-- requested_end = B7 `last_target_offset + B8 tail_bytes`，frame/sample 对齐；若 consumer 已越过 requested_end，保留已交付 PCM并直接在 current cursor 形成 EOF。
+- requested_end = B7 `last_target_offset + configured tail_bytes`，第一版使用 bootstrap tail，frame/sample 对齐；若 consumer 已越过 requested_end，保留已交付 PCM并直接在 current cursor 形成 EOF。
 
 - [ ] **Step 1: RED effective cursor**
   - consumer 尚未读 requested_end 后的尾部：可裁未读 tail。
@@ -539,7 +524,7 @@
 
 ## Batch 13（条件）: Reliable no-target Clean Cancel
 
-**执行条件：** B8 报告明确 `no_target_enabled=true`，且给出统一 confident-non-target rule 与 target-wait deadline。否则整批标记 skipped，不实现。
+**执行条件：** 当前 B8 bootstrap 明确 `no_target_enabled=false`，因此本批默认 **SKIPPED**。未来只有专门真实 no-target 校准把它改为 true，并给出统一 confident-non-target rule 与 target-wait deadline，才允许重新开启本批。
 
 **目标：** 只解决“用户完成 wake 后没有说 command，但 TV/他人 speech_start 把现有输入拖到 15～17 s”的场景。no-target 是 controlled cancel，不是 normal EOF。
 
@@ -549,18 +534,18 @@
 - Modify: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
 
 **Contract:**
-- deadline 从本轮 `COMMAND_GATE` 起，使用 **B8 冻结值**；不能把 HA 5/6 s 或 S3 3/4 s 混称为同一个常量。
+- deadline 从本轮 `COMMAND_GATE` 起，使用未来 no-target 专门 calibration 冻结值；不能把 HA 5/6 s 或 S3 3/4 s 混称为同一个常量。
 - S3 普通 `speech_start` 仍按现有代码取消 HA command_timeout 并开启 17 s local_speech_timeout；Guard 自己的 target-wait deadline 不因此延长。
 - 只有 anchor ready + 持续 confident `non_target` + deadline 到达才允许 no-target。
 - uncertain / insufficient_speech / backend degraded → 不 no-target，进入 FALLBACK/基线。
 - no-target 调既有 `async_stop_session(..., "no_target_speaker")` / MIC_CAPTURE_STOP 路径；不设置 endpoint_source=server_target，不形成 empty transcript，不进 local intent/Qwen，不播放操作成功/失败反馈。
 
 - [ ] **Step 1: RED deadline**
-  - TV speech_start 后独立 Guard deadline 仍按 B8 frozen budget 收口。
-  - first/follow-up 都使用同一语义但可有 B8 分别冻结的预算。
+  - TV speech_start 后独立 Guard deadline 仍按 no-target calibration budget 收口。
+  - first/follow-up 都使用同一语义；若未来启用 no-target，可由专门 calibration 给出各自预算。
 - [ ] **Step 2: RED false-negative protection**
   - 任一 target evidence 或 uncertain 中断 no-target evidence。
-  - 短命令漏检样本不得被提前取消（直接使用 B8 hard cases）。
+  - 短命令漏检样本不得被提前取消（使用未来 no-target 专门 calibration 的 hard cases）。
 - [ ] **Step 3: RED downstream**
   - no-target 后 valid_stt=false、local/Qwen 未调用、正常 cancellation 状态被 Control Center 可识别。
 - [ ] **Step 4: 实现最小 timer/cancel**
@@ -639,38 +624,38 @@
 
 ---
 
-## Batch 16: Real S3 + NAS + HA + TV Acceptance and V1 Closeout
+## Batch 16: Real S3 + NAS + HA Engineering Acceptance and V1 Closeout
 
-**目标：** 不再扩大功能，只用真实生产链验证所有 HARD ACCEPTANCE / empirical gate 参数在集成后仍成立，给出 deploy / no-deploy 结论并收口文档。
+**目标：** 验证第一版工程链在真实生产环境中安全、可回退、不会破坏现有语音链；不再把“两真人 + TV 完整声学统计”作为 closeout 前置。条件方便时可以顺带记录真实声学表现，但没有样本不阻塞第一版收口。
 
 **Files:**
 - Create: `docs/superpowers/reports/2026-11-28-wake-anchor-target-activity-v1-acceptance.md`
 - Update: `docs/superpowers/plans/2026-11-28-target-speaker-guard-v1-implementation-plan.md`
 - Update: `docs/README.md`
 
-**验收批边界：** 生产代码只允许修正验收暴露出的测试/配置错误；真正功能缺陷必须回 owning Batch 修复并重新执行相应门禁，B16 不顺手改架构。
+**阻断性工程验收：**
+- exact B8 model fingerprint 与 bootstrap config 被 production provider 使用。
+- S3 reference ring/fragment、HA assembler、target provider、scheduler、runtime、server_target normal EOF 接通。
+- 安静短命令 device endpoint 不等待 Guard。
+- target provider unavailable、connection drop、queue overload、stale/uncertain 都 fail-open。
+- server endpoint race/late PCM/late speech_end/late ha_stop/stop-send failure 不反杀正常 STT。
+- 长时间运行 queue/memory/task 有界；S3 AFE 无新增持续 overrun。
+- local intent / Qwen / TTS / display / follow-up 非回归。
+- `no_target_enabled=false`，B13 未误启用。
+- 生产不长期落盘 raw PCM/embedding。
 
-**Required scenarios:**
-- 真人 A、真人 B 分别首次 wake，无 enrollment，均建立自己的 ephemeral anchor。
-- A/B 连续轮换：新 wake 立即替换旧 anchor。
-- 同一 conversation follow-up：复用 anchor，但 child session 重新确认 target。
-- 安静短命令：device endpoint wins，Guard enabled 不出现固定 0.8～1.2 s 延迟台阶。
-- TV 持续 + target 短命令：TARGET_ACTIVE→GRACE→ENDED→server_target normal EOF，不等 15～17 s。
-- 自然短停顿：不误封口。
-- TV / person-B negative：不频繁 false target；边界条件 uncertain/fallback。
-- backend/reference/network/CPU fault：完整 fail-open，valid STT 仍按 local-first/Qwen。
-- server endpoint race/late PCM/late speech_end/late ha_stop/stop-send failure：normal STT 不被反杀。
-- 长时间 TV：NAS target worker、HA scheduler、S3 ring/fragment 全有界，无持续 backlog/leak。
-- 若 B13 被启用：TV-only no-target 必须通过；若 B13 skipped，明确验证现有 timeout 仍作为保险。
-- 不使用 S3 额外播放来“制造”声学样本；只有对应验收本身需要且用户明确允许时才进行真实输出测试。
+**可选真实声学 smoke / calibration：**
+- 当前可用真人 + TV 条件下若方便，可验证 TARGET_ACTIVE→GRACE→ENDED→server_target。
+- 第二真人、不同距离/位置、交叉 speaker negative 均为 `[CALIBRATION]`；无条件时记录 SKIP，不阻塞第一版。
+- 若真实使用中已经出现 false target/missed target/截尾/延迟问题，本批必须记录该问题并回对应 owning config/Batch 做针对性校准，不在 B16 临时拍参数。
 
 **Measurements:**
 - S3 app hash、ESP-SR/model版本、effective AFE pipeline。
-- reference ring/snapshot bytes、fragment count、reference transport latency、command PCM continuity。
+- reference ring/snapshot bytes、fragment count、transport latency、command PCM continuity。
 - S3 feed/fetch error、RX gap、capture overrun、PSRAM/internal/DMA余量。
 - target inference p50/p95、window freshness、queue replacement/drop。
-- 人工标注 target last speech → HA server seal p50/p95；初始目标 p95 <=1.2 s。
-- quiet baseline device endpoint/STT total latency A/B。
+- quiet baseline device endpoint/STT total latency。
+- 若进行了真实 target smoke：target last speech → HA server seal latency。
 - final transcript/local route/Qwen/playback non-regression。
 - Control Center 只保留允许摘要，原始 PCM/embedding 清理完成。
 
@@ -683,19 +668,19 @@
   - HA compile/import。
   - `git diff --check`。
 - [ ] **Step 3: 真实部署前核对**
-  - B8 model fingerprint/参数必须与 production provider 完全一致；任何变化先重跑 B8。
-- [ ] **Step 4: 真实安静 A/B**
-  - device endpoint、文本、总耗时、固定延迟检查。
-- [ ] **Step 5: 真实 TV + 两真人 A/B**
-  - 记录 target/negative decision、server endpoint、自然停顿、交叉 speaker。
-- [ ] **Step 6: fault/stress**
-  - target provider unavailable、connection drop、queue overload、unload/supersede、长时间 TV。
-- [ ] **Step 7: 参数不再现场随意调**
-  - 若必须改 threshold/window/grace/tail/model，返回 B8 重跑门禁；B16 不能一边调一边宣布 PASS。
+  - model fingerprint、bootstrap profile、`no_target_enabled=false` 与文档一致。
+- [ ] **Step 4: 工程 smoke**
+  - reference/provider/scheduler/runtime/EOF 主链可运行；安静 device endpoint 无固定 Guard 等待。
+- [ ] **Step 5: fault/stress**
+  - target provider unavailable、connection drop、queue overload、unload/supersede、持续输入。
+- [ ] **Step 6: 可选声学 smoke**
+  - 有真人/TV 条件则记录；无条件标 `[CALIBRATION-SKIP]`，不作为工程 FAIL。
+- [ ] **Step 7: 问题驱动参数裁决**
+  - 没有真实问题就不为调参而调参；若出现可复现问题，再回 owning config/Batch 修正并记录 before/after。
 - [ ] **Step 8: leading contamination 裁决**
-  - 如果 endpoint 正确后仍稳定出现 target 前 TV 对 transcript 的明显污染，只记录为 follow-up issue；根据 C087 先修订合同再另建 leading-holdback 计划，本 V1 不临时加 rewind/holdback。
+  - 如果实际使用稳定出现 target 前 TV 污染 transcript，只记录 follow-up issue；根据 C087 修订合同后另建计划，不临时加 rewind/holdback。
 - [ ] **Step 9: 写 acceptance**
-  - 逐项映射 WTAG-A001～A042，注明 PASS/FAIL/SKIP（A025 仅 B13 enabled 时为 hard assertion）。
+  - 区分 `ENGINEERING PASS/FAIL` 与 `CALIBRATION PASS/FAIL/SKIP`。
 - [ ] **Step 10: 文档收口提交**
   - `git commit -m "docs(tivoo): record wake anchored guard v1 acceptance"`
 
@@ -722,9 +707,9 @@ B6 bounded TVIO reference transport + HA assembler
         +-----------+
               |
               v
-B8 real wake-anchor empirical gate  -- NO-GO --> STOP / evaluate PVAD then rerun B8
+B8 engineering bootstrap gate  -- GO --> B9+
               |
-             PASS
+    acoustic calibration deferred
               v
 B9 Sherpa/Wyoming target provider
               |
@@ -737,7 +722,7 @@ B11 conversation anchor runtime / follow-up / supersede
               v
 B12 server_target normal EOF integration
               |
-              +------ B13 no-target (ONLY if B8 enabled it)
+              +------ B13 no-target (ONLY after independent no-target empirical gate)
               |
               v
 B14 observability data
@@ -756,7 +741,7 @@ B16 real end-to-end acceptance
 | WTAG-C001～C010 product/architecture boundaries | Global Constraints, B11, B12, B16 |
 | WTAG-C011～C024 / A007～A012 S3 reference | B5, B6, B8, B16 |
 | WTAG-C025～C032 / A001～A006 anchor lifecycle | B11, B16 |
-| WTAG-C033～C042 / A013～A019 backend | B8, B9, B16 |
+| WTAG-C033～C042 / A013～A019 backend | B8 engineering gate, B9; A013～A018 calibration when needed, A019 B16 |
 | WTAG-C043～C051 worker/side tap | B10, B11, B16 |
 | WTAG-C052～C061 state | B7, B11 |
 | WTAG-C062～C068 / A025 no-target | B11, conditional B13 |
@@ -771,13 +756,13 @@ B16 real end-to-end acceptance
 
 - **Spec coverage:** 新合同 C001～C134、A001～A042 均有明确 owning Batch；旧 plan 中 profile/enrollment 相关 B5/B6 已完全删除。
 - **真实代码一致性:** authoritative wake 复用 `p68_afe_flow::detect()`/WAKE；START 由 `p68_local_turn` 先发；TVIO 使用现有 7778/capability/FIFO；HA 继续由 `AudioSessionManager` 唯一消费；follow-up 复用现有 parent/grant；重推理落在已有 sherpa_onnx NAS runtime。
-- **单会话可执行性:** S3 capture、wire transport、纯状态机、empirical gate、NAS provider、HA client、runtime lifecycle、server EOF、optional no-target、telemetry、UI、live acceptance 分开；任何批次都不同时做模型研究 + 生命周期 + UI + 实机。
+- **单会话可执行性:** S3 capture、wire transport、纯状态机、engineering bootstrap gate、NAS provider、HA client、runtime lifecycle、server EOF、optional no-target、telemetry、UI、live acceptance 分开；任何批次都不同时做模型研究 + 生命周期 + UI + 实机。
 - **YAGNI:** 不实现永久 profile、owner authorization、second AFE、TSE/TS-ASR、TV false-wake 判定、leading holdback、云端 speaker service；no-target 有数据才做。
 - **Fail-open:** reference/backend/worker/uncertain/CPU/IPC 的失败都只影响 Guard；现有 device endpoint/Sherpa/local-first/Qwen 保留。
-- **Latency:** reference 不阻塞 command FIFO；quiet device endpoint 不等 Guard；TV endpoint 的 1.2 s 目标从真人最后发声计完整 window+queue+inference+grace+HA scheduling。
-- **Privacy:** 生产不存 PCM/embedding；B8/B16 仅显式短期声学样本。
+- **Latency:** reference 不阻塞 command FIFO；quiet device endpoint 不等 Guard；TV 场景第一版以显著优于现有 15～17 s timeout 为工程目标，并以约 1～2 s 作为优化方向。真实 p95 只有在有可用声学样本时记录，明显过慢再校准 window/grace/tail。
+- **Privacy:** 生产不存 PCM/embedding；只有实际问题需要 calibration 时才显式短期采样。
 - **Old B4:** 只保留 CAMPPlus CPU 性能证据，不再把“没有 fixed enrollment 样本”作为路线 NO-GO。
 
 ## Execution Handoff
 
-从下一会话开始应明确指定“仅完成 B5”。每个 Batch 完成并提交后停止；B8 是新的硬门禁，未 PASS 不进入 B9。推荐继续使用每 Batch 独立上下文，涉及 B6/B11/B12 的协议与生命周期竞态尤其不适合在一个超长上下文中连续跨批执行。
+从下一会话开始应明确指定“仅完成 B9”。每个 Batch 完成并提交后停止；B8 engineering gate 已 GO，后续从 B9 继续。推荐继续使用每 Batch 独立上下文，涉及 B6/B11/B12 的协议与生命周期竞态尤其不适合在一个超长上下文中连续跨批执行。

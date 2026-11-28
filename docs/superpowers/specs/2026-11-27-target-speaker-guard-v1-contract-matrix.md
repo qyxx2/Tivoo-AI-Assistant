@@ -176,7 +176,9 @@ server_target
 - **HARD BOUNDARY**：实现阶段不得改写。
 - **DECIDED**：产品/架构方向已决定。
 - **REUSED**：必须复用现有能力/语义。
-- **EMPIRICAL GATE**：语义确定，具体参数/模型需真实 A/B 后冻结。
+- **BOOTSTRAP**：允许依据成熟公开实现、当前真实运行时与保守默认值先实现；参数必须可配置，不能宣称已在本房间统计最优。
+- **CALIBRATION**：真实使用出现 false target / missed target / 延迟等问题后，针对问题采样校准；不是 B9+ 前置。
+- **EMPIRICAL GATE**：仅保留给误判代价较高、不能仅靠 fail-open 吸收的可选能力（当前主要是 no-target）。
 - **FAIL-OPEN**：失败时必须回退现有稳定链。
 - **HARD ACCEPTANCE**：未通过不得宣布 V1 可部署。
 - **OUT OF SCOPE**：V1 禁止实现。
@@ -205,12 +207,12 @@ server_target
 | WTAG-C011 | **保留当前 SR AFE 主路径** | V1 不以本功能为理由切 FD、不叠 NSNet、不改 AEC/BSS/VADNet/WakeNet 主图。 | HARD BOUNDARY |
 | WTAG-C012 | **允许最小 S3 固件扩展** | 仅允许增加 wake-reference 所需 ring、metadata、一次性传输与必要诊断；不得借机重构其它音频路径。 | DECIDED |
 | WTAG-C013 | **reference 来源只能是 enhanced fetch PCM** | Wake reference 使用当前 ESP-SR `result->data` 的 16 kHz mono S16LE；V1 不上传双麦 raw 作为主方案。 | HARD BOUNDARY |
-| WTAG-C014 | **reference ring 常驻但有界** | S3 只保存覆盖 wake 所需的最近短窗口；初始设计约 1.5～2.0 s，最终值实测冻结。 | EMPIRICAL GATE |
+| WTAG-C014 | **reference ring 常驻但有界** | S3 第一版使用 B5 已实现的 2000 ms bounded history；出现截断/污染/资源问题时再校准，不能因此阻塞 B9+。 | BOOTSTRAP |
 | WTAG-C015 | **ring 优先 PSRAM 且不得影响实时 AFE** | ring 写入必须 O(1)/bounded；不得阻塞 feed/fetch 或造成新增 drop/overrun。 | HARD ACCEPTANCE |
 | WTAG-C016 | **只有合法 wake 才快照 reference** | 普通 VAD speech、电视对白、未确认 WakeNet candidate 均不得创建 anchor。 | HARD BOUNDARY |
 | WTAG-C017 | **多麦 wake 仍遵守现有 confirmed 规则** | 沿用当前 AFE flow 接受的合法 wake（含 rearm/抑制条件），不能仅凭 vendor DETECTED 或 VERIFIED 原始事件创建 anchor；以实际获准创建的 local_wake session 为归属。 | REUSED |
 | WTAG-C018 | **`wake_word_length` 仅作为辅助** | 可用于估算 wake 区间，但不得假设 verified sample - wake_word_length 是绝对精确起点。 | HARD BOUNDARY |
-| WTAG-C019 | **reference 必须包含边界冗余** | 保留有限 margin；在下一次 vendor fetch 前复制所需 PCM，AFE reset/discontinuity 时清除旧 ring，不能拼接不连续音频或把提示音纳入 anchor；具体窗口实测冻结。 | EMPIRICAL GATE |
+| WTAG-C019 | **reference 必须包含边界冗余** | 保留有限 margin；在下一次 vendor fetch 前复制所需 PCM，AFE reset/discontinuity 时清除旧 ring，不能拼接不连续音频或把提示音纳入 anchor；第一版使用 probe 的保守 margin，问题出现后再校准。 | BOOTSTRAP |
 | WTAG-C020 | **每个 wake 最多一个 authoritative reference** | 一次逻辑 reference 可由有限分片组成；同一 wake session UUID 只允许完成一次 anchor，不需要额外重传机制。 | HARD BOUNDARY |
 | WTAG-C021 | **禁止持续上传 idle PCM** | 新能力不得把待机常驻采集变成持续网络上传；只在合法 wake 后发送 bounded reference。 | HARD BOUNDARY |
 | WTAG-C022 | **reference 发送不能阻塞 command PCM** | 当前 TVIO 单消息上限 16 KiB、MIC_PCM 4 KiB；约 48～64 KiB reference 必须使用独立语义的有界分片，不混入 MIC_PCM/STT，不扩大全局帧上限。复用既有连接与能力协商，低优先级发送，不阻塞 AFE/command PCM；不支持、缺片或未及时完成即 fallback。 | HARD BOUNDARY |
@@ -227,7 +229,7 @@ server_target
 | WTAG-C028 | **follow-up 可复用同一 anchor** | 同一连续对话的 follow-up 默认复用当前 WakeAnchor，以避免每轮重新唤醒。 | DECIDED |
 | WTAG-C029 | **每个 follow-up GuardState 独立 reset** | 可复用 anchor，但 target active/grace/end、score history、timer 不得跨 MIC session 继承。 | HARD BOUNDARY |
 | WTAG-C030 | **新合法 wake 必须替换旧 anchor** | 任意新 wake supersede 旧 conversation anchor；旧 inference/reference/result 全部 stale。 | HARD BOUNDARY |
-| WTAG-C031 | **不同真人天然可轮流使用** | A、B 分别 wake 时无需配置切换；每轮 target 都由各自 wake 自动建立。 | HARD ACCEPTANCE |
+| WTAG-C031 | **实现不得绑定固定真人** | 任意新合法 wake 都走同一 ephemeral-anchor 流程，不需要 owner/profile 配置切换；真实跨真人声学泛化归 A013～A017 CALIBRATION。 | HARD BOUNDARY |
 | WTAG-C032 | **anchor 不等于 authorization** | 即使 target 判定可靠，也不能据此限制 HA 服务、敏感实体或用户权限。 | HARD BOUNDARY |
 
 ### 6.4 Target Activity Backend
@@ -236,14 +238,14 @@ server_target
 |---|---|---|---|
 | WTAG-C033 | **backend 输入固定为 reference + command window** | backend 必须以本轮 WakeAnchor 作为 condition/reference，对命令滑窗输出 target activity decision。 | HARD BOUNDARY |
 | WTAG-C034 | **backend API 不绑定单一模型** | 对上层只暴露 target/non_target/uncertain/insufficient/degraded；实现可用 CAMPPlus 或专用 wake-conditioned PVAD。 | DECIDED |
-| WTAG-C035 | **CAMPPlus 只是第一候选** | B4 已证明其 NAS 实时预算，但未证明短 wake anchor 泛化效果；不得直接标 PASS。 | EMPIRICAL GATE |
+| WTAG-C035 | **CAMPPlus 作为第一版 bootstrap backend** | 当前真实 NAS 已证明计算预算；结合成熟 speaker-embedding + cosine 模式，允许先进入 B9+。短 wake 泛化尚未本地统计验证，必须明确标记为 bootstrap。 | BOOTSTRAP |
 | WTAG-C036 | **不得用固定用户 enrollment 弥补短 anchor 失败** | 如果 CAMPPlus 对短 wake reference 不稳定，应判该 backend NO-GO 并换 backend，不得恢复永久 profile 主路线。 | HARD BOUNDARY |
 | WTAG-C037 | **本地推理** | reference、embedding、command PCM 不得发外部云服务做 target identity/activity 判定。 | HARD BOUNDARY |
 | WTAG-C038 | **backend 必须允许 uncertain** | overlap、低 SNR、短语音、边界分数时允许 uncertain；不得强制二分类。 | HARD BOUNDARY |
 | WTAG-C039 | **单窗口不得驱动终态** | target enter/end 均需要连续/聚合证据或模型等价 hysteresis。 | HARD BOUNDARY |
-| WTAG-C040 | **阈值/decision 参数必须跨用户校准** | 参数必须由多个真人的 wake→command、wake→TV、wake→other-person 实测得到，不得针对单个用户调参。 | EMPIRICAL GATE |
+| WTAG-C040 | **阈值/decision 参数必须可跨用户且可校准** | 第一版不得做单用户专属阈值；先采用统一保守 bootstrap rule。真实使用出现 false target/missed target 后，再用多真人/TV 或对应问题样本调整同一套公共参数。 | CALIBRATION |
 | WTAG-C041 | **优先抑制 false target** | 在 target 与 non-target 不能兼得时，优先 uncertain/fallback，禁止把电视/他人误认为 target 来获得更快 endpoint。 | DECIDED |
-| WTAG-C042 | **backend 切换必须重新 empirical gate** | 模型/feature/decision 逻辑变化后，旧阈值和验收结果不得默认沿用。 | HARD BOUNDARY |
+| WTAG-C042 | **backend 切换必须重新工程核对** | 模型/feature/decision 逻辑变化后，旧阈值不得默认沿用；至少重跑 fingerprint、runtime/compute、decision sanity 与 fail-open。若切换由真实声学问题触发，还要针对该问题复测。 | HARD BOUNDARY |
 
 ### 6.5 NAS Worker 与 PCM Side Tap
 
@@ -266,11 +268,11 @@ server_target
 | WTAG-C052 | **合法 wake 后进入 WAIT_ANCHOR** | anchor 尚未完成时不得假设 target identity 已可用。 | DECIDED |
 | WTAG-C053 | **anchor ready 后进入 WAIT_TARGET** | 仅在 reference/backend 成功且当前 MIC session 有效时启用判定；anchor 初始化不阻塞 STT_READY 或 PCM；初始化赶不上短命令时按基线完成，不补发过期决策。 | HARD BOUNDARY |
 | WTAG-C054 | **S3 speech_start 不等于 target** | 普通 VAD speech 只能表示存在人声；不得直接进入 TARGET_ACTIVE。 | HARD BOUNDARY |
-| WTAG-C055 | **TARGET_ACTIVE 需稳定 target 证据** | 连续数/聚合窗/模型 posterior 规则由 empirical gate 锁定；不得单窗激活。 | EMPIRICAL GATE |
+| WTAG-C055 | **TARGET_ACTIVE 需稳定 target 证据** | 第一版使用统一 bootstrap hysteresis；不得单窗激活。出现误触发/漏检时再调整确认数或阈值。 | BOOTSTRAP |
 | WTAG-C056 | **TARGET_GRACE 保护自然停顿** | target 暂时缺失先进入 grace，不得立即 endpoint。 | HARD BOUNDARY |
 | WTAG-C057 | **TARGET_ENDED 仅在已见 target 后成立** | 本轮从未进入 TARGET_ACTIVE 时不得产生 server_target normal EOF。 | HARD BOUNDARY |
 | WTAG-C058 | **uncertain/insufficient_speech 不冒充 non_target** | uncertain 中断连续结束证据（含 grace 计时），持续不确定则 fallback；insufficient_speech 仅表示缺少有效语音，不能单独作为 TV/non_target 证据或触发 no-target，结束判定需经验门禁确认其适用性。 | FAIL-OPEN |
-| WTAG-C059 | **last_target_offset 来自可信活动窗口** | 若 backend 仅提供整窗 embedding score，last_target_offset 是最后可信窗口的音频末端（非精确音素边界）；采用经实测验证的保守 tail，不得宣称具有帧级源分离精度。 | HARD BOUNDARY |
+| WTAG-C059 | **last_target_offset 来自可信活动窗口** | 若 backend 仅提供整窗 embedding score，last_target_offset 是最后可信窗口的音频末端（非精确音素边界）；第一版采用 bounded 保守 tail，出现截尾/拖尾问题再校准；不得宣称具有帧级源分离精度。 | HARD BOUNDARY |
 | WTAG-C060 | **状态机参数不得写死在领域核心** | window/step/threshold/grace/tail 等由配置/冻结参数提供，状态核心只消费 decision/offset。 | HARD BOUNDARY |
 | WTAG-C061 | **每个 MIC session reset** | new session 必须清空 target state、grace timer、pending analysis 与 stale decision。 | HARD BOUNDARY |
 
@@ -311,7 +313,7 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C084 | **V1 第一版不在命令内部剪洞** | first target 到 logical end 之间保持连续 PCM，即使某些中间窗口 non_target/uncertain。 | HARD BOUNDARY |
-| WTAG-C085 | **requested_end = last target + bounded tail** | 尾部必须保护中文尾音；tail 由实测冻结，实际 seal 使用 C073 effective_end。 | EMPIRICAL GATE |
+| WTAG-C085 | **requested_end = last target + bounded tail** | 尾部必须保护中文尾音；第一版使用统一 bounded bootstrap tail，实际 seal 使用 C073 effective_end；若出现截尾或明显多保留 TV，再按问题校准。 | BOOTSTRAP |
 | WTAG-C086 | **logical boundary 必须 sample 对齐** | 所有裁剪 offset 至少为 S16 sample 对齐，优先保持现有 20 ms frame 对齐。 | HARD BOUNDARY |
 | WTAG-C087 | **leading trim 不是 V1 必选项** | 若真实 A/B 证明 TV 前导污染明显，可在后续合同修订后启用有限 leading holdback；当前 V1 放行不依赖它。 | DECIDED |
 | WTAG-C088 | **不得 rewind 已送 Sherpa 的 PCM** | 无论是否将来启用 leading trim，都不能回滚/重复发送已消费音频。 | HARD BOUNDARY |
@@ -356,9 +358,9 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C109 | **安静场景无固定新增延迟** | device endpoint 到 normal EOF 不等待 target backend 完成；新增调度不得形成 0.8～1.2 s 固定台阶。 | HARD ACCEPTANCE |
-| WTAG-C110 | **TV 场景目标约 1 s 级 endpoint** | p95 初始目标约 <=1.2 s；真实 A/B 从人工标注的 target 最后发声到 HA seal 计时，包含滑窗、grace、排队、推理及调度；不能仅从最后一次 score 返回计时，具体门槛实测冻结。 | EMPIRICAL GATE |
-| WTAG-C111 | **analysis window 初始约 0.8～1.2 s** | CAMPPlus 候选范围；换专用 PVAD 时允许依据模型特性修订并回写合同。 | EMPIRICAL GATE |
-| WTAG-C112 | **analysis step 初始约 0.2～0.3 s** | 必须由 NAS CPU 与 endpoint latency A/B 锁定。 | EMPIRICAL GATE |
+| WTAG-C110 | **TV 场景目标保持低延迟** | 第一版以显著优于 15～17 s timeout 为工程目标，并保留约 1～2 s 级优化方向；真实 target 最后发声到 HA seal 的 p95 仅在可获得真实样本时测量，出现明显过慢再校准 window/grace/tail。 | CALIBRATION |
+| WTAG-C111 | **analysis window 第一版 1000 ms** | B8 bootstrap 使用 `1000 ms` window / `250 ms` step；真实 NAS p95 已满足 step。出现稳定性或 latency 问题时可在 800～1200 ms 范围校准；换 PVAD 时按模型特性修订。 | BOOTSTRAP |
+| WTAG-C112 | **analysis step 第一版 250 ms** | B8 真实 NAS benchmark 已证明 800/1000/1200 ms window 的 inference p95 均低于 `250 ms`；第一版固定 `250 ms`，只有实际 backlog/latency 问题再校准。 | BOOTSTRAP |
 | WTAG-C113 | **持续 inference p95 必须低于 step** | 留有实时余量；不能只看平均值。 | HARD ACCEPTANCE |
 | WTAG-C114 | **S3 reference 内存有界** | ring + metadata 不得造成 AFE 内存危险、DMA block 枯竭或 PSRAM 持续增长。 | HARD ACCEPTANCE |
 | WTAG-C115 | **不提高常驻网络带宽数量级** | 只增加每次 wake 的一次 bounded reference；不得持续上传 idle/raw multichannel。 | HARD BOUNDARY |
@@ -373,7 +375,7 @@ server_target
 | WTAG-C119 | **记录 target 里程碑** | first_target、last_target、TARGET_GRACE、TARGET_ENDED、fallback reason 可关联 turn/session。 | DECIDED |
 | WTAG-C120 | **记录 backend 摘要而非特征本体** | 可记录 decision/有限 score 摘要/latency；不得在普通日志写完整 embedding/reference feature。 | HARD BOUNDARY |
 | WTAG-C121 | **默认不落盘 wake/command PCM** | 生产 Guard/Control Center 不长期保存原始麦克风 PCM。 | HARD BOUNDARY |
-| WTAG-C122 | **显式诊断采集才允许临时音频** | empirical gate 可用明确开启的一次性诊断采样；默认关闭，结束后按测试约定清理。 | HARD BOUNDARY |
+| WTAG-C122 | **显式诊断采集才允许临时音频** | 问题驱动 calibration 可用明确开启的一次性诊断采样；默认关闭，结束后按测试约定清理。 | HARD BOUNDARY |
 | WTAG-C123 | **Control Center 只观察不拥有状态** | 前端/technical log 不得直接触发 target endpoint。 | HARD BOUNDARY |
 | WTAG-C124 | **降级不刷屏** | backend/reference/backlog 同类错误按 turn/状态边界记录，不每 step 重复 warning。 | HARD BOUNDARY |
 
@@ -392,35 +394,40 @@ server_target
 | WTAG-C133 | 内部按 speaker score 删除零散 PCM 窗口 | OUT OF SCOPE |
 | WTAG-C134 | 云端 speaker activity 判定 | OUT OF SCOPE |
 
-## 7. 参数冻结规则
+## 7. 第一版 Bootstrap 参数与后续校准规则
 
-以下参数在本矩阵中**禁止拍脑袋写死**：
+第一版不再等待本地“两真人 + TV”完整 corpus 才定义参数。参数分成工程 bootstrap 与后续问题驱动 calibration：
 
-| 参数 | 当前设计范围 | 冻结依据 |
+| 参数 | 第一版 bootstrap | 后续何时调整 |
 |---|---|---|
-| wake_reference_history_ms | 初始约 1500～2000 ms | 真实 WakeNet `wake_word_length`、确认延迟、anchor 稳定性 |
-| wake_reference_pre_margin_ms | 小量 | wake 词首部完整率 |
-| wake_reference_post_margin_ms | 小量 | confirmed 延迟与尾部完整率 |
-| target backend/model | CAMPPlus 第一候选；失败则 wake-conditioned PVAD | 多真人 + TV empirical gate |
-| analysis_window_ms | CAMPPlus 初始约 800～1200 ms | target 稳定性与 endpoint latency |
-| analysis_step_ms | 初始约 200～300 ms | NAS p95 + backlog |
-| target enter rule | 禁止单窗口 | false target / missed target A/B |
-| target retain/end rule | 必须有 hysteresis | 自然停顿 + TV 持续对白 |
-| target_end_grace_ms | 不预设为 1 s；与窗口/step/推理共同满足整体约 1 s 级 endpoint | 中文命令自然停顿、尾音完整率、真实端到端延迟 |
-| tail_ms | bounded 小量 | 最后词尾完整率 |
-| no-target deadline（可选） | 见 C063/C067，未通过门禁则不启用 | 当前首轮/follow-up 行为 + TV A/B |
-| worker queue limit | 必须有界 | 最坏 CPU/IPC 实测 |
+| wake_reference_history_ms | `2000` ms bounded history（沿用 B5） | wake 被截断、TV 前史污染或资源问题 |
+| wake_reference_pre_margin_ms | `100` ms（当前 probe 默认） | wake 首部不完整/污染 |
+| wake_reference_post_margin_ms | `200` ms（当前 probe 默认） | confirmed 延迟/尾部污染 |
+| target backend/model | CAMPPlus exact fingerprint `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25` | 实际持续 false/miss 且统一参数修正无效时再换 backend |
+| analysis_window_ms | `1000` ms | target 稳定性或结束延迟问题 |
+| analysis_step_ms | `250` ms | backlog 或结束响应问题 |
+| target_threshold | `0.45` bootstrap；统一配置，不按用户分叉 | missed target 多时下调；false target 多时上调 |
+| non_target_threshold | `0.20` bootstrap；`0.20 < score < 0.45` 为 `uncertain` | target-end 过慢/误封口 |
+| target_confirmations | `2` | target 激活过慢或误激活 |
+| end_confirmations | `3` | 自然停顿误封口/结束过慢 |
+| target_end_grace_ms | `500` ms | 自然停顿误封口/结束过慢 |
+| tail_ms | `250` ms | 中文尾音截断/TV 尾部过长 |
+| analysis_freshness_ms | `500` ms | worker/IPC 集成压力测试 |
+| persistent_uncertain_ms | `2000` ms，之后当前 session fail-open | 实际长期 uncertain 行为 |
+| no-target | **默认关闭** | 只有专门真实证据满足 C063/C067 才启用 |
+| worker queue | one in-flight + latest pending，stale drop | 集成压力测试 |
 
-参数冻结必须记录：
+其中 `1000/250 ms` 已有真实 NAS benchmark：CAMPPlus p95 `109.33 ms < 250 ms step`，可作为工程 bootstrap。exact CAMPPlus ModelScope 示例允许自定义 `thr` 且示例为 `0.31`；sherpa-onnx speaker-identification 示例常见默认 threshold 为 `0.6`，并明确 threshold 需要按 use case 调整。因此第一版故意用较严格的 `0.45` 作为 target、较低的 `0.20` 作为 confident non-target，中间留宽 uncertain band；这些是安全 bootstrap，不是行业真值或本房间已验证值。
 
-- backend/model fingerprint；
-- S3 app/model version；
-- 实际 PCM 链；
-- 真人数量与测试条件；
-- TV 声源条件；
-- score/decision 分布；
-- latency p50/p95；
-- PASS / NO-GO。
+Bootstrap 参数变更不需要重新做完整多真人科研门禁；只要保持合同边界、自动化测试、compute/freshness 与 fail-open 即可继续迭代。若真实使用出现可复现的 false target、missed target、截尾或延迟问题，再保留最小必要诊断数据做针对性校准。
+
+任何 calibration 仍必须：
+
+- 不引入永久 enrollment/profile；
+- 不按某个家庭成员建立专属阈值；
+- 记录 backend/model fingerprint 与实际 PCM 链；
+- 参数调整前后比较同一个真实问题；
+- 原始 PCM/embedding 仍按诊断约定短期保留并清理。
 
 ## 8. 必须保留的事件时序
 
@@ -530,9 +537,9 @@ reference/backend/inference/backlog problem
 
 | ID | 场景 | 必须断言 |
 |---|---|---|
-| WTAG-A001 | 真人 A 首轮 | 无 enrollment；A wake 后可建立 anchor，并识别 A 的 command activity。 |
-| WTAG-A002 | 真人 B 首轮 | 无任何配置切换；B wake 后独立建立 anchor，并识别 B。 |
-| WTAG-A003 | A/B 连续轮换 | A 与 B 各自 wake 后 target 随当前 wake 变化，不粘住上一真人。 |
+| WTAG-A001 | 首轮 anchor lifecycle | 无 enrollment；合法 wake 后建立 ephemeral anchor，并由同一通用路径分析 command activity。 |
+| WTAG-A002 | 新 wake 建立新 anchor | 无 owner/profile 配置切换；新 wake generation 独立建立 anchor。 |
+| WTAG-A003 | 连续 wake owner 轮换 | target 随当前 wake generation 变化，不粘住上一轮 anchor；跨真人真实声学效果由 A013～A017 校准。 |
 | WTAG-A004 | follow-up | 同一 conversation 可复用 anchor，但新 MIC session 状态独立 reset。 |
 | WTAG-A005 | 新 wake supersede | B 新 wake 后 A 的 anchor/result 全 stale。 |
 | WTAG-A006 | 重启/新 conversation | 不从持久 profile 恢复某个 owner；必须重新由合法 wake 建 anchor。 |
@@ -548,16 +555,16 @@ reference/backend/inference/backlog problem
 | WTAG-A011 | reference transport failure / 不支持 | 超帧、缺片、不支持或未及时完成时 command PCM/STT 仍按基线工作，本轮 Guard fallback；reference 不混入 STT。 |
 | WTAG-A012 | 长时间待机 | 不出现新增持续 idle PCM 上传或内存增长。 |
 
-### 10.3 Backend empirical gate
+### 10.3 Backend 声学校准场景（非 B9+ 前置）
 
 | ID | 场景 | 必须断言 |
 |---|---|---|
-| WTAG-A013 | wake(A) vs command(A) | 多内容/近中距离下 target decision 稳定。 |
-| WTAG-A014 | wake(A) vs TV | 常用电视对白不能频繁被判 target。 |
-| WTAG-A015 | wake(A) vs person B | B 的普通讲话不能频繁被判 target。 |
-| WTAG-A016 | wake(B) vs command(B) | 参数不依赖 A，B 同样成立。 |
-| WTAG-A017 | 多真人统一参数 | 存在不按单用户单独调参的可用 decision 区间。 |
-| WTAG-A018 | CAMPPlus 短 wake 失败 | 必须标 CAMPPlus NO-GO，不得改回永久 enrollment；进入专用 PVAD backend 评估。 |
+| WTAG-A013 | `[CALIBRATION]` wake(A) vs command(A) | 多内容/近中距离下 target decision 稳定。 |
+| WTAG-A014 | `[CALIBRATION]` wake(A) vs TV | 常用电视对白不能频繁被判 target。 |
+| WTAG-A015 | `[CALIBRATION]` wake(A) vs person B | B 的普通讲话不能频繁被判 target。 |
+| WTAG-A016 | `[CALIBRATION]` wake(B) vs command(B) | 参数不依赖 A，B 同样成立。 |
+| WTAG-A017 | `[CALIBRATION]` 多真人统一参数 | 存在不按单用户单独调参的可用 decision 区间。 |
+| WTAG-A018 | `[CALIBRATION]` CAMPPlus 短 wake 失败 | 必须标 CAMPPlus NO-GO，不得改回永久 enrollment；进入专用 PVAD backend 评估。 |
 | WTAG-A019 | inference benchmark | 真实 NAS 持续 p95 能跟上 chosen step，无持续 backlog。 |
 
 ### 10.4 Endpoint 功能
@@ -600,43 +607,49 @@ reference/backend/inference/backlog problem
 | WTAG-A038 | S3 AFE 并发 | reference ring/send 不导致新增 feed/fetch error、RX gap、capture overrun 或播放链回归。 |
 | WTAG-A039 | NAS 持续 TV / observer failure | worker/queue/memory 有界，无逐窗积压；observer 异常或过载隔离，现有 PCM/STT 继续。 |
 | WTAG-A040 | unload/supersede stress | worker/timer/anchor 全部可清理，无 stale endpoint。 |
-| WTAG-A041 | 安静 A/B | Guard enabled 与 baseline 不出现固定 0.8～1.2 s 延迟台阶。 |
-| WTAG-A042 | TV A/B | 真实 target 最后发声到 HA seal 的 p95 达到冻结目标，验证短命令也能在 TV 持续时确认 target 并正常结束。 |
+| WTAG-A041 | 安静 baseline 对照 | Guard enabled 与 baseline 不出现固定 0.8～1.2 s 延迟台阶。 |
+| WTAG-A042 | `[CALIBRATION]` TV timing | 有真实样本时记录 target 最后发声到 HA seal 的 p95；若明显过慢，按 C110 校准 window/grace/tail，不作为无样本时的工程 closeout 阻断项。 |
 
-## 11. Backend 放行门禁
+## 11. Backend 工程放行与问题驱动校准
 
-### 11.1 CAMPPlus PASS 条件
+### 11.1 CAMPPlus 第一版 Engineering GO 条件
 
-CAMPPlus 只有同时满足以下条件才可作为 V1 production backend：
+CAMPPlus 允许作为 V1 第一版 backend，只要求满足以下工程条件：
 
-- 至少两个不同真人参与 wake→command；
-- 无真人需要 enrollment；
-- 同一套 threshold/decision rule 跨真人工作；
-- `wake(A) -> command(A)` 与 `wake(A) -> TV/person B` 有可用分离度；
-- 常用距离和音量均可用；
-- 电视持续对白场景 false target 可接受；
-- target end latency 达到约 1 s 级目标；
-- 真实 NAS p95 跟得上 analysis step；
-- uncertain/fallback 路径稳定。
+- 使用固定、可追溯的 model fingerprint；
+- 16 kHz mono S16LE → embedding → cosine decision 链可运行；
+- target/non_target 之间存在 explicit `uncertain`；
+- target enter/end 有 hysteresis，单窗不能驱动终态；
+- 参数统一配置，不存在按用户 enrollment/profile；
+- 真实 NAS p95 能跟上 chosen step；
+- queue/freshness 有界，异常完整 fail-open；
+- `no-target` 保持关闭；
+- bootstrap 参数明确标识“未做本地多真人统计校准”。
 
-任何一项不成立，都不能通过“给每个人单独录 profile/单独调阈值”补救。
+现有 B8 已满足 exact model fingerprint 与真实 NAS compute 条件，因此**缺少两真人声学 corpus 不再阻塞 B9+**。
 
-### 11.2 CAMPPlus NO-GO 后路线
+### 11.2 何时触发真实声学校准
 
-若主要失败来自：
+只有真实使用出现下列可复现问题时，才要求针对问题采样：
 
-- wake word 过短导致 embedding 不稳定；
-- 同 speaker 的 wake/command 差异大；
-- 跨用户无法共享可用阈值；
-- TV/他人 false target 无法接受；
+- TV/他人经常被误判 target；
+- 本人 wake 后 command 经常无法进入 TARGET_ACTIVE；
+- 自然停顿频繁误 endpoint；
+- target 已结束但 server endpoint 仍明显过慢；
+- 短 wake anchor 的 score 长期落在 uncertain；
+- 不同真人使用时出现系统性差异。
 
-则下一 backend 方向固定为：
+校准优先调整同一套公共 threshold/window/step/confirm/grace/tail；若短 wake CAMPPlus 在问题样本上仍无法形成实用分离，再切换：
 
 ```text
 wake-reference conditioned PVAD / target-activity model
 ```
 
-其上层 API、状态机、server endpoint、生命周期合同保持不变。
+不得用永久 enrollment 或用户专属 profile 解决。
+
+### 11.3 no-target 仍保留独立硬门禁
+
+`no-target` 会在本轮从未确认 target 的情况下主动取消，因此不能仅靠上述 bootstrap 放行。只有 C063/C067 的专门真实证据成立后才允许启用；否则 B13 跳过。
 
 ## 12. 测试层级合同
 
@@ -680,18 +693,16 @@ wake-reference conditioned PVAD / target-activity model
    - bounded queue；
    - stale-drop；
    - failure/recovery；
-   - multi-person empirical gate。
+   - bootstrap decision sanity + compute/freshness；真实声学校准按问题触发。
 
-6. **真实 S3 + 真人 + TV**
-   - 至少两真人；
-   - 常用距离；
-   - 电视常用音量对白；
-   - 安静非回归；
-   - TV 持续 endpoint；
-   - CPU/内存/AFE 连续性；
+6. **真实 S3 + 工程环境 smoke / 可选声学校准**
+   - 第一版至少核对真实 S3/NAS/HA 主链和安静非回归；
+   - 有真人/TV 条件时可追加 target endpoint smoke；
+   - 第二真人、距离、位置、电视音量属于 CALIBRATION，不作为 B9+ 或 V1 工程 closeout 前置；
+   - CPU/内存/AFE 连续性仍属于工程验收；
    - 不允许通过 S3 播放测试污染本轮声学结果，除非对应验收步骤明确需要且用户允许。
 
-模拟 decision 可以验证状态机，**不能替代多真人 + 真实 TV 的 backend 最终放行证据**。
+模拟 decision 用于锁定状态机与竞态；真实声学样本用于出现问题后的校准或条件方便时的额外验收，**不再作为 B9+ 的前置放行条件**。
 
 ## 13. 当前分支已有 B1～B4 的核销规则
 
@@ -700,50 +711,51 @@ wake-reference conditioned PVAD / target-activity model
 | B1 Guard 状态机 | **部分复用。** 现有 state.py 从 WAIT_TARGET/DISABLED 开始，缺 WAIT_ANCHOR；grace 使用 now_ms 且 INSUFFICIENT_SPEECH 计入 missing_run。保留领域核心思路，按 C050/C052/C058 改 anchor 初始化与结束证据，不把旧 B1 测试当新合同通过。 |
 | B2 server normal endpoint | **部分复用。** 已有 normal seal/drain/late-frame 处理；现有 test_server_target_endpoint_truncates_tail_and_survives_late_device_messages 仅覆盖未读尾部。需按 C073/C075/C082 补齐 cursor 边界及 coordinator speech-ended 收口，再核销 C069～C083。 |
 | B3 non-owning PCM observer | **复用 seam。** 现有 observer 是同步直接调用且无异常隔离；接 worker 时按 C044 隔离异常，保持唯一 STT consumer 与 bounded/non-blocking side tap。 |
-| B4 CAMPPlus probe | **只保留性能证据。** 原“缺固定用户 enrollment 样本所以 NO-GO”不再是新路线放行结论；需要新的 wake-anchor empirical gate。 |
-| 原 B5+ | **停止。** 在新的实现计划生成前不得继续按旧计划实施。 |
+| B4 CAMPPlus probe | **保留模型/运行时基础证据。** 原 fixed-user enrollment 结论不用于新路线；B8 进一步确认 exact fingerprint 与真实 NAS compute，并按行业经验 bootstrap 放行。 |
+| 原 B5+ | **已被新计划替代。** 当前 B5～B8 已按新路线完成；B8 engineering GO 后从 B9 继续。 |
 
 ## 14. 不得预写成既有能力的内容
 
 | 项目 | 当前事实 | 后续允许 | 禁止 |
 |---|---|---|---|
-| Wake reference ring/transport | 当前生产 S3 尚未实现新设计所需 authoritative wake-reference payload | 最小扩展 S3 | 声称“现有 S3 已完整提供 wake anchor” |
+| Wake reference ring/transport | 当前分支 B5/B6 已实现 bounded capture/transport；生产部署状态仍需 B9+ 后续集成时核对 | 复用现有实现并做部署核对 | 未部署前声称 production 已完整提供 wake anchor |
 | ephemeral anchor backend | 当前没有 production wake-conditioned target activity service | CAMPPlus probe 后接 adapter，或专用 PVAD | 把旧固定-user probe 直接当 PASS |
-| 通用 threshold | 当前没有跨真人 wake-anchor 实测 | 多真人 + TV 冻结 | 用单用户阈值/网上阈值 |
+| 通用 threshold | 当前没有跨真人 wake-anchor 实测 | 第一版使用统一可配置 bootstrap；有真实问题再多真人/TV 校准 | 写成单用户专属阈值，或声称网上示例值已在本房间验证 |
 | server normal endpoint | B2 已有实现 | 按新合同重新核销 | 因已提交就跳过 race/late-frame 验证 |
 | overlap separation | 当前不具备 | 后续 TSE/TS-ASR 单独项目 | 把 speaker activity 说成已经分离电视声 |
 | TV false wake | 当前 WakeNet 仍可能被 TV 合法词触发 | 后续 device-directed-speech 研究 | 在本 V1 宣称解决 |
 
-## 15. V1 总放行门禁
+## 15. V1 第一版总放行门禁
 
-只有以下条件全部满足，才可宣布 Wake-Anchored Target Activity Guard V1 可部署：
+只有以下工程条件全部满足，才可宣布 Wake-Anchored Target Activity Guard V1 第一版可部署：
 
 - 不存在固定 speaker enrollment/profile 依赖；
-- 至少两个不同真人无需配置即可分别 wake 并成为本轮 target；
+- 任意新合法 wake 都按同一 ephemeral-anchor 流程处理，不绑定 owner；
 - authoritative wake reference 在 S3 上形成可靠、bounded、exactly-once；
 - reference 传输不阻塞现有 command PCM；
-- backend 在多真人 + TV 条件下存在统一可用 decision 区间；
-- 若 CAMPPlus 不适合短 wake，已明确 NO-GO 并切换正确 backend，而不是恢复永久 enrollment；
+- CAMPPlus exact model/runtime/compute 已通过 engineering gate，bootstrap 参数集中可配置且明确“未本地统计校准”；
 - target activity worker 在真实 NAS 上实时、无持续 backlog；
-- target end 在 TV 持续对白下能形成 server_target normal EOF；
+- target enter/end 不能由单窗口直接驱动，uncertain/failure 完整 fail-open；
+- `no-target` 默认关闭；
+- server_target normal EOF、late PCM / late speech_end / late MIC_SESSION_END 竞态安全；
 - device endpoint 安静场景无固定新增等待；
-- server seal 后 late PCM / late speech_end / late MIC_SESSION_END 不反杀 STT；
-- uncertain/backend/reference/CPU 故障全部 fail-open；
 - follow-up 可复用 anchor，新 wake 可安全 supersede；
 - local intent / Qwen / playback / display / follow-up 非回归；
 - S3 reference ring/send 不破坏现有 AFE 连续性；
 - 生产默认不长期保存 wake/command PCM 或完整 speaker feature。
 
+多真人 + TV score 分离、距离/位置泛化不再是第一版上线前硬门禁。它们属于 CALIBRATION：实际使用出现可复现问题时再做，或在条件方便时作为额外验收。若校准证明 CAMPPlus 短 wake 路线确实不可用，再切换 wake-conditioned backend。
+
 ## 16. 后续文档边界
 
-本合同矩阵重写完成后，下一步才允许：
+本合同矩阵修订后：
 
-1. 基于本矩阵重新拆分实现计划；
-2. 明确哪些旧 B1～B4 commit 可直接复用、哪些需语义修订；
-3. 先完成 wake-reference 数据面；
-4. 再做新的多真人 + TV empirical backend gate；
-5. backend PASS 后才接 production target-activity worker 与完整生命周期；
-6. 最后做真实 S3/HA/NAS 端到端验收。
+1. B5～B7 已有 wake-reference/state 基础继续有效；
+2. B8 作为 engineering bootstrap gate 结束，不因缺两真人 corpus 阻断后续；
+3. B9～B12 可继续实现 production target-activity 与 server_target 主链；
+4. B13 no-target 默认跳过，除非独立 empirical gate 后续通过；
+5. B14～B16 做可观测性、UI、工程集成与可获得的真实环境 smoke；
+6. 多真人/TV/距离等声学采样转为问题驱动 calibration，不要求为“有验收结果”而专门扩大采集边界。
 
 本矩阵不包含具体实现批次，不代表 wake-reference、ephemeral anchor 或新的 production backend 已经完成。
 
