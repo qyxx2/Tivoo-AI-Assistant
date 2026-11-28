@@ -531,6 +531,8 @@
 
 **执行条件：** 当前 B8 bootstrap 明确 `no_target_enabled=false`，因此本批默认 **SKIPPED**。未来只有专门真实 no-target 校准把它改为 true，并给出统一 confident-non-target rule 与 target-wait deadline，才允许重新开启本批。
 
+**2026-11-28 执行记录：SKIPPED（gate closed）。** 已复核当前 B8 engineering gate、合同矩阵与 production wiring：`no-target` 仍未启用，HA 未绑定 `on_no_target` callback，也没有满足 C063/C067 所要求的独立真实 no-target 校准证据。本次不修改 runtime/assist/tests，不连接 NAS、不刷写 S3；以下实现步骤保留未勾选，作为未来 empirical gate 真正通过后的重入计划。
+
 **目标：** 只解决“用户完成 wake 后没有说 command，但 TV/他人 speech_start 把现有输入拖到 15～17 s”的场景。no-target 是 controlled cancel，不是 normal EOF。
 
 **Files:**
