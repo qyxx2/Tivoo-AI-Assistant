@@ -1,518 +1,781 @@
-# Target Speaker Guard V1 Implementation Plan
+# Wake-Anchored Target Activity Guard V1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 >
-> **Execution rule:** 本计划按 **Batch 1 → Batch 14** 顺序执行；Batch 13 为条件任务。每个 Batch 必须在一个独立上下文中完成“读取合同 → 实现/实测 → 聚焦测试 → 必要回归 → diff 复核 → 单独提交”，然后停止；**不得在同一上下文顺手进入下一 Batch**。
+> **Execution rule:** B1～B4 是本分支已经提交的历史批次；从 B5 起按顺序执行。每个 Batch 必须在一个独立上下文中完成“读取设计/合同 → 读取 owning code → RED → 最小实现 → 聚焦测试 → 必要回归 → diff 复核 → 单独提交”，然后停止，不得顺手进入下一 Batch。
 >
-> **Empirical gates:** Batch 4 未找到可实时运行且能把目标用户与真实电视对白拉开可用分离区间的 backend 时，停止后续生产实现。Batch 12 只有在真实 A/B 证明首部电视对白明显污染 STT 时才进入 Batch 13，否则直接跳到 Batch 14。
+> **Hard empirical gate:** 新路线的生产门禁移动到 **B8**。B8 必须使用真实 S3 SR-AFE wake reference、至少两名不同真人和真实电视对白证明统一的 wake-anchor 判定区间。CAMPPlus 若只通过 CPU 预算而不能通过短 wake-anchor 泛化门禁，B9+ 停止；不得回退到 enrollment/profile。后续若选择 wake-conditioned PVAD，先补充同一 B8 门禁并通过后才恢复 B9+。
+>
+> **Conditional task:** B13（no-target）只有 B8 明确证明该终态可靠并冻结 target-wait 预算时执行；否则整批跳过。leading trim 不在本计划内自动实现，真实 A/B 若证明需要，必须先修订合同再另建 follow-up 计划。
 
-**Goal:** 在不修改 ESP32-S3 固件和现有 SR AFE / AEC / WakeNet / VAD 链的前提下，在 HA/NAS 侧增加 Target Speaker Guard，使持续电视/他人人声存在时能识别目标用户是否出现以及何时结束，并通过合法 server normal EOF 提前结束本轮输入，同时保持安静环境原 device endpoint 路径无固定新增延迟。
+**Goal:** 基于本轮合法 WakeNet wake 自动建立临时 WakeAnchor，在不改变现有 SR AFE 主图、不引入永久声纹注册的前提下，持续判断“刚刚唤醒设备的人”是否仍在讲话；电视/他人人声持续时由 server_target normal EOF 及时结束输入，安静场景继续由现有 device endpoint 零固定等待地完成。
 
-**Architecture:** 当前 `AudioSessionManager` 继续拥有 local PCM history、唯一 STT consumer、STT_READY 和正常 drain 语义；Target Speaker Guard 只能通过非拥有型 PCM observer 旁路观察。纯状态机消费 speaker decisions，独立 backend/worker 做本地 speaker verification，server target endpoint 只扩展 logical end/normal EOF，不替换 Sherpa，不修改后半 local-first → Qwen 路由。no-target 是受控无命令终态，不伪装为 transcript 或 STT 成功。
+**Architecture:** ESP32-S3 继续由唯一 ESP-SR SR/HIGH_PERF/MMNR AFE 输出 16 kHz mono enhanced PCM；新增独立、短小、PSRAM 优先的 wake-reference ring，只在 authoritative local wake 后通过 TVIO 有界低优先级分片发送一次。HA 继续让 `AudioSessionManager` 和 Sherpa Device Endpoint 拥有唯一 STT consumer；Guard 仅通过 B3 non-owning PCM observer 形成窗口，并通过同一 NAS Sherpa/Wyoming 服务的独立 target-activity 会话做重推理。WakeAnchor 只活在当前 conversation；follow-up 复用 anchor 但每轮重新确认 target，新合法 wake 立即 supersede 旧 anchor。
 
-**Tech Stack:** Home Assistant 2026.11 custom integration、Python/asyncio、现有 16 kHz mono S16LE local ingress、现有 Sherpa ONNX Paraformer Device Endpoint、NAS 本地 speaker verification backend（由 Batch 4 实测选择）、pytest-homeassistant、现有 Tivoo Control Center。
+**Tech Stack:** ESP-IDF 6.1、ESP-SR 2.6.1、TVIO v1、Home Assistant 2026.11 custom integration、Python/asyncio、Wyoming 1.10.2、sherpa-onnx 2.0.1、CAMPPlus 第一候选、pytest/ESP32 host tests、现有 Tivoo Control Center。
 
 **Spec:**
 - `docs/superpowers/specs/2026-11-27-target-speaker-guard-v1-design.md`
 - `docs/superpowers/specs/2026-11-27-target-speaker-guard-v1-contract-matrix.md`
 
+**Dependency references:**
+- `docs/superpowers/specs/2026-11-18-p6-8-b0-3-audio-afe-design.md`
+- `docs/superpowers/specs/2026-11-18-p6-8-b0-4-ha-stt-prompt-design.md`
+- `docs/superpowers/specs/2026-11-18-p6-8-b0-5-lifecycle-display-design.md`
+- `docs/superpowers/specs/2026-11-25-p6-8-b8-8-stt-local-intent-qwen-text-contract-matrix.md`
+- `docs/superpowers/specs/2026-11-26-tivoo-control-center-contract-matrix.md`
+- `docs/superpowers/reports/2026-11-28-target-speaker-backend-probe.md`
+
 ## Global Constraints
 
-- 基线：`main@eb8b9de`；实现分支：`feature/target-speaker-guard-v1`。
-- ESP32-S3 固件、wire protocol、SR AFE、AEC、WakeNet、S3 VAD、播放调度零变更。
-- local STT consumer 仍是 STT_READY、正常 EOF、`input_drained` 的唯一 owner；Guard 不得建立第二个 local `audio_subscription()`。
-- 最终 ASR 仍是 `Sherpa ONNX Paraformer Device Endpoint`；Guard 不生成 transcript，不改 local-first → Qwen fallback。
-- speaker inference 不得在 HA event loop / transport RX 热路径同步执行；所有队列、worker、ring、timer 必须有界。
-- device endpoint 与 server_target 都是 normal EOF；timeout/cancel/no-target 不是 normal EOF。
-- server seal 必须先于 `MIC_CAPTURE_STOP`；stop 后 S3 的 `MIC_SESSION_END(reason=ha_stop)` 只能作为 sealed-session 迟到终态/ack，不能 abort/clear 已形成的正常 STT。
-- no-target deadline 从 command gate 起计：首轮 5 s、follow-up 6 s；non-target `speech_start` 不得取消或延长该 Guard deadline。
-- analysis window 初始允许 800–1200 ms、step 200–300 ms、target end grace 约 600–1000 ms；具体值只能由 Batch 4 的真实 S3 PCM 正/负样本冻结。
-- leading trim/holdback 不是 V1 server endpoint 的前置条件；仅 Batch 11 A/B 证明有必要时执行 Batch 12。
-- profile、speaker 特征、命令 PCM 均只在本地处理；普通日志不得写完整 profile/embedding，命令原始 PCM 默认不落盘。
-- 每 Batch 结束必须提交自己的改动；后续 Batch 只基于前一 Batch 已提交状态继续。
+- 当前实现分支：`feature/target-speaker-guard-v1`；新设计基线：`e8e5966`。B1～B4 已提交能力只能按新合同重新核销，不能因为已有 commit 就视为完成新语义。
+- 当前生产 S3 AFE 保持 **ESP-SR 2.6.1 / AFE_TYPE_SR / AFE_MODE_HIGH_PERF / MMNR / AEC+SE(BSS)+VADNet+WakeNet**；本功能不得切 FD、叠 NSNet、固定 `trigger_channel_id`、创建第二套 AFE/BSS。
+- Wake reference 只能来自 `afe_fetch_result_t.data`：16 kHz、mono、S16LE enhanced target-channel PCM。不得把 `raw_data` 或双麦 raw 作为 V1 主数据面。
+- `wake_word_length` 的单位已由锁定 ESP-SR header 确认为 samples；它只能辅助确定 wake 区间，不能把 “confirmed - wake_word_length” 当绝对精确起点。
+- 当前 `p68_afe_flow.c::detect()` 已拥有 authoritative wake 规则：单麦 DETECTED、多麦 DETECTED→CHANNEL_VERIFIED、prompt/rearm/latched/candidate 去重。WakeAnchor 只能挂在最终 `TIVOO_AFE_WAKE` 上，不能旁路复制 vendor 原始事件判断。
+- 当前 TVIO 全局单消息上限 16 KiB、MIC_PCM 上限 4 KiB；wake reference 不扩大这两个既有上限，不混入 `MIC_PCM`。新增 reference fragment 自身也限制为 <=4 KiB。
+- reference 发送不得一次把 48～64 KiB 全塞进现有 64 深度实时 FIFO；使用单槽/单分片的低优先级 background 发送，任何 command START/GATE/ACTIVITY/PCM 都优先。最坏只允许一个 reference fragment 等待发送。
+- local STT consumer 仍是 STT_READY、consumer cursor、normal EOF 和 `input_drained` 的唯一 owner；Guard 不得创建第二个 local `audio_subscription()`。
+- HA 容器当前没有 `sherpa_onnx`。重推理放在现有 NAS `sherpa_wyoming` 运行时；HA 只做有界窗口、网络请求和状态协调。
+- 生产 target-activity backend 复用现有 Sherpa/Wyoming **device STT service host/port** 建独立 Wyoming connection，不新增一套公网/HTTP 服务，不改变 Paraformer Device Endpoint 合同。
+- speaker model 是可选能力：模型缺失、校验失败、服务忙、推理异常、reference 缺失、结果过期都只能使当前 Guard FALLBACK；不得使现有 KWS/STT/TTS 服务启动失败。
+- WakeAnchor 只属于当前 conversation。无 profile_id、owner_id、enrollment store、持久 embedding；conversation terminal/unload/disconnect 后必须释放 reference、embedding、连接、队列和 timer。
+- follow-up 复用同一 anchor，但每个新 MIC session 都重新进入 WAIT_TARGET；新合法 wake 无条件替换旧 anchor，不要求新 speaker 与旧 anchor 相似。
+- command analysis offset 使用 HA local MIC ingress 的 **S16LE byte offset**；S3 wake reference 的 AFE sample index 是独立坐标，只用于 reference 元数据/诊断，禁止混用。
+- device/server_target 都是 normal EOF；timeout/cancel/no-target 不是 normal EOF。server seal 先成立，再 best-effort `MIC_CAPTURE_STOP`。
+- server requested_end 可以落在已接收 tail 之前，但不得 rewind Sherpa：`effective_end = max(current_delivered_cursor, min(requested_end, physical_tail))`。不为了保证尾部裁剪给安静命令增加固定 holdback。
+- `uncertain` 必须中断 target-end 的连续证据和 grace 进度；`insufficient_speech` 默认也不能冒充 `non_target`。持续不确定进入 FALLBACK。
+- no-target 是可选优化，不是 V1 放行条件；若 B8 未证明可靠，保持现有 device endpoint / timeout。
+- Guard 不修改 transcript、prompt、local intent、Qwen、TTS、display 或 follow-up owner。fallback 后只要现有 Sherpa 得到有效 transcript，仍按原 local-first → Qwen 路由。
+- 生产默认不落盘 wake/command PCM 和完整 embedding。B8/B16 的真实声学采集只能显式开启、短时、带标签，结束后按测试约定清理。
+- 每个 Batch 只提交本批 owning files；文档/测试/实现一起提交。若发现上一批合同缺陷，回到 owning Batch 修正，不在后续批次顺手跨层重构。
 
 ## File Structure
 
-新增文件职责建议固定为：
+从 B5 起新增/修改职责固定为：
 
-- `homeassistant/custom_components/tivoo/target_speaker/__init__.py`：公开类型和 runtime 出口。
-- `homeassistant/custom_components/tivoo/target_speaker/models.py`：GuardDecision、GuardState、SpeakerProfile、SpeakerAnalysis、配置/事件数据类。
-- `homeassistant/custom_components/tivoo/target_speaker/state.py`：纯 Target Speaker 状态机；不依赖 HA、模型或网络。
-- `homeassistant/custom_components/tivoo/target_speaker/backend.py`：稳定 backend protocol、所选本地 backend adapter、bounded worker。
-- `homeassistant/custom_components/tivoo/target_speaker/profile.py`：profile validation/persistence；不保存 enrollment 原始音频。
-- `homeassistant/custom_components/tivoo/target_speaker/runtime.py`：per-session owner、PCM window 调度、worker 结果、stale/fallback、endpoint/no-target callback。
-- `tests/homeassistant/custom_components/tivoo/test_target_speaker_*.py`：按职责拆开的纯单测/集成测试。
-
-现有文件只做最小接入：
-
-- `homeassistant/custom_components/tivoo/audio_session.py`
-- `homeassistant/custom_components/tivoo/assist_satellite.py`
-- `homeassistant/custom_components/tivoo/__init__.py`
-- `homeassistant/custom_components/tivoo/transport.py` 仅在真实需要时修改；优先让 manager 自己吸收 sealed-session late terminal。
-- `homeassistant/custom_components/tivoo/control_center/{models,observer,storage,websocket}.py` 只加必要观察字段/事件。
-- 必要时 `homeassistant/custom_components/tivoo/manifest.json`；不得提前加入未被 Batch 4 选中的模型依赖。
+- `esp32/firmware/main/wake_reference.c/.h`：独立 enhanced PCM ring、连续性、bounded snapshot；不做网络、不做 speaker inference。
+- `esp32/firmware/main/p68_afe_flow.c/.h`：只把 authoritative WAKE 所需 `wake_word_length` 元数据传给上层，不拥有 reference buffer。
+- `esp32/firmware/main/s3_afe.c/.h`：每个成功 fetch O(1) 喂 reference ring；AFE gap/reset 清 ring；暴露一次 snapshot seam。
+- `esp32/firmware/main/diagnostics.c/.h`：TVIO `WAKE_REFERENCE` 类型、capability、单槽低优先级 fragment 发送；不改变 command FIFO 语义。
+- `esp32/firmware/main/s3_local_turn.c/.h`：authoritative wake 后创建 UUID、绑定一次 reference、START 成功后驱动低优先级分片发送。
+- `homeassistant/custom_components/tivoo/diagnostics.py`：reference fragment 二进制 codec/上限。
+- `homeassistant/custom_components/tivoo/transport.py`：capability negotiation、reference fragment 路由；不把 reference 当 MIC_PCM。
+- `homeassistant/custom_components/tivoo/target_speaker/reference.py`：按 session UUID 有界组装完整 WakeReference。
+- `homeassistant/custom_components/tivoo/target_speaker/models.py`：WakeAnchor/decision/state/配置的纯数据模型；无持久 profile。
+- `homeassistant/custom_components/tivoo/target_speaker/state.py`：纯 WAIT_ANCHOR→WAIT_TARGET→ACTIVE→GRACE→ENDED/FALLBACK 状态机，按音频 offset 推进。
+- `services/sherpa_wyoming/providers/target_activity.py`：一次 Wyoming connection 内的 ephemeral anchor + command window inference。
+- `services/sherpa_wyoming/model_utils.py` / `models.py` / `run.py`：可选 target model 校验、独立 bounded executor、custom Wyoming events；主 STT/KWS/TTS 仍可独立启动。
+- `homeassistant/custom_components/tivoo/target_speaker/backend.py`：HA 侧 Wyoming target client；不加载 ONNX。
+- `homeassistant/custom_components/tivoo/target_speaker/runtime.py`：conversation anchor、per-session window scheduler、stale/fallback、endpoint callback owner。
+- `homeassistant/custom_components/tivoo/audio_session.py`：只负责 ingress、effective normal EOF 和 B3 side tap。
+- `homeassistant/custom_components/tivoo/assist_satellite.py`：把现有 local start/gate/activity/end/follow-up 生命周期转交 Guard，并消费 server-target/no-target callback；不转移 Qwen/TTS owner。
+- `homeassistant/custom_components/tivoo/control_center/*`：最后只记录/展示摘要，不成为 Guard owner。
 
 ## Review Focus
 
-1. **server seal 后 stop 回包反杀 STT**：Batch 2/8 必须测试 `MIC_SESSION_END(ha_stop)` 不触发 local abort/clear。
-2. **Guard 误占第二个 local consumer**：Batch 3/7 必须证明 Guard 只通过 non-owning observer 接 PCM，STT_READY/input_drained owner 未变化。
-3. **电视 speech_start 把 no-target 拖到 17 s**：Batch 9 必须测试 gate→target 5 s/6 s deadline 独立存在，non-target speech_start 不取消。
-4. **device/server endpoint 竞态与 stale callback**：Batch 2/7/8 必须测试 exactly-once endpoint、supersede/unload 后旧结果无副作用。
-5. **推理 backlog 造成迟到误封口**：Batch 5/7 必须测试 bounded queue、过期窗口丢弃/fallback，不能数秒后用旧 score 触发 endpoint。
+1. **Reference 反而阻塞 command PCM**：B6 必须证明低优先级 fragment 最多占一个 background slot，START/GATE/ACTIVITY/MIC_PCM 在 backlog 下仍先发。
+2. **短 wake anchor 被 TV 前史污染**：B8 必须直接比较不同 reference slice/margin；统一参数无法跨真人成立时判 backend NO-GO，不用 enrollment 补救。
+3. **推理迟到导致错误封口**：B10/B11 必须让旧 window 被替换或丢弃，超过 freshness budget 的 result 直接使该 session FALLBACK，禁止补算几秒前数据。
+4. **server requested_end 已被 Sherpa 读过**：B12 必须验证 effective_end 取当前 consumer cursor，不 rewind、不重复发送，也不为了裁剪固定延迟正常 STT。
+5. **follow-up / new wake 复用错 anchor**：B11 必须覆盖 follow-up 保留 anchor、每轮状态 reset、新 wake supersede、旧 reference/result/timer stale、conversation terminal 真正释放。
 
 ---
 
-## Batch 1: 纯 Guard 领域模型与状态机
+## B1～B4：已提交历史基线，不重新执行
 
-**本批目标：** 冻结不依赖 speaker backend、HA、PCM transport 的最小状态机语义。只接受已经形成的 `GuardDecision` 和 ingress offsets，不做模型推理、不接现有语音链。
+| Batch | Commit | 新合同裁决 |
+|---|---|---|
+| B1 | `62c2249` | **部分复用。** 领域状态机框架保留；缺 WAIT_ANCHOR，grace 使用 `now_ms`，且 `INSUFFICIENT_SPEECH` 会推进 missing evidence，必须在 B7 按新合同修订。 |
+| B2 | `5e2d275` | **部分复用。** normal seal/drain/late-frame 方向保留；B12 补 effective_end=consumer cursor 边界与 coordinator speech-ended 收口。 |
+| B3 | `9715116` | **复用 seam。** non-owning PCM observer 保留；B10/B11 的 callback 必须轻量、有界并隔离异常。 |
+| B4 | `9d8ecef` | **只保留性能证据。** CAMPPlus 在真实 NAS 的 0.8～1.2 s window p95 约 86～127 ms；旧 fixed-user/enrollment 语料缺失导致的 NO-GO 不再是新路线门禁结果。 |
+
+`2b734af` / `9d8ecef` 的旧测试/报告可作为回归证据，但不能把旧 B4 的 enrollment 结论带入 B5+。
+
+---
+
+## Batch 5: S3 Wake Reference Capture Core
+
+**目标：** 在不改变 SR AFE 主图和 command history 的前提下，建立独立 bounded enhanced-PCM ring，并提供可在 accepted authoritative `TIVOO_AFE_WAKE` 路径同步取得 snapshot 的 seam。B5 只做 capture core；真正与 local_wake UUID 绑定并发送放在 B6，避免 detector event 尚未成为实际 MIC session 时提前创建 anchor。此批不发网络、不改 HA。
 
 **Files:**
-- Create: `homeassistant/custom_components/tivoo/target_speaker/__init__.py`
-- Create: `homeassistant/custom_components/tivoo/target_speaker/models.py`
-- Create: `homeassistant/custom_components/tivoo/target_speaker/state.py`
-- Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_state.py`
+- Create: `esp32/firmware/main/wake_reference.h`
+- Create: `esp32/firmware/main/wake_reference.c`
+- Modify: `esp32/firmware/main/CMakeLists.txt`
+- Modify: `esp32/firmware/main/p68_afe_flow.h`
+- Modify: `esp32/firmware/main/p68_afe_flow.c`
+- Modify: `esp32/firmware/main/s3_afe.h`
+- Modify: `esp32/firmware/main/s3_afe.c`
+- Modify: `tests/esp32/p68_afe_host.c`
+- Modify: `tests/esp32/test_p68_afe.py`
+- Create: `tests/esp32/wake_reference_host.c`
+- Create: `tests/esp32/test_wake_reference.py`
 
 **Interfaces:**
-- `GuardDecision = target | non_target | uncertain | insufficient_speech | degraded`
-- `GuardState = disabled | wait_target | target_active | target_grace | target_ended | fallback`
-- `SpeakerAnalysis(decision, start_offset, end_offset, score, reason)`
-- `TargetSpeakerStateMachine.push(analysis, *, now_ms: int) -> GuardTransition`
-- `GuardTransition` 只能表达 `none / target_confirmed / target_ended / no_target / fallback`；不得直接做 HA side effect。
+- `tivoo_wake_reference_init(size_t capacity_samples) -> esp_err_t`：生产 capacity 上限固定为 2.0 s / 32,000 samples；实际 anchor slice 留 B8 冻结。
+- `tivoo_wake_reference_push(uint64_t first, const int16_t *pcm, size_t count) -> bool`：只接受连续 16 kHz enhanced PCM；O(1) ring write。
+- `tivoo_wake_reference_reset(void)`：AFE gap/reset/discontinuity 清除旧时间轴；`tivoo_s3_afe_begin_prompt()` / prompt-end 边界也清 ring，prompt suppress 期间不写 reference history，确保当前/上一提示音不会进入后续 anchor envelope。
+- `tivoo_wake_reference_snapshot(uint64_t wake_fetch_first, uint32_t wake_word_length_samples, tivoo_wake_reference_snapshot_t *out) -> bool`：复制当前最多 2 s bounded envelope，并返回 reference_start/end AFE sample index、wake event offset、wake_word_length；不声称 wake 起点精确。
+- `tivoo_afe_event_t` 的 WAKE 事件新增 `wake_word_length_samples`，其它 event 必须为 0。
+- `tivoo_afe_flow_frame(..., int wake_word_length_samples, ...)` 只把 vendor metadata 携带到最终 authoritative WAKE；candidate 不创建 snapshot。
 
-- [ ] **Step 1:** 写 RED 单测覆盖连续 target 才进入 TARGET_ACTIVE、自然短停顿进入/退出 grace、持续 non-target 后 target_ended、uncertain 不强制结束、degraded 进入 fallback、每轮 reset。
-- [ ] **Step 2:** 运行 `./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_target_speaker_state.py -q`，确认 RED。
-- [ ] **Step 3:** 实现最小 models/state；具体 window/step/threshold 数值不写死在状态机。
-- [ ] **Step 4:** 跑新测试与 `python -m compileall`，确认 PASS。
-- [ ] **Step 5:** `git diff --check`；确认未修改 audio_session/assist_satellite。
-- [ ] **Step 6:** 提交 `feat(tivoo): add target speaker guard state core`。
+- [ ] **Step 1: 写 RED host tests**
+  - 连续 fetch 只保留最近 32,000 samples，wrap 后顺序正确。
+  - DETECTED candidate 不产生 authoritative snapshot；现有多麦 VERIFIED 后仅一次 WAKE。
+  - snapshot 包含当前 detection fetch，`wake_word_length_samples` 与锁定 header 值原样保留。
+  - prompt suppress/rearm 期间不产生 wake snapshot；prompt begin/end 会清 ring，suppressed fetch 不写 reference history。
+  - `tivoo_afe_flow_gap()`、AFE reset/discontinuity 后旧 ring 不与新 PCM 拼接。
+  - command gate 的现有 500 ms `TIVOO_AFE_HISTORY_SAMPLES` 行为不因新 ring 改写。
+- [ ] **Step 2: 运行 RED**
+  - `pytest -q tests/esp32/test_p68_afe.py tests/esp32/test_wake_reference.py`（若复用单文件则只运行对应 test）。
+  - Expected: 新 API/metadata 断言失败，旧 AFE tests 仍保持原基线。
+- [ ] **Step 3: 实现独立 ring**
+  - ESP 平台优先 PSRAM 分配；不得把 64 KiB 静态塞入 internal DRAM。
+  - fetch task 在每次通过现有 `data/data_size` 校验后、调用 `tivoo_afe_flow_frame` 前复制 `result->data` 到 ring；但 `flow->prompt` suppress 期间不写，并在 prompt begin/end、AFE gap/reset 时 reset ring。
+  - ring 写入不得 await/socket/log PCM；失败只使 reference unavailable，不停止 AFE。
+- [ ] **Step 4: 传递 `wake_word_length`**
+  - 从真实 `afe_fetch_result_t.wake_word_length` 传入 flow；只在最终 WAKE event 暴露。
+  - 现有 `wake trace sample=...` 日志增加 `wake_word_length_samples`，供 B8 将 one-shot `p68_trace` 与 reference sample index 对齐；不得打印 PCM。
+- [ ] **Step 5: 运行 GREEN + 既有 AFE 回归**
+  - `pytest -q tests/esp32/test_p68_afe.py tests/esp32/test_p68_afe_boot_log.py tests/esp32/test_wake_reference.py`
+  - 编译 host harness；确认无新 warning。
+- [ ] **Step 6: 资源检查**
+  - host/静态检查确认 snapshot/ring bounded；生产 build 不修改 AFE mode/model/Kconfig。
+- [ ] **Step 7: 提交**
+  - `git commit -m "feat(s3): capture bounded wake reference"`
 
 **Stop after this commit.**
 
 ---
 
-## Batch 2: AudioSessionManager server normal endpoint
+## Batch 6: TVIO Wake Reference Fragment Transport + HA Assembler
 
-**本批目标：** 只扩展 local ingress 的 normal EOF 合同，建立 server_target logical end、exactly-once endpoint、late PCM/late terminal 幂等语义；不接 speaker model、不接 Guard runtime。
+**目标：** 把 B5 的一次 reference 绑定到本轮 local_wake UUID，通过现有 7778 TVIO 连接以独立、低优先级、有界分片发送并在 HA 完整重组。此批仍不做 speaker inference。
 
 **Files:**
-- Modify: `homeassistant/custom_components/tivoo/audio_session.py`
-- Test: `tests/homeassistant/custom_components/tivoo/test_p68_local_session.py`
-- Test: `tests/homeassistant/custom_components/tivoo/test_audio_session.py`
+- Modify: `esp32/firmware/main/diagnostics.h`
+- Modify: `esp32/firmware/main/diagnostics.c`
+- Modify: `esp32/firmware/main/s3_local_turn.c`
+- Modify: `esp32/firmware/main/s3_local_turn.h`
+- Modify: `homeassistant/custom_components/tivoo/diagnostics.py`
+- Modify: `homeassistant/custom_components/tivoo/transport.py`
+- Create: `homeassistant/custom_components/tivoo/target_speaker/reference.py`
+- Test: `tests/esp32/test_p5b2_diagnostics.py`
+- Test: `tests/esp32/test_p68_turn.py`
 - Test: `tests/homeassistant/custom_components/tivoo/test_transport.py`
+- Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_reference.py`
+
+**Wire contract:**
+- New message type: `TYPE_WAKE_REFERENCE = 0x29` (S3→HA only).
+- New capability: `wake_reference_v1`；只有 device HELLO advertises 且 HA HELLO_ACK 回显后才能发送。
+- 每个 fragment 最大 4096 bytes，总 reference PCM 最大 64,000 bytes。
+- fragment 使用固定 little-endian binary header，不走 JSON：
+  - `session_id_ascii[36]`：canonical local_wake UUID。
+  - `total_pcm_bytes:u32`。
+  - `fragment_offset_bytes:u32`。
+  - `wake_word_length_samples:u32`。
+  - `wake_event_offset_samples:u32`：相对 reference start，只是辅助坐标。
+  - `reference_start_afe_sample:u64`：诊断坐标；不得用于 command trim。
+  - 剩余 payload 为 S16LE PCM，偶数字节。
+- 每个 fragment 重复携带同一 metadata；offset 必须从 0 连续增长，无重传协议。重复/越界/缺片/metadata 改变 → 当前 reference 失败，Guard 后续 fail-open。
 
 **Interfaces:**
-- `async_server_target_endpoint(session_id: str, logical_end_offset: int) -> bool`：只有当前 active local session 可成功；winner 先原子 seal，再 best-effort 发既有 MIC_CAPTURE_STOP；返回是否赢得 normal endpoint。
-- `local_endpoint_source(session_id: str) -> str | None`：返回 `device/server_target`。
-- local session 增加内部 `logical_end_offset` 与 `endpoint_source`；device endpoint 保持 physical tail 校验不变。
+- S3 `tivoo_diagnostics_send_mic_background(...)`：独立 **one-slot background**；实时 message FIFO 非空时不发送 background，任何 START/GATE/ACTIVITY/MIC_PCM 后来入队都优先于 background。
+- `WakeReferenceFragment.decode(payload: bytes) -> WakeReferenceFragment`。
+- `WakeReferenceAssembler.push(fragment) -> WakeReference | None`；每个 session 最多组装一次，内存上限 64 KiB。
+- `Esp32ConnectionAdapter.register_wake_reference_handler(handler)`：handler 只接完整 reference 或显式失败事件，不接 command PCM。
 
-- [ ] **Step 1:** 写 RED 测试：server logical end 正常 drain、logical_end 截断 physical tail、device/server race exactly-once、server seal 后 late PCM 丢弃不 abort、late speech_end 幂等、stop 后 `MIC_SESSION_END(ha_stop)` 不 abort/clear。
-- [ ] **Step 2:** 跑上述三个测试文件的聚焦用例，确认 RED。
-- [ ] **Step 3:** 实现 server normal seal；不得复用会设置 `aborted=true` 的现有 `_finish_session()`。
-- [ ] **Step 4:** 让 iterator 对 server endpoint 只 drain 到 logical end；只有自然耗尽才设置 `input_drained=true`。
-- [ ] **Step 5:** 保留 device speech_end 的 `pcm_samples * 2 == physical tail` 合同；只对已 server-sealed session 特判迟到设备终态。
-- [ ] **Step 6:** 跑聚焦测试 + `test_qwen_satellite.py` / `test_p68_lifecycle.py` 回归。
-- [ ] **Step 7:** diff 复核，确认没有 speaker/Control Center 代码。
-- [ ] **Step 8:** 提交 `feat(tivoo): add server target normal audio endpoint`。
+- [ ] **Step 1: RED codec/capability tests**
+  - 0x29 方向、4 KiB 上限、UUID/offset/length/alignment 校验。
+  - 未协商 `wake_reference_v1` 时 S3 不发送、HA 不把 capability 当可用。
+  - local_wake capability 原有协商不回归。
+- [ ] **Step 2: RED priority tests**
+  - 64-depth command FIFO 有流量时 background slot 不能挤占/覆盖 realtime message。
+  - background 最多持有一个 fragment；不能一次 enqueue 整个 reference。
+  - START 必须先于第一片 reference；后续 MIC_PCM 能越过尚未发送的 background reference。
+- [ ] **Step 3: RED assembler tests**
+  - 16 个左右分片可重组 64 KiB reference。
+  - session UUID/metadata/offset 不一致、缺片、重复片、超限全部失败且释放 buffer。
+  - 新 local wake supersede 时旧 assembler 清理；follow-up 不期待第二份 reference。
+- [ ] **Step 4: 实现 S3 binding**
+  - 只有现有 local-turn WAKE guard 已确认 `current generation + wake_phrase + audio resource` 可接管时才创建 anchor：先 `begin_turn()` 生成 UUID，紧接着获取 B5 snapshot，**必须发生在该 WAKE callback 调用 `tivoo_s3_local_turn_tick()` 启动 ready prompt 之前**。
+  - detector WAKE 若因 generation/prompt/audio-resource 条件被现有代码拒绝，不创建 authoritative reference。
+  - 只有 `TIVOO_TURN_START` 已成功入 realtime FIFO 后才允许驱动第一片 reference。
+  - snapshot 发送完成或失败后立即释放 snapshot copy；常驻 ring 继续 bounded 覆盖。
+- [ ] **Step 5: 实现 HA codec/transport**
+  - 0x29 不进入 `AudioSessionManager.async_push_pcm()`。
+  - handler/assembler 异常只记录 reference failure；不得关闭整个 7778 或中止现有 MIC session。
+- [ ] **Step 6: GREEN + 回归**
+  - ESP32 diagnostics/turn tests。
+  - `./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_transport.py tests/homeassistant/custom_components/tivoo/test_target_speaker_reference.py -q`
+- [ ] **Step 7: S3 build smoke**
+  - 用锁定 IDF/ESP-SR 完整编译；检查新增 ring/snapshot 的内存分区，不改变 AFE effective pipeline。
+- [ ] **Step 8: 提交**
+  - `git commit -m "feat(tivoo): transport wake reference fragments"`
 
 **Stop after this commit.**
 
 ---
 
-## Batch 3: 非拥有型 local PCM observer seam
+## Batch 7: Rebase Guard Domain State on WakeAnchor Semantics
 
-**本批目标：** 给 Guard 一个 O(1)、不阻塞、不会成为第二个 local consumer 的旁路 PCM 入口。只提供数据面 seam，不实现 speaker inference。
+**目标：** 修订旧 B1 纯领域状态机，使其真正符合新合同。此批不接网络、不接 worker、不触发 endpoint。
 
 **Files:**
-- Modify: `homeassistant/custom_components/tivoo/audio_session.py`
-- Test: `tests/homeassistant/custom_components/tivoo/test_audio_session.py`
-- Test: `tests/homeassistant/custom_components/tivoo/test_p68_local_session.py`
+- Modify: `homeassistant/custom_components/tivoo/target_speaker/models.py`
+- Modify: `homeassistant/custom_components/tivoo/target_speaker/state.py`
+- Modify: `homeassistant/custom_components/tivoo/target_speaker/__init__.py`
+- Modify: `tests/homeassistant/custom_components/tivoo/test_target_speaker_state.py`
 
 **Interfaces:**
-- `LocalPcmObserver = Callable[[str, int, bytes], None]`
-- `AudioSessionManager.set_local_pcm_observer(observer: LocalPcmObserver | None) -> None`
-- callback 参数为 `session_id, start_offset, accepted_pcm`；只在 local PCM 已合法进入 ingress 后同步 O(1) 通知，observer 自己只能 `put_nowait`/记录轻量状态，不得 await。
+- `GuardState = wait_anchor | wait_target | target_active | target_grace | target_ended | fallback`；删除“无 profile 才 disabled”的旧语义。
+- `TargetSpeakerStateMachine.begin_session(anchor_ready: bool = False) -> None`。
+- `TargetSpeakerStateMachine.anchor_ready() -> None`：只允许 WAIT_ANCHOR→WAIT_TARGET。
+- `TargetSpeakerStateMachine.fallback(reason: str) -> GuardTransition.FALLBACK`。
+- `TargetSpeakerStateMachine.push(analysis: SpeakerAnalysis) -> GuardTransition`：不再接 `now_ms`。
+- `TargetSpeakerStateConfig(target_confirmations, end_confirmations, target_end_grace_bytes)`；runtime 负责把 B8 冻结的 ms 换算为 16 kHz S16LE byte 距离。
+- `non_target` 是默认唯一 target-end missing evidence；`uncertain` 和 `insufficient_speech` 都清除当前连续 missing/grace 进度，但不丢已确认 target identity。
 
-- [ ] **Step 1:** RED：observer 收到正确 ingress byte offset 和同一 accepted PCM；非 local path 不触发；observer 缺失不改变旧行为。
-- [ ] **Step 2:** RED：即使 observer 存在，第二个 local `audio_subscription()` 仍被拒绝；唯一 STT consumer 的 STT_READY/input_drained 语义不变。
-- [ ] **Step 3:** 实现 observer seam，不复制整轮 history、不在 RX callback 做模型推理。
-- [ ] **Step 4:** 聚焦测试 + local session 回归。
-- [ ] **Step 5:** 提交 `feat(tivoo): expose non-owning local pcm observer`。
+- [ ] **Step 1: RED**
+  - new session 无 anchor = WAIT_ANCHOR；analysis 在 WAIT_ANCHOR 无 authoritative effect。
+  - anchor ready → WAIT_TARGET；需要连续 target 才 ACTIVE。
+  - non_target 从 ACTIVE 进入 GRACE，grace 按 `analysis.end_offset` 的音频进度而非推理返回时间计算。
+  - uncertain / insufficient_speech 在 GRACE 中断连续证据并重新起算，不能因 wall time 已过而结束。
+  - target 恢复回 ACTIVE，last_target_offset 更新。
+  - 从未 ACTIVE 的 session 永远不能 TARGET_ENDED。
+  - degraded/fallback 终态后任何 late analysis 都 no-op。
+- [ ] **Step 2: 运行 RED**
+  - `./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_target_speaker_state.py -q`
+- [ ] **Step 3: 最小实现**
+  - 保留纯函数/纯状态性质，不导入 HA/asyncio/model/network。
+  - 所有 offset 必须偶数且单调；无效/倒退 analysis 由测试锁定为拒绝或 fallback，不静默推进。
+- [ ] **Step 4: GREEN + compile**
+  - focused test + `python -m compileall homeassistant/custom_components/tivoo/target_speaker`。
+- [ ] **Step 5: 提交**
+  - `git commit -m "refactor(tivoo): align guard state with wake anchors"`
 
 **Stop after this commit.**
 
 ---
 
-## Batch 4: 真实 backend/模型/参数经验门禁
+## Batch 8: Wake-Anchor Backend Empirical Gate
 
-**本批目标：** 在生产接入前，用 NAS + 真实 S3 SR-AFE PCM 选择本地 speaker verification backend，并冻结第一组可用参数。此批允许测试性、显式 raw PCM 采集；不得把采集逻辑留进默认生产路径。
+**目标：** 用 B5/B6 的真实 wake-reference 数据重新做 backend 门禁。旧 B4 的 fixed-user enrollment 结论作废；本批必须回答“短 wake reference 是否能跨真人泛化”，并冻结生产参数。此批不接生产 endpoint。
 
 **Files:**
-- Create/Reuse probe helper under: `scripts/target_speaker_probe.py` 或 `.superpowers/target-speaker-guard/`
-- Create: `docs/superpowers/reports/2026-11-28-target-speaker-backend-probe.md`
-- No retained production HA behavior changes.
+- Modify: `scripts/target_speaker_probe.py`
+- Create: `docs/superpowers/reports/2026-11-28-wake-anchor-target-activity-gate.md`
+- Optional temporary labelled corpus: ignored `.superpowers/target-activity-gate/`
+- Optional explicit one-shot trace tooling: reuse `scripts/read-p68-trace.py` / `CONFIG_TIVOO_P68_CALIBRATION_TRACE`; production default保持关闭。
 
-**Empirical output must record:**
-- backend/deployment shape、model_id、model fingerprint/checksum。
-- 真实 NAS window inference p50/p95。
-- 目标用户多句近/中距离 score/decision 分布。
-- 真实电视常用音量对白负样本分布；有条件再加真人负样本。
-- 选定 `analysis_window_ms`（800–1200）、`analysis_step_ms`（200–300）、enter hysteresis、target_end_grace、tail。
-- 若使用 accept/retain 双阈值，冻结二者；若 backend 使用等价参数，记录其含义。
-- 明确 PASS/NO-GO。
+**Probe contract:**
+- 删除“多句 enrollment mean profile”作为主入口；一个 case 必须由 **本轮 wake reference 自己**建立 anchor。
+- 建议 manifest 每条 case 明确：
+  - `speaker=A|B`
+  - `anchor=<actual S3 wake reference PCM>`
+  - `same_speaker_command=<actual S3 command PCM>`
+  - `tv_negative=<actual S3 enhanced TV PCM>`
+  - `other_person_negative=<actual S3 enhanced PCM>`
+  - distance/TV volume/position 标签。
+- probe 只输出 model fingerprint、slice/window geometry、score/decision distribution、latency；不输出/持久化完整 embedding。
 
-> **2026-11-28 B4 execution:** **NO-GO**。CAMPPlus 已通过真实 NAS 实时预算，WeSpeaker 因 p95 超出 200–300 ms step 预算淘汰；现有证据没有可验证标签的“目标用户近/中距离 + 真实电视常用音量”S3 SR-AFE 语料，因此 TSG-C101/C102/C103 不允许冻结阈值或进入 B5。详见 [B4 probe report](../reports/2026-11-28-target-speaker-backend-probe.md)。
+**Required real scenarios:**
+- A：wake(A)↔command(A)、wake(A)↔TV、wake(A)↔person B。
+- B：wake(B)↔command(B)、wake(B)↔TV、wake(B)↔person A。
+- A/B 各至少近距离 + 实际常用中距离，多句不同 command；同一组 threshold/rule，不按人单独调。
+- 安静与电视常用对白音量；允许额外负样本，但不能用生成 TTS 冒充真人 corpus。
+- S3 reference envelope 必须来自真实 `result->data`；用 `wake_word_length` + metadata 比较合理 slice/margin，冻结后端实际使用的 anchor slice 规则。
 
-- [x] **Step 1:** 检查 NAS 现有可复用 sherpa-onnx/本地 speaker 能力和 CPU 环境；只保留 1–2 个合理候选。
-- [x] **Step 2:** 核对显式测试采集路径与现有语料；现有一次性 P68TRACE 可采真实 S3 AFE PCM、默认关闭，但本轮没有满足合同标签要求的正/负样本，按硬门禁记为采集验收失败而不是伪造样本。
-- [x] **Step 3:** 对候选完成真实 NAS 持续 realtime benchmark；离线 target/TV 分离度因 Step 2 缺少合法标注语料无法成立，不用生成/未标注 PCM 代替。
-- [x] **Step 4:** 无候选获得“实时 step + 可接受 target/TV 分离度”的完整证据，报告 NO-GO 并停止后续 Batch，不降低阈值硬上线。
-- [x] **Step 5:** NO-GO 分支不适用 PASS 参数冻结；确认阈值、window/step、hysteresis/grace/tail 均未伪冻结，临时采集保持默认关闭。
-- [x] **Step 6:** 提交 probe/report（不提交模型二进制和用户原始音频）。
+**Parameters B8 must freeze on PASS:**
+- backend/model exact filename + SHA-256。
+- `wake_reference_history_ms` / transmitted envelope length（B5 初始上限 2000 ms）；若实测冻结为更短值，本批只调整该 bounded capacity/config 与对应 host test，不改变 ring 架构。
+- anchor slice rule：history envelope 中的 wake-relative pre/post margin；不把 full 2 s TV 前史无条件平均进 anchor。
+- `analysis_window_ms`（初始候选 800～1200）。
+- `analysis_step_ms`（初始候选 200～300）。
+- target/non_target/uncertain decision threshold/rule。
+- target enter confirmations。
+- target-end non_target confirmations + grace。
+- `tail_ms`。
+- reference transport + anchor embedding 的 readiness/freshness budget；WAIT_ANCHOR 超出该预算后当前 session fail-open，不允许迟到 anchor 重新 authoritative。
+- worker result freshness budget / queue policy。
+- no-target 是否有独立可靠区间；若没有，明确 `no_target_enabled=false`。
+- 真实 NAS continuous inference p50/p95；p95 必须低于 chosen step。
+- 从 target 最后人工标注发声到可形成 server seal 的预算模型，目标 p95 初始 <=1.2 s。
+
+- [ ] **Step 1: 改 probe 为 wake-anchor case**
+  - 同一 anchor 只从该轮 wake PCM 计算一次 embedding。
+  - command sliding windows 与该 anchor 比较；无 enrollment store/mean profile。
+- [ ] **Step 2: 显式采集并核对 provenance**
+  - 复用现有 `CONFIG_TIVOO_P68_CALIBRATION_TRACE` 4 s one-shot：通过 `wake trace sample/wake_word_length_samples` 与 `read-p68-trace.py` 的 FETCH sample index 提取同一 `result->data` 时间轴；生产配置保持 trace disabled。
+  - 至少选一轮同时保存 B6 HA assembler 的完整 reference，并与 trace 按 `reference_start_afe_sample + wake_event_offset` 对齐，确认两条诊断路径得到的 anchor bytes/边界一致后，再把 trace corpus 用于批量 A/B。
+  - 至少两真人 A/B + TV；每个样本保留标签与 S3 app/model hash。
+  - 不允许 unlabeled 历史 PCM、Qwen/TTS 合成音冒充 gate 数据。
+- [ ] **Step 3: CAMPPlus gate**
+  - 先复用旧 B4 已证明的候选 fingerprint `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`。
+  - 重新跑真实 anchor separation + chosen window/step 持续 benchmark；旧 86～127 ms p95 只作对照。
+- [ ] **Step 4: 冻结统一 rule 或判 NO-GO**
+  - 优先抑制 false target；边界区间必须输出 uncertain，不能为了更快 endpoint 强制二分。
+  - 任一真人需要专属阈值、短 wake reference 明显不稳、TV/person-B false target 不可接受 → CAMPPlus NO-GO。
+- [ ] **Step 5: no-target 单独裁决**
+  - “用户 wake 后不说 command、只有 TV/他人”必须单独验证；不足以可靠区分漏检短命令时直接禁用 B13。
+- [ ] **Step 6: 清理与报告**
+  - 删除非必要原始 PCM；报告保留统计、hash、标签和 PASS/NO-GO。
+- [ ] **Step 7: 提交**
+  - `git commit -m "test(tivoo): gate wake anchored target activity backend"`
+
+**Gate:** 只有 B8 PASS 才允许 B9。CAMPPlus NO-GO 时停止 B9+；下一步必须先评估 wake-reference-conditioned PVAD 并用本节同一门禁重新通过，禁止恢复永久 enrollment/profile。
 
 **Stop after this commit.**
 
+---
+
+## Batch 9: Production Target-Activity Provider in Sherpa/Wyoming
+
+**前置：** B8 PASS，且 production 参数已写入 B8 report。若 CAMPPlus NO-GO，本批不得执行。
+
+**目标：** 在现有 NAS `sherpa_wyoming` 服务中增加可选 target-activity provider；同一 target connection 只保存一个 ephemeral anchor，不改变现有 KWS/STT/TTS 和 device ASR 合同。
+
+**Files:**
+- Create: `services/sherpa_wyoming/providers/target_activity.py`
+- Modify: `services/sherpa_wyoming/config.py`
+- Modify: `services/sherpa_wyoming/model_utils.py`
+- Modify: `services/sherpa_wyoming/models.py`
+- Modify: `services/sherpa_wyoming/run.py`
+- Modify: `services/sherpa_wyoming/MODEL_SHA256SUMS`
+- Modify: `services/sherpa_wyoming/MODEL_SOURCES.md`
+- Create: `tests/services/sherpa_wyoming/test_target_activity.py`
+- Modify: `tests/services/sherpa_wyoming/test_config.py`
+- Modify: `tests/services/sherpa_wyoming/test_models.py`
+- Modify: `tests/services/sherpa_wyoming/test_server.py`
+- Modify: `tests/services/sherpa_wyoming/test_runtime.py`
+
+**Deployment contract (CAMPPlus PASS path):**
+- Model path: `speaker/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`。
+- Required SHA-256: `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`，并再次与 B8 exact model 核对。
+- `TARGET_ACTIVITY_MODEL` 未配置、文件缺失、hash 不匹配或 load 失败 → target provider unavailable；**主 Sherpa 服务照常启动**。
+- 使用已有 `BoundedExecutor`，target 独立 `max_workers=1`；pending 上限按 B8 冻结值，不能借用 STT executor 导致互相饿死。
+
+**Custom Wyoming events on the existing device-STT port:**
+- client → `Event(type="tivoo.target_anchor", data={anchor_session_id, sample_rate:16000, width:2, channels:1, wake_word_length_samples, wake_event_offset_samples}, payload=reference_pcm)`。
+- server → `tivoo.target_anchor_ready`：`status=ready|degraded`、model_id/hash、reason；不回传 embedding。
+- client → `tivoo.target_window`：`data={session_id,start_offset,end_offset}` + window PCM。
+- server → `tivoo.target_decision`：`decision=target|non_target|uncertain|insufficient_speech|degraded`、同一 session/offset、有限 score、inference_ms、reason。
+- 一个 Wyoming connection 只拥有一个 anchor；重复 anchor 或 malformed state 不覆盖旧 anchor。connection close 立即释放 embedding。
+
+- [ ] **Step 1: RED optional model loading**
+  - target model 缺失/坏 hash 时 KWS/STT/TTS server 仍能启动，target anchor 返回 degraded/unavailable。
+  - 模型存在且 hash 正确时只加载一次。
+- [ ] **Step 2: RED protocol/session tests**
+  - window 不能早于 anchor ready。
+  - anchor/window PCM 必须 16 kHz mono S16LE、长度/offset 有界。
+  - duplicate anchor、window session mismatch、connection close 清 anchor。
+- [ ] **Step 3: RED bounded execution**
+  - queue full / inference exception → current target session degraded；不无限排队。
+  - response 的 offsets 原样关联请求，绝不由 server wall clock 猜音频边界。
+- [ ] **Step 4: 实现 B8 冻结的 anchor slice + decision rule**
+  - 只实现 B8 PASS 的规则，不再调参数。
+  - 不在普通日志写 embedding/reference PCM。
+- [ ] **Step 5: Wyoming compatibility regression**
+  - Describe/device ASR 仍只对 HA 宣告原 `Sherpa ONNX Paraformer Device Endpoint`；custom target events 是项目内部扩展，不把第二套 ASR/VAD 注册给 HA。
+  - 现有 KWS/STT/TTS tests 全部保持。
+- [ ] **Step 6: 真实 NAS smoke**
+  - 使用同一 sherpa_onnx 2.0.1 CPU runtime；重复 B8 chosen window 的 p95，确认仍 < step。
+- [ ] **Step 7: 提交**
+  - `git commit -m "feat(sherpa): add ephemeral target activity provider"`
+
+**Stop after this commit.**
 
 ---
 
-## Batch 5: 生产 Speaker Backend Adapter 与 bounded worker
+## Batch 10: HA Target Client + Bounded Window Scheduler
 
-**本批目标：** 只把 Batch 4 已选定的 backend/model 接成稳定本地接口，并建立有界 worker；不接 Assist 生命周期、不做 profile 持久化、不触发 endpoint。
+**目标：** HA 通过同一 selected device-STT Wyoming service 建独立 target connection；把 B3 observer PCM 聚合成 B8 冻结窗口并实时送 B9。此批不拥有 conversation 生命周期、不触发 endpoint。
 
 **Files:**
+- Modify: `homeassistant/custom_components/tivoo/local_pipeline.py`
 - Create: `homeassistant/custom_components/tivoo/target_speaker/backend.py`
-- Modify: `homeassistant/custom_components/tivoo/target_speaker/models.py`
+- Create: `homeassistant/custom_components/tivoo/target_speaker/window.py`
 - Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_backend.py`
-- Modify only if required by selected backend: `homeassistant/custom_components/tivoo/manifest.json`
 
 **Interfaces:**
-- `SpeakerVerifierBackend.async_analyze(pcm: bytes, profile: SpeakerProfile) -> SpeakerAnalysis`
-- `SpeakerVerifierBackend.async_build_profile(utterances: Sequence[bytes], *, metadata: Mapping[str, object]) -> SpeakerProfile`
-- `BoundedSpeakerWorker.submit(session_id: str, start_offset: int, end_offset: int, pcm: bytes) -> bool`
-- `BoundedSpeakerWorker.async_close() -> None`
-- worker result carries the original session_id/offsets; stale ownership is decided by runtime, not backend.
+- `resolve_tivoo_device_stt_service(hass, entry_id) -> tuple[str, int]`：复用 `validate_tivoo_local_pipeline` 的同一 Wyoming provider/service，不新增 host/port 配置。
+- `TargetActivityClient.async_open(anchor: WakeReference) -> AnchorReady`。
+- `TargetActivityClient.async_analyze(session_id, start_offset, end_offset, pcm) -> SpeakerAnalysis`。
+- `TargetActivityClient.async_close() -> None`。
+- `BoundedWindowScheduler.on_pcm(session_id, start_offset, pcm) -> None`：同步、轻量；只维护一个 rolling window + one in-flight + one latest pending candidate。
+- scheduler callback `on_analysis(session_id, analysis)`、`on_degraded(session_id, reason)`；不直接调用 `AudioSessionManager`。
 
-- [ ] **Step 1:** RED：选定 backend 对合法 16 kHz mono S16LE window 返回稳定 SpeakerAnalysis；模型/profile mismatch 返回 degraded/明确异常而不是猜阈值。
-- [ ] **Step 2:** RED：worker queue 满或推理超过实时预算时不无限排队，返回拒绝/overload signal；event loop 不同步跑重推理。
-- [ ] **Step 3:** 实现 Batch 4 选定 backend adapter；model fingerprint 与 profile compatibility 必须可验证。
-- [ ] **Step 4:** 实现 bounded worker；不得在普通日志打印完整 speaker feature/profile。
-- [ ] **Step 5:** 跑 backend tests + 实际 NAS 小 benchmark，确认 p95 仍满足 Batch 4 gate。
-- [ ] **Step 6:** 提交 `feat(tivoo): add target speaker verifier backend`。
+- [ ] **Step 1: RED provider resolution**
+  - selected local pipeline 必须还是现有 device endpoint；拿到的 host/port 与 HA STT provider 相同。
+  - provider unavailable/pipeline changed → Guard backend unavailable，但不影响原 STT setup。
+- [ ] **Step 2: RED custom Wyoming client**
+  - anchor ready/window decision round-trip、disconnect、server degraded、malformed reply。
+  - 取消旧 request 后 late response 不能误配新 session。
+- [ ] **Step 3: RED scheduler**
+  - 20 ms / 640-byte ingress 可形成 B8 frozen window/step。
+  - 始终只保留 current rolling window、一个 in-flight 和一个 latest pending；pending 被新 window 替换，不形成 N 秒 backlog。
+  - inference result 超过 B8 freshness budget → degraded，不补做 stale endpoint。
+  - callback 抛异常被 scheduler/runtime 边界隔离，不传播回 `AudioSessionManager._push_ingress`。
+- [ ] **Step 4: 实现**
+  - HA event loop 只做 bytes ring/async socket；无 ONNX/sherpa inference。
+  - WAIT_ANCHOR 最多保留一个 analysis window 所需 PCM；anchor 太晚则上层 fallback，不复制完整 HANDOFF history。
+- [ ] **Step 5: GREEN + local pipeline regression**
+  - target backend tests + Control Center health/local pipeline existing tests。
+- [ ] **Step 6: 提交**
+  - `git commit -m "feat(tivoo): add bounded target activity client"`
 
 **Stop after this commit.**
 
 ---
 
-## Batch 6: Speaker Profile validation/persistence
+## Batch 11: Conversation WakeAnchor Runtime + Follow-up/Supersede Lifecycle
 
-**本批目标：** 建立单 active target profile 的本地持久化与原子替换语义。只处理 profile，不接 command PCM、不接 Guard runtime。
-
-**Files:**
-- Create: `homeassistant/custom_components/tivoo/target_speaker/profile.py`
-- Modify: `homeassistant/custom_components/tivoo/target_speaker/models.py`
-- Create: `scripts/target_speaker_enroll.py`（部署/维护人员显式使用，不挂到普通对话链）
-- Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_profile.py`
-- Modify: `homeassistant/custom_components/tivoo/__init__.py` only if runtime setup needs store creation.
-
-**Interfaces:**
-- `TargetSpeakerProfileStore(hass, entry_id, backend) `
-- `async_load() -> SpeakerProfile | None`
-- `async_replace(profile: SpeakerProfile) -> None`
-- `async_clear() -> None`
-- `scripts/target_speaker_enroll.py --entry-id <id> --pcm <file>...`：只接受显式本地 PCM/WAV 样本，调用同一 backend 构建 profile 并通过同一 validation/atomic replace 路径写入；不得从普通对话自动学习。
-- profile minimum fields: schema version, stable profile_id, backend/model fingerprint, backend payload version/payload, enrollment utterance/speech summary, calibrated decision parameters, created_at.
-
-- [ ] **Step 1:** RED：valid profile round-trip、backend/model mismatch disables profile、unknown schema/payload version fail-open、损坏存储不阻断 Tivoo setup。
-- [ ] **Step 2:** RED：新 profile 完整校验成功前旧 profile 仍保持；失败不得留下半个 profile。
-- [ ] **Step 3:** 实现本地 store；不保存 enrollment 原始 PCM。
-- [ ] **Step 4:** 实现 backend compatibility validation；无 profile 时 Guard 未来应能保持 disabled，不影响语音。
-- [ ] **Step 5:** 实现显式 operator enrollment CLI；用测试 PCM 验证它不会保存原始录音、不会绕过 fingerprint/validation/atomic replace。
-- [ ] **Step 6:** 跑 profile tests + CLI smoke + setup/unload 聚焦回归。
-- [ ] **Step 7:** 提交 `feat(tivoo): persist target speaker profile`。
-
-**Stop after this commit.**
-
----
-
-## Batch 7: TargetSpeakerGuardRuntime 旁路运行时
-
-**本批目标：** 把 Batch 1 状态机、Batch 3 PCM observer、Batch 5 worker、Batch 6 profile 组合成 per-session Guard runtime。仍不直接修改 Assist turn，不直接 seal ingress。
+**目标：** 把 B6 reference、B7 state、B10 scheduler 组合成真正的 per-conversation/per-session Guard runtime。此批只发 semantic callbacks，不 seal ingress。
 
 **Files:**
 - Create: `homeassistant/custom_components/tivoo/target_speaker/runtime.py`
 - Modify: `homeassistant/custom_components/tivoo/target_speaker/__init__.py`
+- Modify: `homeassistant/custom_components/tivoo/__init__.py`
+- Modify: `homeassistant/custom_components/tivoo/assist_satellite.py`
 - Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_runtime.py`
 
 **Interfaces:**
-- `TargetSpeakerGuardRuntime.async_start() -> None`
-- `TargetSpeakerGuardRuntime.on_local_session(session_id: str, *, followup: bool) -> None`
-- `TargetSpeakerGuardRuntime.on_gate(session_id: str, *, gate_mono: float) -> None`
-- `TargetSpeakerGuardRuntime.on_pcm(session_id: str, start_offset: int, pcm: bytes) -> None`
-- `TargetSpeakerGuardRuntime.on_device_endpoint(session_id: str) -> None`
-- `TargetSpeakerGuardRuntime.on_session_retired(session_id: str) -> None`
-- callbacks: `on_target_ended(session_id, logical_end_offset)`, `on_no_target(session_id)`, `on_fallback(session_id, reason)`, optional observation callback for Control Center.
+- `TargetSpeakerGuardRuntime.on_local_start(session_id, *, parent_session_id, is_followup) -> None`。
+- `on_reference(reference: WakeReference) -> None`。
+- `on_gate(session_id) -> None`。
+- `on_activity(session_id, state) -> None`。
+- `on_pcm(session_id, start_offset, pcm) -> None`。
+- `on_session_end(session_id, reason) -> None`。
+- `async_close() -> None`。
+- callbacks:
+  - `on_target_ended(session_id, requested_end_offset)`
+  - `on_no_target(session_id)` only wired if B13 enabled later
+  - `on_guard_event(session_id, event, summary)` observation only.
 
-- [ ] **Step 1:** RED：按冻结 window/step 形成连续窗口；不复制整轮 15 s history；只保留 window/pre-roll/少量步进需要的数据。
-- [ ] **Step 2:** RED：target/non-target/uncertain 序列正确驱动 state；TARGET_ENDED 只在已见 target 后产生；logical end 不越过 current received offset。
-- [ ] **Step 3:** RED：worker overload/inference exception/profile invalid 使本轮 FALLBACK；旧任务不补算后迟到触发 endpoint。
-- [ ] **Step 4:** RED：新 session/supersede/unload 后旧 worker result stale no-op；所有 task/timer 可清理。
-- [ ] **Step 5:** 实现 runtime，PCM observer callback 只做 bounded `put_nowait`/轻量状态，不 await inference。
-- [ ] **Step 6:** 跑 pure state + backend + runtime tests。
-- [ ] **Step 7:** 提交 `feat(tivoo): add target speaker guard runtime`。
+**Ownership rules:**
+- First `local_wake` session UUID becomes `anchor_session_id` and starts WAIT_ANCHOR。
+- 完整 B6 reference 到达且 B9 anchor ready 后 → WAIT_TARGET；此过程不阻塞 STT_READY、COMMAND_GATE 或 PCM。
+- `local_followup` 必须由现有 `parent_session_id` / `grant_followup` 链接到当前 anchor owner；新 MIC session state/scheduler 清空，但同一 target connection/anchor 可继续。
+- 新 `local_wake` 无条件关闭旧 target connection/anchor、取消旧 scheduler/timer、使旧 result/reference stale，再等待新 reference。
+- `on_end(reason="followup")` 是 handoff，不销毁 anchor；`conversation_complete`、cancel/error、disconnect、unload、最终 timeout 销毁。
+- session 一旦 FALLBACK，本轮不能因 backend 恢复重新 authoritative；下一合法 follow-up 可在有效 anchor 上开新状态机。
+
+- [ ] **Step 1: RED first-turn lifecycle**
+  - start→WAIT_ANCHOR，reference incomplete/late 不阻塞 baseline。
+  - anchor ready→WAIT_TARGET；稳定 target→ACTIVE；稳定 non-target+grace→TARGET_ENDED callback 一次。
+- [ ] **Step 2: RED fallback**
+  - missing/corrupt reference、anchor init timeout、backend degraded、worker backlog、single inference exception、persistent uncertain 都只让当前 session FALLBACK。
+  - fallback 后 device speech_end + valid STT downstream 仍可继续；Guard 不触发 Qwen。
+- [ ] **Step 3: RED follow-up**
+  - `reason=followup` 保留 anchor connection。
+  - child session state 从 WAIT_TARGET 重置，不继承 ACTIVE/GRACE/score history。
+  - child command 必须重新确认 target。
+- [ ] **Step 4: RED new wake/supersede**
+  - B 新 wake 替换 A anchor，不比较 A/B similarity。
+  - 旧 reference fragment、worker result、timer、endpoint callback 全 stale no-op。
+- [ ] **Step 5: RED cleanup**
+  - conversation_complete/unload/disconnect/timeout 后 connection/task/queue/reference/embedding proxy 全释放，无 task leak。
+- [ ] **Step 6: 实现 runtime + wiring**
+  - coordinator 现有 `on_local_start/on_gate/on_activity/on_end` 同步通知 Guard。
+  - B3 observer 直接指向 Guard 的轻量 `on_pcm`；所有异常在 Guard 边界吞掉并切 FALLBACK。
+- [ ] **Step 7: GREEN + lifecycle regression**
+  - runtime/state/backend tests + `test_p68_lifecycle.py` / `test_qwen_lifecycle.py`。
+- [ ] **Step 8: 提交**
+  - `git commit -m "feat(tivoo): manage ephemeral wake anchor lifecycle"`
 
 **Stop after this commit.**
 
 ---
 
-## Batch 8: server_target 接入现有 Assist / Sherpa normal EOF
+## Batch 12: server_target Production Integration + B2 Effective EOF Repair
 
-**本批目标：** 只接通成功 target 路径：Guard 识别目标用户结束 → AudioSessionManager server normal endpoint → S3 stop → Sherpa 正常 EOF → 原 local-first/Qwen 路由。no-target 仍不在本批实现。
-
-**Files:**
-- Modify: `homeassistant/custom_components/tivoo/__init__.py`
-- Modify: `homeassistant/custom_components/tivoo/assist_satellite.py`
-- Modify: `homeassistant/custom_components/tivoo/audio_session.py` only if Batch 2 interface needs final glue
-- Create/Modify: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
-- Reuse: `test_qwen_satellite.py`, `test_p68_lifecycle.py`, `test_p68_real_pipeline.py`
-
-**Interfaces:**
-- setup entry creates one Guard runtime per Tivoo ConfigEntry and attaches Batch 3 observer seam.
-- Guard `on_target_ended` only requests `async_server_target_endpoint(session_id, logical_end_offset)` for the current session.
-- device speech_end immediately tells Guard that device endpoint won; Guard must stop making server decisions for that turn.
-
-- [ ] **Step 1:** RED：TV-like continuous PCM + fake target decisions → server_target → consumer natural EOF → `input_drained=true` → STT_END accepted。
-- [ ] **Step 2:** RED：server seal 后 late PCM、late speech_end、`MIC_SESSION_END(ha_stop)` 不反杀 STT；endpoint_source 保持 server_target。
-- [ ] **Step 3:** RED：device speech_end 先到时仍走 device endpoint，Guard 不增加固定 speaker wait。
-- [ ] **Step 4:** RED：同一 final transcript 的 local hit/local miss→Qwen 行为与基线一致。
-- [ ] **Step 5:** 接线 Guard runtime；不改 Qwen socket、playback、follow-up ownership。
-- [ ] **Step 6:** 跑 integration + qwen/local pipeline 回归。
-- [ ] **Step 7:** 提交 `feat(tivoo): finalize local input from target speaker guard`。
-
-**Stop after this commit.**
-
----
-
-## Batch 9: no_target_speaker 生命周期与独立 deadline
-
-**本批目标：** 只实现“电视/他人持续讲话但目标用户从未出现”的受控无命令终态；不得把 no-target 伪装为 empty STT、valid transcript 或 Qwen fallback。
+**目标：** 只接通成功 target-end 路径：TARGET_ENDED → requested_end → effective normal EOF → best-effort S3 stop → Sherpa natural drain → 原 local-first/Qwen。同步修复新合同审查发现的 B2 两个缺口。
 
 **Files:**
+- Modify: `homeassistant/custom_components/tivoo/audio_session.py`
 - Modify: `homeassistant/custom_components/tivoo/assist_satellite.py`
 - Modify: `homeassistant/custom_components/tivoo/target_speaker/runtime.py`
-- Modify: `homeassistant/custom_components/tivoo/audio_session.py` only if controlled cancel needs a narrow helper
-- Modify/Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
-- Reuse: `test_assist_satellite.py`, `test_qwen_lifecycle.py`
+- Modify: `tests/homeassistant/custom_components/tivoo/test_p68_local_session.py`
+- Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
+- Regression: `tests/homeassistant/custom_components/tivoo/test_qwen_satellite.py`, `tests/homeassistant/custom_components/tivoo/test_p68_real_pipeline.py`, `tests/homeassistant/custom_components/tivoo/test_p68_lifecycle.py`（只运行，不因本批无关原因改写）。
 
-**Interfaces:**
-- Guard gate deadline uses the same semantic values as current command timeout: wake 5 s / follow-up 6 s.
-- non-target S3 `speech_start` must not cancel Guard deadline.
-- `on_no_target(session_id)` retires the current command as controlled cancel and requests existing MIC_CAPTURE_STOP; no normal endpoint is forged.
+**Interfaces/repairs:**
+- `AudioSessionManager.async_server_target_endpoint(session_id, requested_end_offset) -> bool` 仍保持 bool winner API。
+- 内部 `effective_end = max(local_consumer_cursor, min(requested_end, session.tail))`；保存 effective value 为 authoritative `logical_end_offset`。
+- 增加只读 `local_logical_end_offset(session_id) -> int | None` 供 telemetry/tests，不改变 consumer ownership。
+- server seal 成功后，在发送 stop 前/同一 HA 生命周期内只发一次正常 `on_activity(session_id, "speech_end")` 语义通知，让现有 coordinator 清 ACTIVE_LISTENING/记录 speech_ended；真正 `input_drained` 仍只由 iterator EOF callback 设置并取消 17 s timer。
+- requested_end = B7 `last_target_offset + B8 tail_bytes`，frame/sample 对齐；若 consumer 已越过 requested_end，保留已交付 PCM并直接在 current cursor 形成 EOF。
 
-- [ ] **Step 1:** RED：只有 confident non_target 时，wake 在 gate+5 s 内、follow-up 在 gate+6 s 内 no-target；不得继续到 17 s speech timeout。
-- [ ] **Step 2:** RED：uncertain/insufficient_speech 不能触发 no-target，仍回退现有 device/timeout。
-- [ ] **Step 3:** RED：no-target 后不产生 valid_stt、不调用 local intent、不调用 Qwen、不播放“操作失败”类误导反馈。
-- [ ] **Step 4:** 实现独立 target deadline；避免复制两套漂移的 magic number，抽出最小共享常量/语义即可，不重构整个 timer 系统。
-- [ ] **Step 5:** 实现 controlled no-command cleanup；旧 Guard callback stale no-op。
-- [ ] **Step 6:** 跑 focused integration + assist/qwen lifecycle 回归。
-- [ ] **Step 7:** 提交 `feat(tivoo): end local turns with no target speaker`。
+- [ ] **Step 1: RED effective cursor**
+  - consumer 尚未读 requested_end 后的尾部：可裁未读 tail。
+  - consumer 已读过 requested_end：effective_end=cursor，已交付 PCM 不回滚、不重复。
+  - consumer 已读 physical tail：server_target 仍可 normal EOF，但不能声称裁掉历史 TV PCM。
+- [ ] **Step 2: RED coordinator normal end**
+  - server seal 触发一次 speech_ended observation/display clear。
+  - `input_drained` 只有 iterator 到 effective_end 才为 true；STT_END 前条件保持。
+- [ ] **Step 3: RED races/late terminal**
+  - device/server first winner exactly-once。
+  - server seal 后 late PCM / late speech_end / `MIC_SESSION_END(ha_stop)` 幂等，不 abort/clear。
+  - stop send failure 不撤销 HA normal EOF。
+  - device endpoint 先到时不等 Guard、无固定 0.8～1.2 s 台阶。
+- [ ] **Step 4: RED routing**
+  - 同一 final transcript 的 local intent hit 仍本地。
+  - miss 仍交 Qwen text；Guard 不改 transcript/prompt。
+  - empty/failed STT 不因 target_seen 变 valid。
+- [ ] **Step 5: 最小 glue**
+  - runtime callback 只对 current session 调 `async_server_target_endpoint`；winner 失败即 stale。
+  - 不接管 TTS/playback/display/follow-up owner。
+- [ ] **Step 6: GREEN + real pipeline regression**
+  - focused integration + local session + qwen + real Wyoming fake peer。
+- [ ] **Step 7: 提交**
+  - `git commit -m "feat(tivoo): finalize input from wake anchored target guard"`
 
 **Stop after this commit.**
 
+---
+
+## Batch 13（条件）: Reliable no-target Clean Cancel
+
+**执行条件：** B8 报告明确 `no_target_enabled=true`，且给出统一 confident-non-target rule 与 target-wait deadline。否则整批标记 skipped，不实现。
+
+**目标：** 只解决“用户完成 wake 后没有说 command，但 TV/他人 speech_start 把现有输入拖到 15～17 s”的场景。no-target 是 controlled cancel，不是 normal EOF。
+
+**Files:**
+- Modify: `homeassistant/custom_components/tivoo/target_speaker/runtime.py`
+- Modify: `homeassistant/custom_components/tivoo/assist_satellite.py`
+- Modify: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
+
+**Contract:**
+- deadline 从本轮 `COMMAND_GATE` 起，使用 **B8 冻结值**；不能把 HA 5/6 s 或 S3 3/4 s 混称为同一个常量。
+- S3 普通 `speech_start` 仍按现有代码取消 HA command_timeout 并开启 17 s local_speech_timeout；Guard 自己的 target-wait deadline 不因此延长。
+- 只有 anchor ready + 持续 confident `non_target` + deadline 到达才允许 no-target。
+- uncertain / insufficient_speech / backend degraded → 不 no-target，进入 FALLBACK/基线。
+- no-target 调既有 `async_stop_session(..., "no_target_speaker")` / MIC_CAPTURE_STOP 路径；不设置 endpoint_source=server_target，不形成 empty transcript，不进 local intent/Qwen，不播放操作成功/失败反馈。
+
+- [ ] **Step 1: RED deadline**
+  - TV speech_start 后独立 Guard deadline 仍按 B8 frozen budget 收口。
+  - first/follow-up 都使用同一语义但可有 B8 分别冻结的预算。
+- [ ] **Step 2: RED false-negative protection**
+  - 任一 target evidence 或 uncertain 中断 no-target evidence。
+  - 短命令漏检样本不得被提前取消（直接使用 B8 hard cases）。
+- [ ] **Step 3: RED downstream**
+  - no-target 后 valid_stt=false、local/Qwen 未调用、正常 cancellation 状态被 Control Center 可识别。
+- [ ] **Step 4: 实现最小 timer/cancel**
+  - 不重构现有 timer 系统；Guard runtime 自己拥有一个 per-session target-wait timer。
+- [ ] **Step 5: GREEN + lifecycle regression**
+- [ ] **Step 6: 提交**
+  - `git commit -m "feat(tivoo): cancel turns with confirmed no target command"`
+
+**Stop after this commit.**
 
 ---
 
-## Batch 10: Guard 可观测性数据面接入 Control Center
+## Batch 14: Guard Observability Data Plane
 
-**本批目标：** 只把 Guard 的结构化摘要写入现有 Control Center turn/technical 数据面，不改前端布局，不让观察层成为 Guard owner。
+**目标：** 把合同要求的最小 Guard 摘要接入现有 Control Center turn/technical 数据面。观察层不拥有 endpoint，不增加 PCM 级推送。
 
 **Files:**
-- Modify: `homeassistant/custom_components/tivoo/control_center/models.py`
 - Modify: `homeassistant/custom_components/tivoo/control_center/observer.py`
-- Modify: `homeassistant/custom_components/tivoo/control_center/storage.py` only if persisted turn schema requires it
-- Modify: `homeassistant/custom_components/tivoo/assist_satellite.py` / Guard observation callback glue only
-- Create/Modify: `tests/homeassistant/custom_components/tivoo/test_control_center_target_speaker.py`
+- Modify: `homeassistant/custom_components/tivoo/assist_satellite.py`
+- Create: `tests/homeassistant/custom_components/tivoo/test_control_center_target_speaker.py`
+- Modify: `tests/homeassistant/custom_components/tivoo/test_control_center_websocket.py`
+- Regression: `tests/homeassistant/custom_components/tivoo/test_control_center_storage.py`, `tests/homeassistant/custom_components/tivoo/test_control_center_observer.py`, `tests/homeassistant/custom_components/tivoo/test_control_center_technical_log.py`（只运行，不因本批无关原因改写）。
 
 **Data contract:**
-- 每轮可查询 `endpoint_source=device|server_target|timeout|cancel`。
-- Guard enabled 时记录相对 timing：first_target、last_target、server_endpoint/no_target/fallback。
-- score 只保留必要摘要（例如 min/max/last 或 decision counts），不得保存完整 profile/embedding/model feature。
-- server endpoint “节省时间”只能相对已知原 deadline 计算；不能虚构设备原本何时会 endpoint。
+- 每轮 summary 至少能区分 `endpoint_source=device|server_target|timeout|cancel`。
+- `milestones` 或等价结构记录：anchor ready/fail/replaced/destroyed、anchor generation/root session、first_target、last_target、TARGET_GRACE、TARGET_ENDED、fallback reason。
+- backend 只记录 decision counts、有限 last/min/max score（若 B8 backend 有 score）和 inference p50/p95/last 摘要；不写 embedding/reference PCM。
+- server-target “节省时间”只在有明确 baseline deadline 的情况下计算，不伪造“设备原本会在何时 endpoint”。
+- 相同 reference/backend/backlog 错误每轮只记录一次状态转移，不每 200～300 ms 刷 warning。
 
-- [ ] **Step 1:** RED：device/server_target/timeout/cancel 序列化与历史 round-trip。
-- [ ] **Step 2:** RED：target milestones/fallback/no-target 与当前 turn/session 关联；stale Guard event 不污染新 turn。
-- [ ] **Step 3:** RED：普通日志/历史 JSON 不包含完整 profile payload、embedding 或 raw PCM。
-- [ ] **Step 4:** 实现最小模型和 observer glue；不得从 Control Center 反向驱动 endpoint/state。
-- [ ] **Step 5:** 跑 Control Center observer/storage + target-speaker focused tests。
-- [ ] **Step 6:** 提交 `feat(tivoo): record target speaker guard telemetry`。
+- [ ] **Step 1: RED turn summary**
+  - device/server_target/timeout/cancel round-trip。
+  - follow-up 的 guard milestones 属于 child turn，但 anchor root 可关联 parent。
+- [ ] **Step 2: RED stale/privacy**
+  - retired session event 不污染新 turn。
+  - serialized history/log 不含 PCM bytes、embedding、model feature。
+- [ ] **Step 3: 实现 observer API**
+  - 扩宽现有 `_Draft.milestones` 为 JSON-safe object 摘要；尽量复用现有 `TurnSummary.milestones: Mapping[str, object]`，不另建大 schema。
+- [ ] **Step 4: 实现 runtime observation glue**
+  - 所有 observer 异常仍由现有 `_observe`/Guard observation boundary 隔离。
+- [ ] **Step 5: GREEN + Control Center regressions**
+- [ ] **Step 6: 提交**
+  - `git commit -m "feat(tivoo): record wake anchor guard telemetry"`
 
 **Stop after this commit.**
 
 ---
 
-## Batch 11: Control Center 最小展示
+## Batch 15: Control Center Minimal Guard Display
 
-**本批目标：** 在现有对话详情/技术视图显示 Batch 10 已有数据；只做观察展示，不增加模型调参、阈值编辑或 enrollment 控制台。
+**目标：** 只展示 B14 已有结构化数据；不增加模型配置、阈值编辑、enrollment、手动 endpoint 按钮。
 
 **Files:**
-- Modify: `homeassistant/custom_components/tivoo/control_center/websocket.py` only if current detail API未自动带出新字段
 - Modify: `homeassistant/custom_components/tivoo/control_center/frontend/tivoo-control-center.js`
-- Modify: `tests/homeassistant/custom_components/tivoo/test_control_center_websocket.py`
 - Modify: `tests/homeassistant/custom_components/tivoo/test_control_center_frontend.py`
 
 **UI minimum:**
 - endpoint source。
-- target first/last timing。
-- server target / no-target / fallback 状态。
-- similarity/decision 摘要。
-- 可计算时显示 server endpoint 相对原 deadline 节省量。
-- degraded 原因只显示一次摘要，不逐 window 刷屏。
+- anchor 状态 / 是否复用 follow-up anchor。
+- first/last target、grace/end/fallback timing。
+- backend decision/latency 摘要。
+- degraded/fallback reason。
+- 无 Guard 数据的旧 turn 正常显示，不报错。
 
-- [ ] **Step 1:** RED：WebSocket detail 返回最小 Guard summary，缺 Guard 数据的历史 turn 仍兼容。
-- [ ] **Step 2:** RED/静态断言：前端能渲染 device/server_target/no-target/fallback，且没有阈值输入/模型控制。
-- [ ] **Step 3:** 实现最小展示，不增加主动轮询和 PCM 级 UI 推送。
-- [ ] **Step 4:** 跑 websocket/frontend + Control Center 全部专项测试。
-- [ ] **Step 5:** 提交 `feat(tivoo): show target speaker guard status`。
+- [ ] **Step 1: RED frontend/backward compatibility**
+  - 使用 B14 已经由现有 WebSocket `row.to_dict()` 暴露的 milestones fixture；旧 turn 没有 Guard keys 时详情页仍可渲染。
+- [ ] **Step 2: RED/static frontend assertions**
+  - 不存在 threshold/profile/enrollment 控件。
+  - 不主动轮询 PCM/score stream。
+- [ ] **Step 3: 实现最小详情展示**
+- [ ] **Step 4: GREEN + Control Center suite**
+- [ ] **Step 5: 提交**
+  - `git commit -m "feat(tivoo): show wake anchor guard status"`
 
 **Stop after this commit.**
 
 ---
 
-## Batch 12: 真实 NAS + S3 + 电视端到端 A/B 与 leading-trim 决策
+## Batch 16: Real S3 + NAS + HA + TV Acceptance and V1 Closeout
 
-**本批目标：** 用已经接通的生产路径做真实验收，冻结实际可部署参数，并只回答一个额外问题：target 前电视对白是否严重污染 Sherpa，以至于必须做 leading trim。此批不实现 leading trim。
+**目标：** 不再扩大功能，只用真实生产链验证所有 HARD ACCEPTANCE / empirical gate 参数在集成后仍成立，给出 deploy / no-deploy 结论并收口文档。
 
 **Files:**
-- Create: `docs/superpowers/reports/2026-11-28-target-speaker-guard-v1-live-ab.md`
-- Optional evidence under ignored `.superpowers/target-speaker-guard/`
-- Production code only允许修正明显测试夹具/参数配置错误；发现功能缺陷时停止并单独回到 owning Batch 修复，不在验收批“顺手改”。
+- Create: `docs/superpowers/reports/2026-11-28-wake-anchor-target-activity-v1-acceptance.md`
+- Update: `docs/superpowers/plans/2026-11-28-target-speaker-guard-v1-implementation-plan.md`
+- Update: `docs/README.md`
+
+**验收批边界：** 生产代码只允许修正验收暴露出的测试/配置错误；真正功能缺陷必须回 owning Batch 修复并重新执行相应门禁，B16 不顺手改架构。
 
 **Required scenarios:**
-- 安静环境目标用户短命令：device endpoint，应与 baseline 等价，无固定 0.8–1.2 s 台阶。
-- TV 持续 + 目标用户命令：server_target，target end→endpoint p95 目标约 <=1.2 s。
-- 只有 TV：清晰 non-target 时在 gate 5 s/6 s 内 no-target；不进 Qwen。
-- overlap/低置信度：允许 uncertain/fallback，不能为了快误截断。
-- backend/profile/推理故障：完整退回 device endpoint + timeout。
-- 长时间 TV：worker/PCM/task 有界，无 backlog 累积。
+- 真人 A、真人 B 分别首次 wake，无 enrollment，均建立自己的 ephemeral anchor。
+- A/B 连续轮换：新 wake 立即替换旧 anchor。
+- 同一 conversation follow-up：复用 anchor，但 child session 重新确认 target。
+- 安静短命令：device endpoint wins，Guard enabled 不出现固定 0.8～1.2 s 延迟台阶。
+- TV 持续 + target 短命令：TARGET_ACTIVE→GRACE→ENDED→server_target normal EOF，不等 15～17 s。
+- 自然短停顿：不误封口。
+- TV / person-B negative：不频繁 false target；边界条件 uncertain/fallback。
+- backend/reference/network/CPU fault：完整 fail-open，valid STT 仍按 local-first/Qwen。
+- server endpoint race/late PCM/late speech_end/late ha_stop/stop-send failure：normal STT 不被反杀。
+- 长时间 TV：NAS target worker、HA scheduler、S3 ring/fragment 全有界，无持续 backlog/leak。
+- 若 B13 被启用：TV-only no-target 必须通过；若 B13 skipped，明确验证现有 timeout 仍作为保险。
+- 不使用 S3 额外播放来“制造”声学样本；只有对应验收本身需要且用户明确允许时才进行真实输出测试。
 
-- [ ] **Step 1:** 部署当前分支到真实 HA/NAS；确认 S3 固件 hash 未改变。
-- [ ] **Step 2:** 运行安静 baseline A/B，记录 endpoint、STT 文本、总耗时和 Guard 调度增量。
-- [ ] **Step 3:** 运行真实 TV 正/负场景，记录 similarity/decision 分布、target end→endpoint、错误类型。
-- [ ] **Step 4:** 验证 no-target、fallback、stop ack、late terminal、unload/supersede。
-- [ ] **Step 5:** 比较“target 前 TV 声保留”对 Sherpa final transcript 的实际影响；只有出现稳定且明显的首部污染才判定 `leading_trim_required=true`。
-- [ ] **Step 6:** 报告 PASS/FAIL 与最终参数；删除非必要原始命令 PCM，只保留允许的统计/日志证据。
-- [ ] **Step 7:** 若不需要 leading trim，跳过 Batch 13；若需要，明确记录失败样本与最小所需 pre-roll 目标后进入 Batch 13。
-- [ ] **Step 8:** 提交验收报告和必要参数文档更新。
+**Measurements:**
+- S3 app hash、ESP-SR/model版本、effective AFE pipeline。
+- reference ring/snapshot bytes、fragment count、reference transport latency、command PCM continuity。
+- S3 feed/fetch error、RX gap、capture overrun、PSRAM/internal/DMA余量。
+- target inference p50/p95、window freshness、queue replacement/drop。
+- 人工标注 target last speech → HA server seal p50/p95；初始目标 p95 <=1.2 s。
+- quiet baseline device endpoint/STT total latency A/B。
+- final transcript/local route/Qwen/playback non-regression。
+- Control Center 只保留允许摘要，原始 PCM/embedding 清理完成。
 
-**Stop after this commit.**
-
----
-
-## Batch 13（条件）: leading holdback / 首部 logical boundary
-
-**执行条件：** 只有 Batch 12 明确记录 `leading_trim_required=true` 才执行。否则整个 Batch 跳过，不为了“完整功能”实现。
-
-**本批目标：** 只解决 target 前电视对白对 Sherpa 的已证实污染；不改变 server logical-end、Guard state、backend、no-target。
-
-**Files:**
-- Modify: `homeassistant/custom_components/tivoo/audio_session.py`
-- Modify: `homeassistant/custom_components/tivoo/assist_satellite.py` only for start-boundary glue if needed
-- Modify/Create: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
-- Reuse: `test_p68_local_session.py`, `test_qwen_satellite.py`
-
-**Contract:**
-- Pipeline/consumer 仍立即建立并发送 STT_READY；ingress 持续接 PCM。
-- 只有尚未向 Sherpa yield 任何命令 PCM 时，才允许一次性把 logical start 推进到 `first_target - pre_roll`。
-- device endpoint 抢先、Guard fallback 或首裁剪无收益时，立即按原 start 释放，不固定等待完整 speaker window。
-- 一旦已经向 Sherpa yield PCM，禁止 rewind/reopen/重复发送。
-- 命令内部不按 speaker score 剪洞。
-
-- [ ] **Step 1:** RED：首部 TV + target 时 Sherpa 只看到 pre-roll + target 区间；start 只推进一次。
-- [ ] **Step 2:** RED：device endpoint 在 target confirm 前到达时完整释放原 start→tail，不丢轮。
-- [ ] **Step 3:** RED：fallback 立即释放 holdback；已经 yield 后不允许 rewind。
-- [ ] **Step 4:** 实现最小 holdback/logical start；pre-roll 使用 Batch 12 实测值。
-- [ ] **Step 5:** 跑 local session + integration + qwen regression。
-- [ ] **Step 6:** 在真实 TV 场景重跑导致 Batch 12 判定需要 trim 的样本，确认收益而无固定新增等待。
-- [ ] **Step 7:** 提交 `feat(tivoo): trim leading non-target command audio`。
-
-**Stop after this commit.**
-
----
-
-## Batch 14: V1 最终放行验收与文档收口
-
-**本批目标：** 不再实现功能，只验证最新提交是否满足全部合同门禁，整理最终证据并给出可部署/不可部署结论。
-
-**Files:**
-- Create: `docs/superpowers/reports/2026-11-28-target-speaker-guard-v1-acceptance.md`
-- Update only if necessary: docs map / plan checkboxes / contract status wording
-- No production behavior changes.
-
-- [ ] **Step 1:** 跑 Target Speaker 全部专项：
-  `test_target_speaker_state.py`、backend、profile、runtime、integration、Control Center。
-- [ ] **Step 2:** 跑现有 local audio/Assist/Qwen/Control Center 回归集合，记录精确 pass/fail；既有 baseline failure 必须与基线对照，不能直接声称全绿。
-- [ ] **Step 3:** `git diff --check`、compile/import check、task leak/cleanup 检查。
-- [ ] **Step 4:** 实机复核至少：安静 device endpoint、TV+target server_target、TV-only no-target、Guard degraded fallback。
-- [ ] **Step 5:** 核对 V1 放行门禁逐项：model fingerprint、profile compatibility、target/TV 分离区间、normal EOF、late terminal、无固定安静延迟、local/Qwen 非回归、实时 inference、Control Center 隐私。
-- [ ] **Step 6:** 报告 leading trim 是否执行/为何跳过，并确认未修改 S3 固件。
-- [ ] **Step 7:** 更新计划执行状态和最终 acceptance 文档。
-- [ ] **Step 8:** 只提交文档收口：`docs(tivoo): record target speaker guard v1 acceptance`。
+- [ ] **Step 1: 全部自动化专项**
+  - ESP32 wake-reference/AFE/diagnostics/turn tests。
+  - Sherpa target + existing KWS/STT/TTS tests。
+  - HA target state/reference/backend/runtime/integration + local/Qwen/Control Center regressions。
+- [ ] **Step 2: 完整 build/import/static verification**
+  - S3 locked build。
+  - HA compile/import。
+  - `git diff --check`。
+- [ ] **Step 3: 真实部署前核对**
+  - B8 model fingerprint/参数必须与 production provider 完全一致；任何变化先重跑 B8。
+- [ ] **Step 4: 真实安静 A/B**
+  - device endpoint、文本、总耗时、固定延迟检查。
+- [ ] **Step 5: 真实 TV + 两真人 A/B**
+  - 记录 target/negative decision、server endpoint、自然停顿、交叉 speaker。
+- [ ] **Step 6: fault/stress**
+  - target provider unavailable、connection drop、queue overload、unload/supersede、长时间 TV。
+- [ ] **Step 7: 参数不再现场随意调**
+  - 若必须改 threshold/window/grace/tail/model，返回 B8 重跑门禁；B16 不能一边调一边宣布 PASS。
+- [ ] **Step 8: leading contamination 裁决**
+  - 如果 endpoint 正确后仍稳定出现 target 前 TV 对 transcript 的明显污染，只记录为 follow-up issue；根据 C087 先修订合同再另建 leading-holdback 计划，本 V1 不临时加 rewind/holdback。
+- [ ] **Step 9: 写 acceptance**
+  - 逐项映射 WTAG-A001～A042，注明 PASS/FAIL/SKIP（A025 仅 B13 enabled 时为 hard assertion）。
+- [ ] **Step 10: 文档收口提交**
+  - `git commit -m "docs(tivoo): record wake anchored guard v1 acceptance"`
 
 **Stop after this commit.**
 
 ---
 
-## Task Dependency Summary
+## Dependency Summary
 
 ```text
-B1 pure state
- ├──────────────┐
-B2 server EOF   │
-B3 PCM observer │
- └──────┬───────┘
-        v
-B4 real backend/model empirical gate  -- NO-GO => STOP
+B1 state core (historical, partial)
+B2 server normal EOF (historical, partial)
+B3 non-owning PCM observer (historical, reusable)
+B4 old CAMPPlus CPU probe (historical, performance evidence only)
         |
         v
-B5 backend + worker
-        |
-B6 profile store
+B5 S3 wake-reference capture
         |
         v
-B7 Guard runtime
+B6 bounded TVIO reference transport + HA assembler
         |
-        v
-B8 server_target integration
-        |
-        v
-B9 no-target lifecycle
-        |
-        v
-B10 observability data
-        |
-        v
-B11 minimal UI
-        |
-        v
-B12 real live A/B
-   | no trim needed
-   |----------------------> B14 final acceptance
-   |
-   | trim required
-   v
-B13 conditional leading trim
-   |
-   v
-B14 final acceptance
+        +-------> B7 state rebase
+        |           |
+        +-----------+
+              |
+              v
+B8 real wake-anchor empirical gate  -- NO-GO --> STOP / evaluate PVAD then rerun B8
+              |
+             PASS
+              v
+B9 Sherpa/Wyoming target provider
+              |
+              v
+B10 HA target client + bounded window scheduler
+              |
+              v
+B11 conversation anchor runtime / follow-up / supersede
+              |
+              v
+B12 server_target normal EOF integration
+              |
+              +------ B13 no-target (ONLY if B8 enabled it)
+              |
+              v
+B14 observability data
+              |
+              v
+B15 minimal UI
+              |
+              v
+B16 real end-to-end acceptance
 ```
+
+## Contract Coverage Map
+
+| Contract area | Owning batches |
+|---|---|
+| WTAG-C001～C010 product/architecture boundaries | Global Constraints, B11, B12, B16 |
+| WTAG-C011～C024 / A007～A012 S3 reference | B5, B6, B8, B16 |
+| WTAG-C025～C032 / A001～A006 anchor lifecycle | B11, B16 |
+| WTAG-C033～C042 / A013～A019 backend | B8, B9, B16 |
+| WTAG-C043～C051 worker/side tap | B10, B11, B16 |
+| WTAG-C052～C061 state | B7, B11 |
+| WTAG-C062～C068 / A025 no-target | B11, conditional B13 |
+| WTAG-C069～C083 / A020～A033 endpoint | B12, B16 |
+| WTAG-C084～C089 PCM boundary | B8, B12, B16 |
+| WTAG-C090～C102 follow-up/failure | B11, B16 |
+| WTAG-C103～C116 downstream/performance | B9～B12, B16 |
+| WTAG-C117～C124 observability/privacy | B14～B16 |
+| WTAG-C125～C134 out-of-scope guardrails | Global Constraints + every review gate |
 
 ## Self-Review Notes
 
-- **Spec coverage:** C01–C111 和 A01–A33 均有 owning Batch；S3 零变更由 Global Constraints + B12/B14 实机 hash 验证覆盖。
-- **Single-session sizing:** backend/model 实测、生产 adapter、profile、runtime、endpoint integration、no-target、Control Center、live A/B、leading trim 均拆开；没有一个任务同时要求模型研究 + 生命周期重构 + UI + 实机验收。
-- **Type/interface consistency:** B1 产出 state/models；B5 只实现稳定 backend interface；B7 组合而不重定义；B8/B9 只消费 runtime callback；B10/B11 只观察。
-- **Optional scope:** leading trim 明确受 B12 数据门禁控制；不会因为计划里写了就默认实现。
-- **Failure behavior:** backend/profile/worker failure 的唯一生产策略是 fail-open；no-target 是 cancel，不是 normal EOF；server_target 才扩展 normal EOF。
-- **Review focus coverage:** stop ack 由 B2/B8；single consumer 由 B3/B7；no-target deadline 由 B9；endpoint race/stale 由 B2/B7/B8；backlog 由 B5/B7/B12。
+- **Spec coverage:** 新合同 C001～C134、A001～A042 均有明确 owning Batch；旧 plan 中 profile/enrollment 相关 B5/B6 已完全删除。
+- **真实代码一致性:** authoritative wake 复用 `p68_afe_flow::detect()`/WAKE；START 由 `p68_local_turn` 先发；TVIO 使用现有 7778/capability/FIFO；HA 继续由 `AudioSessionManager` 唯一消费；follow-up 复用现有 parent/grant；重推理落在已有 sherpa_onnx NAS runtime。
+- **单会话可执行性:** S3 capture、wire transport、纯状态机、empirical gate、NAS provider、HA client、runtime lifecycle、server EOF、optional no-target、telemetry、UI、live acceptance 分开；任何批次都不同时做模型研究 + 生命周期 + UI + 实机。
+- **YAGNI:** 不实现永久 profile、owner authorization、second AFE、TSE/TS-ASR、TV false-wake 判定、leading holdback、云端 speaker service；no-target 有数据才做。
+- **Fail-open:** reference/backend/worker/uncertain/CPU/IPC 的失败都只影响 Guard；现有 device endpoint/Sherpa/local-first/Qwen 保留。
+- **Latency:** reference 不阻塞 command FIFO；quiet device endpoint 不等 Guard；TV endpoint 的 1.2 s 目标从真人最后发声计完整 window+queue+inference+grace+HA scheduling。
+- **Privacy:** 生产不存 PCM/embedding；B8/B16 仅显式短期声学样本。
+- **Old B4:** 只保留 CAMPPlus CPU 性能证据，不再把“没有 fixed enrollment 样本”作为路线 NO-GO。
 
 ## Execution Handoff
 
-本计划的推荐执行方式是 **Subagent-driven / 每 Batch 独立上下文**：任务数量较多，且 B2/B8/B9 都涉及音频生命周期竞态，独立上下文 + 每批次独立审查比在一个长会话连续推进更稳。每个 Batch 完成并提交后停止，下一会话明确指定“仅完成 Batch N”，不得超额执行。
+从下一会话开始应明确指定“仅完成 B5”。每个 Batch 完成并提交后停止；B8 是新的硬门禁，未 PASS 不进入 B9。推荐继续使用每 Batch 独立上下文，涉及 B6/B11/B12 的协议与生命周期竞态尤其不适合在一个超长上下文中连续跨批执行。

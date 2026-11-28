@@ -191,7 +191,7 @@ server_target
 | WTAG-C002 | **无 enrollment** | V1 不要求用户提前录制多句语音，不存在首次使用前的 speaker enrollment 门槛。 | HARD BOUNDARY |
 | WTAG-C003 | **无永久 speaker profile** | 不持久化可跨会话识别某人的 target profile；conversation terminal 后 anchor/runtime feature 必须释放。 | HARD BOUNDARY |
 | WTAG-C004 | **Guard 只决定 target activity / 输入边界** | Guard 不产生 transcript、intent、entity、Qwen prompt 或权限判断。 | HARD BOUNDARY |
-| WTAG-C005 | **最终 STT 不变** | 最终文本仍由现有 Sherpa Paraformer Device Endpoint 得到。 | REUSED |
+| WTAG-C005 | **最终 STT 不变** | 最终文本仍由现有 Sherpa Paraformer device-endpoint provider 在 device/server_target normal EOF 后产生。 | REUSED |
 | WTAG-C006 | **后半路由不变** | 最终文本后仍走现有 local intent → Qwen text fallback。 | REUSED |
 | WTAG-C007 | **local MIC session 专用** | V1 只作用于本地 wake/follow-up 的 local MIC session，不影响其它音频/诊断路径。 | DECIDED |
 | WTAG-C008 | **每个 MIC session 单一 Guard owner** | 状态、timer、inference result、endpoint callback 必须以当前 session_id/generation 校验；旧轮无副作用。 | HARD BOUNDARY |
@@ -208,13 +208,13 @@ server_target
 | WTAG-C014 | **reference ring 常驻但有界** | S3 只保存覆盖 wake 所需的最近短窗口；初始设计约 1.5～2.0 s，最终值实测冻结。 | EMPIRICAL GATE |
 | WTAG-C015 | **ring 优先 PSRAM 且不得影响实时 AFE** | ring 写入必须 O(1)/bounded；不得阻塞 feed/fetch 或造成新增 drop/overrun。 | HARD ACCEPTANCE |
 | WTAG-C016 | **只有合法 wake 才快照 reference** | 普通 VAD speech、电视对白、未确认 WakeNet candidate 均不得创建 anchor。 | HARD BOUNDARY |
-| WTAG-C017 | **多麦 wake 仍遵守现有 confirmed 规则** | 沿用当前 DETECTED→CHANNEL_VERIFIED 合并规则；不得用候选帧提前创建 authoritative anchor。 | REUSED |
+| WTAG-C017 | **多麦 wake 仍遵守现有 confirmed 规则** | 沿用当前 AFE flow 接受的合法 wake（含 rearm/抑制条件），不能仅凭 vendor DETECTED 或 VERIFIED 原始事件创建 anchor；以实际获准创建的 local_wake session 为归属。 | REUSED |
 | WTAG-C018 | **`wake_word_length` 仅作为辅助** | 可用于估算 wake 区间，但不得假设 verified sample - wake_word_length 是绝对精确起点。 | HARD BOUNDARY |
-| WTAG-C019 | **reference 必须包含边界冗余** | wake 词前后保留有限 margin，避免确认延迟/BSS/VAD cache 导致 anchor 截断；具体值实测冻结。 | EMPIRICAL GATE |
-| WTAG-C020 | **reference 每个 wake 最多发送一次 authoritative payload** | 同一 wake candidate/verified 重复事件不得重复创建多个 anchor；重传若需要必须有同一 generation/idempotency。 | HARD BOUNDARY |
+| WTAG-C019 | **reference 必须包含边界冗余** | 保留有限 margin；在下一次 vendor fetch 前复制所需 PCM，AFE reset/discontinuity 时清除旧 ring，不能拼接不连续音频或把提示音纳入 anchor；具体窗口实测冻结。 | EMPIRICAL GATE |
+| WTAG-C020 | **每个 wake 最多一个 authoritative reference** | 一次逻辑 reference 可由有限分片组成；同一 wake session UUID 只允许完成一次 anchor，不需要额外重传机制。 | HARD BOUNDARY |
 | WTAG-C021 | **禁止持续上传 idle PCM** | 新能力不得把待机常驻采集变成持续网络上传；只在合法 wake 后发送 bounded reference。 | HARD BOUNDARY |
-| WTAG-C022 | **reference 发送不能阻塞 command PCM** | wake-reference transport 必须与正常 command ingress 解耦；reference 失败不能堵塞现有 MIC PCM。 | HARD BOUNDARY |
-| WTAG-C023 | **reference 有明确 session/conversation 归属** | payload 至少能关联当前 wake generation / conversation owner，禁止晚到 reference 绑定到新 wake。 | HARD BOUNDARY |
+| WTAG-C022 | **reference 发送不能阻塞 command PCM** | 当前 TVIO 单消息上限 16 KiB、MIC_PCM 4 KiB；约 48～64 KiB reference 必须使用独立语义的有界分片，不混入 MIC_PCM/STT，不扩大全局帧上限。复用既有连接与能力协商，低优先级发送，不阻塞 AFE/command PCM；不支持、缺片或未及时完成即 fallback。 | HARD BOUNDARY |
+| WTAG-C023 | **reference 有明确 session/conversation 归属** | 以已接受的 local_wake MIC session UUID 作为 wake anchor key，复用现有 parent_session_id/followup grant 传递归属；分片需明确所属 UUID、总长度及 offset，旧轮或无归属 reference 不接纳。 | HARD BOUNDARY |
 | WTAG-C024 | **S3 不跑 speaker embedding** | V1 的 speaker-conditioned inference 放 NAS/HA 侧，本期不把 CAMPPlus/PVAD 部署到 S3。 | HARD BOUNDARY |
 
 ### 6.3 WakeAnchor 生命周期与身份边界
@@ -223,7 +223,7 @@ server_target
 |---|---|---|---|
 | WTAG-C025 | **WakeAnchor 是 ephemeral** | anchor 只为当前 conversation 服务；不得跨重启/跨 conversation 自动复用。 | HARD BOUNDARY |
 | WTAG-C026 | **不写持久 profile storage** | 不新增 profile_id、owner_id、用户向量数据库或 enrollment store。 | HARD BOUNDARY |
-| WTAG-C027 | **conversation terminal 必须销毁 anchor** | 正常结束、取消、unload、disconnect、超时最终收口后，reference/embedding/feature runtime 不再可用于新轮。 | HARD BOUNDARY |
+| WTAG-C027 | **conversation terminal 必须销毁 anchor** | 正常结束、取消、unload、disconnect、最终超时后销毁；现有 on_end(reason=followup) 是合法交接而非 conversation terminal，按 parent grant 保留 anchor 至后继轮或最终结束。 | HARD BOUNDARY |
 | WTAG-C028 | **follow-up 可复用同一 anchor** | 同一连续对话的 follow-up 默认复用当前 WakeAnchor，以避免每轮重新唤醒。 | DECIDED |
 | WTAG-C029 | **每个 follow-up GuardState 独立 reset** | 可复用 anchor，但 target active/grace/end、score history、timer 不得跨 MIC session 继承。 | HARD BOUNDARY |
 | WTAG-C030 | **新合法 wake 必须替换旧 anchor** | 任意新 wake supersede 旧 conversation anchor；旧 inference/reference/result 全部 stale。 | HARD BOUNDARY |
@@ -250,13 +250,13 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C043 | **重推理不得运行在 HA event loop** | inference 必须在独立 worker/executor/local service 中执行。 | HARD BOUNDARY |
-| WTAG-C044 | **复用 non-owning local PCM observer** | Guard 通过当前 B3 side tap 观察同一份 ingress PCM，不建立第二个 local STT consumer。 | REUSED |
+| WTAG-C044 | **复用 non-owning local PCM observer** | 通过 B3 set_local_pcm_observer 观察已接收 ingress PCM；同步 callback 只做有界轻量投递，异常在 observer 边界隔离并使 Guard fallback，不能传播至 ingress/transport。不得另开 STT consumer。 | REUSED |
 | WTAG-C045 | **STT consumer ownership 不变** | STT_READY、consumer cursor、input_drained 仍由现有 local STT consumer 负责。 | REUSED |
 | WTAG-C046 | **不按 20 ms 帧做重 IPC/inference** | side tap 可接 20 ms PCM，但必须在本地聚合成分析 step/window，不能每帧启动重请求。 | HARD BOUNDARY |
 | WTAG-C047 | **analysis queue 有界** | 每 session inference queue/task 数必须有固定上限。 | HARD BOUNDARY |
 | WTAG-C048 | **过期窗口直接丢弃/fallback** | backlog 超过实时预算时不得补算几秒前窗口后再触发 endpoint。 | FAIL-OPEN |
 | WTAG-C049 | **Guard 不复制完整 HANDOFF history** | Guard 只保留 backend 当前 window、step overlap 和有限状态；不得额外复制完整约 15 s session PCM。 | HARD BOUNDARY |
-| WTAG-C050 | **offset 使用 ingress 坐标** | target start/end、logical end 必须使用 session ingress byte/sample offset，不得用 wall clock 猜测。 | HARD BOUNDARY |
+| WTAG-C050 | **offset 使用 ingress 坐标** | command 分析使用 MIC session ingress S16LE byte offset；wake ring 的 AFE sample index 属于独立坐标，不参与 command 裁剪。grace/活动边界基于音频进度，结果返回时间仅用于新鲜度与性能统计。 | HARD BOUNDARY |
 | WTAG-C051 | **worker crash 不影响主链** | worker/service unavailable 时当前 session 进入 FALLBACK，existing device endpoint/STT 继续。 | FAIL-OPEN |
 
 ### 6.6 Guard 状态机
@@ -264,13 +264,13 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C052 | **合法 wake 后进入 WAIT_ANCHOR** | anchor 尚未完成时不得假设 target identity 已可用。 | DECIDED |
-| WTAG-C053 | **anchor ready 后进入 WAIT_TARGET** | 只有 reference/backend 初始化成功后才允许 target activity decisions 成为 authoritative。 | HARD BOUNDARY |
+| WTAG-C053 | **anchor ready 后进入 WAIT_TARGET** | 仅在 reference/backend 成功且当前 MIC session 有效时启用判定；anchor 初始化不阻塞 STT_READY 或 PCM；初始化赶不上短命令时按基线完成，不补发过期决策。 | HARD BOUNDARY |
 | WTAG-C054 | **S3 speech_start 不等于 target** | 普通 VAD speech 只能表示存在人声；不得直接进入 TARGET_ACTIVE。 | HARD BOUNDARY |
 | WTAG-C055 | **TARGET_ACTIVE 需稳定 target 证据** | 连续数/聚合窗/模型 posterior 规则由 empirical gate 锁定；不得单窗激活。 | EMPIRICAL GATE |
 | WTAG-C056 | **TARGET_GRACE 保护自然停顿** | target 暂时缺失先进入 grace，不得立即 endpoint。 | HARD BOUNDARY |
 | WTAG-C057 | **TARGET_ENDED 仅在已见 target 后成立** | 本轮从未进入 TARGET_ACTIVE 时不得产生 server_target normal EOF。 | HARD BOUNDARY |
-| WTAG-C058 | **uncertain 不推进 target end** | 持续 uncertain 时保持/退回 fallback；不能把“不知道”当“target 已走”。 | FAIL-OPEN |
-| WTAG-C059 | **last_target_offset 来自可信活动边界** | logical end 的基准是最后可信 target activity，而不是模型结果返回时刻。 | HARD BOUNDARY |
+| WTAG-C058 | **uncertain/insufficient_speech 不冒充 non_target** | uncertain 中断连续结束证据（含 grace 计时），持续不确定则 fallback；insufficient_speech 仅表示缺少有效语音，不能单独作为 TV/non_target 证据或触发 no-target，结束判定需经验门禁确认其适用性。 | FAIL-OPEN |
+| WTAG-C059 | **last_target_offset 来自可信活动窗口** | 若 backend 仅提供整窗 embedding score，last_target_offset 是最后可信窗口的音频末端（非精确音素边界）；采用经实测验证的保守 tail，不得宣称具有帧级源分离精度。 | HARD BOUNDARY |
 | WTAG-C060 | **状态机参数不得写死在领域核心** | window/step/threshold/grace/tail 等由配置/冻结参数提供，状态核心只消费 decision/offset。 | HARD BOUNDARY |
 | WTAG-C061 | **每个 MIC session reset** | new session 必须清空 target state、grace timer、pending analysis 与 stale decision。 | HARD BOUNDARY |
 
@@ -279,11 +279,11 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C062 | **wake anchor 与 command target 必须再次关联** | wake 本身建立 anchor，但命令阶段仍需确认同一 speaker 出现后才进入 TARGET_ACTIVE。 | HARD BOUNDARY |
-| WTAG-C063 | **no-target 不能由普通 TV speech 自动成立** | 只有 anchor 已可靠、backend 有持续 confident non_target 且达到生命周期预算时，才允许 no-target clean terminal。 | HARD BOUNDARY |
+| WTAG-C063 | **no-target 为可选优化** | V1 先完成已确认 target 的正常 EOF。仅当 empirical gate 证明持续 confident non_target 可可靠区分真正无命令与漏检短命令，才启用 no-target clean terminal；否则保留现有 device/timeout，不作为 V1 放行前提。 | EMPIRICAL GATE |
 | WTAG-C064 | **uncertain 不得 no-target** | 混合/低信噪/短语音时回退现有 timeout，而不是提前取消。 | FAIL-OPEN |
 | WTAG-C065 | **device endpoint 抢先时保留旧行为** | WAIT_ANCHOR/WAIT_TARGET 中若 S3 已正常 speech_end，不能因 target 尚未确认而丢掉该轮；按旧 device endpoint/STT 处理。 | HARD BOUNDARY |
-| WTAG-C066 | **no-target 不进入 STT intent/Qwen** | 明确 no-target clean terminal 时不构造空 transcript、不触发 Qwen。 | HARD BOUNDARY |
-| WTAG-C067 | **no-target 预算复用现有 gate 生命周期语义** | 首轮/follow-up 的具体 deadline 后续重新核销现有常量；不得因 TV 的 speech_start 无限延长 target-wait。 | DECIDED |
+| WTAG-C066 | **启用时 no-target 不进入 STT intent/Qwen** | 已开启的 STT consumer 通过现有生命周期取消收尾（非 normal EOF），不可生成空 transcript 或进入 intent/Qwen；未启用时不增加该终态。 | HARD BOUNDARY |
+| WTAG-C067 | **no-target 预算复用现有 gate 生命周期语义** | 若启用，以 COMMAND_GATE 为起点；当前 S3 speech_start 校验为首轮 3 s/follow-up 4 s，HA command_timeout 为 5 s/6 s，普通 speech_start 会取消该 timer 并开启 17 s speech timeout。不得将 5/6 s 当成 S3 gate 常量，也不得改动现有 timer 来强制提前终止；可选 target-wait 预算由实测冻结。 | EMPIRICAL GATE |
 | WTAG-C068 | **no-target 设备收尾复用现有 stop 能力** | 若需要提前取消设备 capture，优先复用现有 MIC_CAPTURE_STOP；不得新增不必要协议。 | REUSED |
 
 ### 6.8 Server Target Endpoint
@@ -294,16 +294,16 @@ server_target
 | WTAG-C070 | **server endpoint 只能由 TARGET_ENDED 触发** | backend 单次 non_target、worker timeout、no-target、cancel 均不能伪装 server_target。 | HARD BOUNDARY |
 | WTAG-C071 | **server seal 原子化** | 记录 endpoint source、logical_end、input_finished 必须 exactly-once。 | HARD BOUNDARY |
 | WTAG-C072 | **first valid endpoint wins** | device 与 server_target race 时第一个成功 seal 者成为 authoritative source；另一个 stale no-op。 | HARD BOUNDARY |
-| WTAG-C073 | **logical_end 可早于 physical tail** | 允许裁掉 target 结束后已经进入 ingress 的 TV/他人尾部。 | DECIDED |
+| WTAG-C073 | **logical_end 可早于 physical tail，但不可早于已交付 cursor** | server seal 时只允许裁剪尚未交付 STT 的尾部；effective_end = max(已交付 cursor, min(requested_end, current tail))，sample 对齐。若 STT 已读到 physical tail，则直接 normal EOF，不声称已去除 TV 尾部。 | DECIDED |
 | WTAG-C074 | **logical_end 不得超过 current tail** | endpoint 形成时只能 seal 已经接收的数据；不得依赖未来 PCM。 | HARD BOUNDARY |
-| WTAG-C075 | **consumer drain 到 logical_end** | server_target 后 Sherpa view 只自然消费到 logical end，再形成 EOF。 | HARD BOUNDARY |
+| WTAG-C075 | **consumer drain 到 effective logical_end** | 保留已交付 PCM；未读部分自然消费到 effective_end 后 EOF，不 rewind、不重复发送、不为保证事后 trim 引入固定 holdback。 | HARD BOUNDARY |
 | WTAG-C076 | **input_drained = logical drain 完成** | server seal 本身不代表 drained；consumer 实际耗尽 logical view 后才成立。 | HARD BOUNDARY |
 | WTAG-C077 | **现有 abort finish 不得冒充 server endpoint** | 不能调用会设置 aborted/clear history 的路径模拟正常结束。 | HARD BOUNDARY |
 | WTAG-C078 | **seal 后再 best-effort stop S3** | HA normal seal 必须先成立，再通知 S3 停止当前 capture；stop 失败不能撤销已成立 EOF。 | HARD BOUNDARY |
 | WTAG-C079 | **server seal 后 late PCM 不得反杀 STT** | 同 session late PCM 丢弃/记 stale，不走 invalid_local_pcm abort/clear。 | HARD BOUNDARY |
 | WTAG-C080 | **late speech_end 幂等** | server seal 后迟到 device speech_end 不重做 physical-tail 校验、不改 endpoint source。 | HARD BOUNDARY |
 | WTAG-C081 | **late MIC_SESSION_END(ha_stop) 幂等** | stop 触发的设备终态只作为 sealed-session 收尾/ack，不进入 abort/clear。 | HARD BOUNDARY |
-| WTAG-C082 | **server endpoint 不提前释放 owner** | Pipeline/STT 交接完成前，session owner/consumer lifecycle 仍遵守现有 turn ownership。 | HARD BOUNDARY |
+| WTAG-C082 | **server endpoint 不提前释放 owner** | seal 后复用 coordinator 的正常 speech-ended 观测/显示收口与自然 drain 回调（取消 local_speech_timeout、启动 STT finalize 预算）；不得触发 on_end 取消 owner。B2 尚未发出该 speech-ended 通知，接生产前补齐。 | HARD BOUNDARY |
 | WTAG-C083 | **timeout 继续作为最终保险** | Guard fallback 且 device 无 endpoint 时，现有有界 timeout 仍负责收口。 | REUSED |
 
 ### 6.9 PCM 边界策略
@@ -311,11 +311,11 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C084 | **V1 第一版不在命令内部剪洞** | first target 到 logical end 之间保持连续 PCM，即使某些中间窗口 non_target/uncertain。 | HARD BOUNDARY |
-| WTAG-C085 | **server logical end = last target + bounded tail** | 尾部必须保护中文尾音；tail 由实测冻结。 | EMPIRICAL GATE |
+| WTAG-C085 | **requested_end = last target + bounded tail** | 尾部必须保护中文尾音；tail 由实测冻结，实际 seal 使用 C073 effective_end。 | EMPIRICAL GATE |
 | WTAG-C086 | **logical boundary 必须 sample 对齐** | 所有裁剪 offset 至少为 S16 sample 对齐，优先保持现有 20 ms frame 对齐。 | HARD BOUNDARY |
 | WTAG-C087 | **leading trim 不是 V1 必选项** | 若真实 A/B 证明 TV 前导污染明显，可在后续合同修订后启用有限 leading holdback；当前 V1 放行不依赖它。 | DECIDED |
 | WTAG-C088 | **不得 rewind 已送 Sherpa 的 PCM** | 无论是否将来启用 leading trim，都不能回滚/重复发送已消费音频。 | HARD BOUNDARY |
-| WTAG-C089 | **target end 不能按 score 返回时刻截断** | 必须映射回最后可信 target activity 的音频 offset，再加 tail。 | HARD BOUNDARY |
+| WTAG-C089 | **target end 不能按 score 返回时刻截断** | 先映射回最后可信 target window 的音频 offset 加 tail，再按 C073 计算可实现的 EOF 边界；不能追回已交付 Sherpa 的音频。 | HARD BOUNDARY |
 
 ### 6.10 Follow-up 与新 Wake
 
@@ -337,8 +337,8 @@ server_target
 | WTAG-C098 | **backlog/CPU 过载 fail-open** | 超实时预算后停止 authoritative server endpoint 决策，不使用 stale result。 | FAIL-OPEN |
 | WTAG-C099 | **持续 uncertain fail-open** | 不能为了快强行结束；交回 device endpoint/timeout。 | FAIL-OPEN |
 | WTAG-C100 | **disconnect/unload/supersede 仍是 cancel** | 这些终态不得转换成 server_target normal EOF。 | REUSED |
-| WTAG-C101 | **Guard failure 不得触发 Qwen** | degraded/fallback/no-target 都不是用户文本。 | HARD BOUNDARY |
-| WTAG-C102 | **恢复只从新 session 开始 authoritative** | backend 恢复后不得用旧 session backlog 补做 endpoint；新轮重新建立状态。 | HARD BOUNDARY |
+| WTAG-C101 | **Guard failure 本身不得触发 Qwen** | degraded/fallback/no-target 都不是用户文本；fallback 后正常 STT 获得有效 transcript 时仍按现有 local-first/Qwen 路由，不因 Guard 降级而拦截。 | HARD BOUNDARY |
+| WTAG-C102 | **恢复只从新 session 开始 authoritative** | 一旦本轮进入 FALLBACK 不恢复 authoritative 决策；新 MIC session 若仍有有效 conversation anchor 可复用，否则等下次合法 wake，禁止补算旧 backlog。 | HARD BOUNDARY |
 
 ### 6.12 Sherpa、HA 与后半链非回归
 
@@ -356,7 +356,7 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C109 | **安静场景无固定新增延迟** | device endpoint 到 normal EOF 不等待 target backend 完成；新增调度不得形成 0.8～1.2 s 固定台阶。 | HARD ACCEPTANCE |
-| WTAG-C110 | **TV 场景目标约 1 s 级 endpoint** | target 最后可信活动到 server_target 的 p95 目标约 <=1.2 s，具体阈值实测冻结。 | EMPIRICAL GATE |
+| WTAG-C110 | **TV 场景目标约 1 s 级 endpoint** | p95 初始目标约 <=1.2 s；真实 A/B 从人工标注的 target 最后发声到 HA seal 计时，包含滑窗、grace、排队、推理及调度；不能仅从最后一次 score 返回计时，具体门槛实测冻结。 | EMPIRICAL GATE |
 | WTAG-C111 | **analysis window 初始约 0.8～1.2 s** | CAMPPlus 候选范围；换专用 PVAD 时允许依据模型特性修订并回写合同。 | EMPIRICAL GATE |
 | WTAG-C112 | **analysis step 初始约 0.2～0.3 s** | 必须由 NAS CPU 与 endpoint latency A/B 锁定。 | EMPIRICAL GATE |
 | WTAG-C113 | **持续 inference p95 必须低于 step** | 留有实时余量；不能只看平均值。 | HARD ACCEPTANCE |
@@ -406,9 +406,9 @@ server_target
 | analysis_step_ms | 初始约 200～300 ms | NAS p95 + backlog |
 | target enter rule | 禁止单窗口 | false target / missed target A/B |
 | target retain/end rule | 必须有 hysteresis | 自然停顿 + TV 持续对白 |
-| target_end_grace_ms | 目标约 1 s 级 | 中文命令自然停顿与尾音完整率 |
+| target_end_grace_ms | 不预设为 1 s；与窗口/step/推理共同满足整体约 1 s 级 endpoint | 中文命令自然停顿、尾音完整率、真实端到端延迟 |
 | tail_ms | bounded 小量 | 最后词尾完整率 |
-| no-target deadline | 复用现有 gate 生命周期语义，具体常量重新核销 | 当前首轮/follow-up 行为 + TV A/B |
+| no-target deadline（可选） | 见 C063/C067，未通过门禁则不启用 | 当前首轮/follow-up 行为 + TV A/B |
 | worker queue limit | 必须有界 | 最坏 CPU/IPC 实测 |
 
 参数冻结必须记录：
@@ -428,7 +428,7 @@ server_target
 
 ```text
 WakeNet confirmed
--> S3 snapshot/send wake reference
+-> S3 snapshot wake reference（独立有界发送，不等待完成）
 -> existing command gate
 -> Pipeline/local subscription
 -> STT_READY
@@ -462,10 +462,10 @@ WakeNet confirmed by user A
 -> TARGET_GRACE
 -> stable target-ended evidence
 -> TARGET_ENDED
--> SERVER_TARGET endpoint atomically seals logical end
+-> SERVER_TARGET endpoint atomically seals effective logical end（C073）
 -> best-effort MIC_CAPTURE_STOP
 -> late PCM / device terminal become stale/idempotent
--> Sherpa drains to logical end
+-> Sherpa drains to effective logical end
 -> normal STT_END
 -> existing routing
 ```
@@ -545,7 +545,7 @@ reference/backend/inference/backlog problem
 | WTAG-A008 | WakeNet candidate 未 verified | 不建立最终 anchor。 |
 | WTAG-A009 | 连续两个真实 wake | 两个 generation 各自只有一个 reference，互不混用。 |
 | WTAG-A010 | reference ring 边界 | wake 词首尾完整，无明显被 ring/confirmed 时点截断。 |
-| WTAG-A011 | reference transport failure | command PCM/STT 仍可按基线工作，本轮 Guard fallback。 |
+| WTAG-A011 | reference transport failure / 不支持 | 超帧、缺片、不支持或未及时完成时 command PCM/STT 仍按基线工作，本轮 Guard fallback；reference 不混入 STT。 |
 | WTAG-A012 | 长时间待机 | 不出现新增持续 idle PCM 上传或内存增长。 |
 
 ### 10.3 Backend empirical gate
@@ -569,15 +569,15 @@ reference/backend/inference/backlog problem
 | WTAG-A022 | 用户自然短停顿 | 不误 server endpoint。 |
 | WTAG-A023 | target 结束、TV 继续 | TV 不阻止 TARGET_ENDED。 |
 | WTAG-A024 | 持续 uncertain | 不强判 target_end，回退 device/timeout。 |
-| WTAG-A025 | 只有 TV、anchor 后无 target command | 仅在 confident non_target + 合法 deadline 下 no-target；uncertain 时不提前取消。 |
+| WTAG-A025 | 只有 TV、anchor 后无 target command | 仅在 C063 empirical gate 通过且启用 no-target 时验证 confident non_target + 合法 deadline 的干净取消；未启用或 uncertain 按基线收口。 |
 | WTAG-A026 | device endpoint 抢先 | 立即按基线 finalize，不因 Guard 未完成延迟。 |
 
 ### 10.5 Server endpoint / ingress
 
 | ID | 场景 | 必须断言 |
 |---|---|---|
-| WTAG-A027 | server normal drain | consumer 到 logical_end 自然 EOF，input_drained 正确，无 STT error。 |
-| WTAG-A028 | logical tail trim | target 后 TV 尾部不进入 Sherpa logical view。 |
+| WTAG-A027 | server normal drain | consumer 到 effective_end 自然 EOF，input_drained 正确，无 STT error；正常 speech-ended 显示/观测与 finalize timer 收口。 |
+| WTAG-A028 | logical tail trim / 实时 consumer | 验证尚未读取的 TV 尾部可裁；consumer 已读过 requested_end 时保留已交付数据并正常 EOF，不回滚、不为裁剪固定延迟。 |
 | WTAG-A029 | late PCM | 不 abort/clear 已形成的 normal STT。 |
 | WTAG-A030 | late speech_end | 幂等，不改 endpoint source。 |
 | WTAG-A031 | late MIC_SESSION_END(ha_stop) | 幂等 terminal ack，不反杀 STT。 |
@@ -598,10 +598,10 @@ reference/backend/inference/backlog problem
 | ID | 场景 | 必须断言 |
 |---|---|---|
 | WTAG-A038 | S3 AFE 并发 | reference ring/send 不导致新增 feed/fetch error、RX gap、capture overrun 或播放链回归。 |
-| WTAG-A039 | NAS 持续 TV | worker/queue/memory 有界，无逐窗积压。 |
+| WTAG-A039 | NAS 持续 TV / observer failure | worker/queue/memory 有界，无逐窗积压；observer 异常或过载隔离，现有 PCM/STT 继续。 |
 | WTAG-A040 | unload/supersede stress | worker/timer/anchor 全部可清理，无 stale endpoint。 |
 | WTAG-A041 | 安静 A/B | Guard enabled 与 baseline 不出现固定 0.8～1.2 s 延迟台阶。 |
-| WTAG-A042 | TV A/B | target end → server endpoint p95 达到冻结目标。 |
+| WTAG-A042 | TV A/B | 真实 target 最后发声到 HA seal 的 p95 达到冻结目标，验证短命令也能在 TV 持续时确认 target 并正常结束。 |
 
 ## 11. Backend 放行门禁
 
@@ -644,7 +644,7 @@ wake-reference conditioned PVAD / target-activity model
 
 1. **纯领域状态机**
    - WAIT_ANCHOR / WAIT_TARGET / ACTIVE / GRACE / ENDED / FALLBACK；
-   - target/non_target/uncertain；
+   - target/non_target/uncertain/insufficient_speech/degraded；
    - hysteresis；
    - stale result；
    - session reset。
@@ -654,13 +654,13 @@ wake-reference conditioned PVAD / target-activity model
    - authoritative wake exactly-once；
    - wake_word_length + margin；
    - generation；
-   - bounded payload；
+   - bounded payload/分片归属、组装与缺片 fallback；
    - reference failure 不阻塞 command PCM。
 
 3. **AudioSessionManager / ingress**
    - side observer；
    - server logical end；
-   - logical drain；
+   - logical drain（含实时 consumer 已越过 requested_end）；
    - endpoint race；
    - late PCM；
    - late speech_end；
@@ -697,9 +697,9 @@ wake-reference conditioned PVAD / target-activity model
 
 | 已有批次 | 新矩阵裁决 |
 |---|---|
-| B1 Guard 状态机 | **部分复用。** 领域状态/transition 思路可保留；固定 target profile 语义、DISABLED/profile 条件必须重写为 anchor 生命周期。 |
-| B2 server normal endpoint | **原则上复用。** 必须按 WTAG-C069～C083 重新跑合同核销。 |
-| B3 non-owning PCM observer | **复用。** 必须保持唯一 STT consumer 与 O(1)/non-blocking side tap。 |
+| B1 Guard 状态机 | **部分复用。** 现有 state.py 从 WAIT_TARGET/DISABLED 开始，缺 WAIT_ANCHOR；grace 使用 now_ms 且 INSUFFICIENT_SPEECH 计入 missing_run。保留领域核心思路，按 C050/C052/C058 改 anchor 初始化与结束证据，不把旧 B1 测试当新合同通过。 |
+| B2 server normal endpoint | **部分复用。** 已有 normal seal/drain/late-frame 处理；现有 test_server_target_endpoint_truncates_tail_and_survives_late_device_messages 仅覆盖未读尾部。需按 C073/C075/C082 补齐 cursor 边界及 coordinator speech-ended 收口，再核销 C069～C083。 |
+| B3 non-owning PCM observer | **复用 seam。** 现有 observer 是同步直接调用且无异常隔离；接 worker 时按 C044 隔离异常，保持唯一 STT consumer 与 bounded/non-blocking side tap。 |
 | B4 CAMPPlus probe | **只保留性能证据。** 原“缺固定用户 enrollment 样本所以 NO-GO”不再是新路线放行结论；需要新的 wake-anchor empirical gate。 |
 | 原 B5+ | **停止。** 在新的实现计划生成前不得继续按旧计划实施。 |
 
@@ -746,3 +746,5 @@ wake-reference conditioned PVAD / target-activity model
 6. 最后做真实 S3/HA/NAS 端到端验收。
 
 本矩阵不包含具体实现批次，不代表 wake-reference、ephemeral anchor 或新的 production backend 已经完成。
+
+审查依据（e8e5966）：`esp32/firmware/main/s3_afe.c`、`p68_afe_flow.c`、`diagnostics.c`；`homeassistant/custom_components/tivoo/audio_session.py`、`assist_satellite.py`、`diagnostics.py`、`transport.py`、`target_speaker/state.py`；`tests/homeassistant/custom_components/tivoo/test_p68_local_session.py`。上述必要缺口在后续实现计划中核销，本次不改生产代码或增加功能边界。
