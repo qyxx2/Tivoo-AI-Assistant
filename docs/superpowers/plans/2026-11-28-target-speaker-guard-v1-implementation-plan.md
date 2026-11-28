@@ -261,6 +261,8 @@
 
 ## Batch 8: Wake-Anchor Backend Empirical Gate
 
+**2026-11-28 结果：NO-GO / B9+ HOLD。** 本批已把 probe 从 fixed-user enrollment 改成 per-wake anchor case，并用真实 NAS 上相同 CAMPPlus fingerprint 复跑 800/1000/1200 ms compute budget；三组 p95 均低于 250 ms step。仓库与 NAS 持久 artifacts 均不存在满足本节硬门禁的“两名真人 A/B + 各自真实 S3 wake reference/command + TV/他人负样本 + 距离/位置标签”语料，且 B6 此前未实机部署，因此不能合法冻结任何 speaker threshold、anchor slice、grace/tail/freshness，也不能启用 no-target。**下方 Step 2/3 保持未勾选，表示 PASS 路径的强制实证条件没有满足；不是允许跳过。** 本次 B8 以门禁失败闭合，后续 B9+ 禁止执行；未来若重新进入 B8，必须从 Step 2 的真人采集与 B6/trace 对齐开始。报告见 [B8 wake-anchor empirical gate](../reports/2026-11-28-wake-anchor-target-activity-gate.md)。
+
 **目标：** 用 B5/B6 的真实 wake-reference 数据重新做 backend 门禁。旧 B4 的 fixed-user enrollment 结论作废；本批必须回答“短 wake reference 是否能跨真人泛化”，并冻结生产参数。此批不接生产 endpoint。
 
 **Files:**
@@ -303,7 +305,7 @@
 - 真实 NAS continuous inference p50/p95；p95 必须低于 chosen step。
 - 从 target 最后人工标注发声到可形成 server seal 的预算模型，目标 p95 初始 <=1.2 s。
 
-- [ ] **Step 1: 改 probe 为 wake-anchor case**
+- [x] **Step 1: 改 probe 为 wake-anchor case**
   - 同一 anchor 只从该轮 wake PCM 计算一次 embedding。
   - command sliding windows 与该 anchor 比较；无 enrollment store/mean profile。
 - [ ] **Step 2: 显式采集并核对 provenance**
@@ -314,14 +316,14 @@
 - [ ] **Step 3: CAMPPlus gate**
   - 先复用旧 B4 已证明的候选 fingerprint `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`。
   - 重新跑真实 anchor separation + chosen window/step 持续 benchmark；旧 86～127 ms p95 只作对照。
-- [ ] **Step 4: 冻结统一 rule 或判 NO-GO**
+- [x] **Step 4: 冻结统一 rule 或判 NO-GO**
   - 优先抑制 false target；边界区间必须输出 uncertain，不能为了更快 endpoint 强制二分。
   - 任一真人需要专属阈值、短 wake reference 明显不稳、TV/person-B false target 不可接受 → CAMPPlus NO-GO。
-- [ ] **Step 5: no-target 单独裁决**
+- [x] **Step 5: no-target 单独裁决**
   - “用户 wake 后不说 command、只有 TV/他人”必须单独验证；不足以可靠区分漏检短命令时直接禁用 B13。
-- [ ] **Step 6: 清理与报告**
+- [x] **Step 6: 清理与报告**
   - 删除非必要原始 PCM；报告保留统计、hash、标签和 PASS/NO-GO。
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
   - `git commit -m "test(tivoo): gate wake anchored target activity backend"`
 
 **Gate:** 只有 B8 PASS 才允许 B9。CAMPPlus NO-GO 时停止 B9+；下一步必须先评估 wake-reference-conditioned PVAD 并用本节同一门禁重新通过，禁止恢复永久 enrollment/profile。
