@@ -1,4 +1,4 @@
-"""Wake-Anchored Target Activity Guard pure-domain API."""
+"""Wake-Anchored Target Activity Guard API."""
 
 from .models import (
     GuardDecision,
@@ -7,6 +7,7 @@ from .models import (
     SpeakerAnalysis,
     TargetSpeakerStateConfig,
 )
+from .runtime import TargetSpeakerGuardRuntime
 from .state import TargetSpeakerStateMachine
 
 __all__ = [
@@ -14,6 +15,7 @@ __all__ = [
     "GuardState",
     "GuardTransition",
     "SpeakerAnalysis",
+    "TargetSpeakerGuardRuntime",
     "TargetSpeakerStateConfig",
     "TargetSpeakerStateMachine",
 ]

@@ -39,6 +39,7 @@ from .diagnostics import TYPE_FOLLOWUP_OPEN, TYPE_STT_READY
 from .display_state import DisplayState, ExpressionCoordinator, build_expression_command
 from .local_pipeline import validate_tivoo_local_pipeline
 from .prompt_audio import PromptSoundPlayer
+from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
 
 if TYPE_CHECKING:
@@ -70,6 +71,7 @@ async def async_setup_entry(
                 runtime["display_coordinator"],
                 qwen_bridge=runtime["qwen_bridge"],
                 control_center=runtime.get("control_center"),
+                target_speaker_guard=runtime.get("target_speaker_guard"),
             )
         ]
     )
@@ -168,6 +170,16 @@ class AudioSessionCoordinator:
         except Exception:  # noqa: BLE001, S110 — observation must not affect speech
             pass
 
+    def _guard(self, method: str, *args, **kwargs) -> None:
+        """Keep optional Guard failures outside the established voice lifecycle."""
+        guard = self.entity.target_speaker_guard
+        if guard is None:
+            return
+        try:
+            getattr(guard, method)(*args, **kwargs)
+        except Exception:
+            _LOGGER.exception("Tivoo target speaker Guard callback failed: %s", method)
+
     def _show(self, coroutine, name: str) -> None:
         self.entity.hass.async_create_task(coroutine, f"Tivoo display {name}")
 
@@ -251,6 +263,12 @@ class AudioSessionCoordinator:
     def on_local_start(self, session_id: str, phrase: str | None) -> None:
         self._session_id = session_id
         parent, self._qwen_followup_parent = self._qwen_followup_parent, None
+        self._guard(
+            "on_local_start",
+            session_id,
+            parent_session_id=parent,
+            is_followup=parent is not None,
+        )
         self._start_turn(
             PipelineStage.STT, start=0, confirmed=phrase is not None,
             local_phrase=phrase, local_mode=True, parent_session_id=parent,
@@ -258,6 +276,7 @@ class AudioSessionCoordinator:
 
     @callback
     def on_gate(self, session_id: str) -> None:
+        self._guard("on_gate", session_id)
         if session_id == self._session_id and self._turn and self._turn.local_mode:
             self._cancel_timer("local_gate_timeout")
             self._arm(6 if self._turn.local_phrase is None else 5, "command_timeout")
@@ -269,6 +288,7 @@ class AudioSessionCoordinator:
     @callback
     def on_activity(self, session_id: str, state: str) -> None:
         """Gate wake and follow-up on speech transitions."""
+        self._guard("on_activity", session_id, state)
         if self._session_id is None:
             if state == "speech_start":
                 self._session_id = session_id
@@ -1175,6 +1195,7 @@ class AudioSessionCoordinator:
     @callback
     def on_end(self, session_id: str, reason: str) -> None:
         """Cancel the owning turn when its upload goes away."""
+        self._guard("on_session_end", session_id, reason)
         if self._session_id != session_id:
             return
         self._session_id = None
@@ -1286,6 +1307,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         *,
         qwen_bridge: QwenRealtimeBridge | None = None,
         control_center: ControlCenterObserver | None = None,
+        target_speaker_guard: TargetSpeakerGuardRuntime | None = None,
     ) -> None:
         self._attr_unique_id = entry_id
         self._attr_tts_options = {
@@ -1296,6 +1318,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         self.adapter = adapter
         self.qwen_bridge = qwen_bridge
         self.control_center = control_center
+        self.target_speaker_guard = target_speaker_guard
         self.display = display
         self.prompt_player: PromptSoundPlayer | None = None
         self.coordinator = AudioSessionCoordinator(self, ingress, display)

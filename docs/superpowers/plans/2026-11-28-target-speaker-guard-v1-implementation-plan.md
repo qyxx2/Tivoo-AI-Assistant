@@ -453,27 +453,27 @@
 - `on_end(reason="followup")` 是 handoff，不销毁 anchor；`conversation_complete`、cancel/error、disconnect、unload、最终 timeout 销毁。
 - session 一旦 FALLBACK，本轮不能因 backend 恢复重新 authoritative；下一合法 follow-up 可在有效 anchor 上开新状态机。
 
-- [ ] **Step 1: RED first-turn lifecycle**
+- [x] **Step 1: RED first-turn lifecycle**
   - start→WAIT_ANCHOR，reference incomplete/late 不阻塞 baseline。
   - anchor ready→WAIT_TARGET；稳定 target→ACTIVE；稳定 non-target+grace→TARGET_ENDED callback 一次。
-- [ ] **Step 2: RED fallback**
+- [x] **Step 2: RED fallback**
   - missing/corrupt reference、anchor init timeout、backend degraded、worker backlog、single inference exception、persistent uncertain 都只让当前 session FALLBACK。
   - fallback 后 device speech_end + valid STT downstream 仍可继续；Guard 不触发 Qwen。
-- [ ] **Step 3: RED follow-up**
+- [x] **Step 3: RED follow-up**
   - `reason=followup` 保留 anchor connection。
   - child session state 从 WAIT_TARGET 重置，不继承 ACTIVE/GRACE/score history。
   - child command 必须重新确认 target。
-- [ ] **Step 4: RED new wake/supersede**
+- [x] **Step 4: RED new wake/supersede**
   - B 新 wake 替换 A anchor，不比较 A/B similarity。
   - 旧 reference fragment、worker result、timer、endpoint callback 全 stale no-op。
-- [ ] **Step 5: RED cleanup**
+- [x] **Step 5: RED cleanup**
   - conversation_complete/unload/disconnect/timeout 后 connection/task/queue/reference/embedding proxy 全释放，无 task leak。
-- [ ] **Step 6: 实现 runtime + wiring**
+- [x] **Step 6: 实现 runtime + wiring**
   - coordinator 现有 `on_local_start/on_gate/on_activity/on_end` 同步通知 Guard。
   - B3 observer 直接指向 Guard 的轻量 `on_pcm`；所有异常在 Guard 边界吞掉并切 FALLBACK。
-- [ ] **Step 7: GREEN + lifecycle regression**
+- [x] **Step 7: GREEN + lifecycle regression**
   - runtime/state/backend tests + `test_p68_lifecycle.py` / `test_qwen_lifecycle.py`。
-- [ ] **Step 8: 提交**
+- [x] **Step 8: 提交**
   - `git commit -m "feat(tivoo): manage ephemeral wake anchor lifecycle"`
 
 **Stop after this commit.**

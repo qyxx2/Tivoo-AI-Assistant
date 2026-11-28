@@ -25,6 +25,7 @@ from .diagnostics import TYPE_MIC_CAPTURE_STOP
 from .display_state import ExpressionCoordinator
 from .qwen_realtime import QwenRealtimeBridge, TivooQwenPcmView
 from .services import register_services, unregister_services
+from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +57,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     audio_session_manager = AudioSessionManager(send_mic_capture_stop)
     adapter.register_audio_session_manager(audio_session_manager)
+    target_speaker_guard = TargetSpeakerGuardRuntime(hass, entry.entry_id)
+    adapter.register_wake_reference_handler(target_speaker_guard.on_reference)
+    audio_session_manager.set_local_pcm_observer(target_speaker_guard.on_pcm)
 
     streams = hass.data.get("tivoo_qwen_streams")
     if streams is None:
@@ -71,6 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "command_adapter": adapter,
         "connection_adapter": adapter,
         "audio_session_manager": audio_session_manager,
+        "target_speaker_guard": target_speaker_guard,
         "qwen_bridge": qwen_bridge,
         "control_center": control_center,
         "pipeline_event_callback_factory": lambda: create_pipeline_event_callback(
@@ -133,7 +138,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         runtime = domain_data.get(entry.entry_id)
         if runtime is not None:
             await runtime["display_coordinator"].async_shutdown()
+            runtime["audio_session_manager"].set_local_pcm_observer(None)
             await runtime["audio_session_manager"].async_shutdown()
+            await runtime["target_speaker_guard"].async_close()
             await runtime["qwen_bridge"].async_close()
             await runtime["connection_adapter"].async_stop()
             await runtime["control_center"].async_close()
