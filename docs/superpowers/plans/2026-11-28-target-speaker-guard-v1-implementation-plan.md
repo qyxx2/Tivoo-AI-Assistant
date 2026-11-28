@@ -623,14 +623,20 @@
 - degraded/fallback reason。
 - 无 Guard 数据的旧 turn 正常显示，不报错。
 
-- [ ] **Step 1: RED frontend/backward compatibility**
+- [x] **Step 1: RED frontend/backward compatibility**
   - 使用 B14 已经由现有 WebSocket `row.to_dict()` 暴露的 milestones fixture；旧 turn 没有 Guard keys 时详情页仍可渲染。
-- [ ] **Step 2: RED/static frontend assertions**
+  - 2026-11-28：新增 B14-shaped Guard fixture，首次运行按预期因缺少 Guard 详情展示失败；旧 turn 兼容用例纳入同一真实 JS 渲染测试。
+- [x] **Step 2: RED/static frontend assertions**
   - 不存在 threshold/profile/enrollment 控件。
   - 不主动轮询 PCM/score stream。
-- [ ] **Step 3: 实现最小详情展示**
-- [ ] **Step 4: GREEN + Control Center suite**
-- [ ] **Step 5: 提交**
+  - 这些 guardrail 在 B14 基线本就成立，因此新增静态断言本身保持 GREEN；本批功能 RED 由 Step 1 的缺失展示行为提供。
+- [x] **Step 3: 实现最小详情展示**
+  - 仅消费 `milestones.endpoint_source` 与 `milestones.guard`；展示 anchor 状态/复用、target 位置与时间、backend decision/score/latency、degraded/fallback reason，不新增控制或数据源。
+- [x] **Step 4: GREEN + Control Center suite**
+  - frontend focused：13 passed；Control Center 全套：204 passed。
+  - Tivoo 全量：887 passed / 1 inherited failure；唯一失败仍为 B14 已记录的 `test_diagnostics.py::test_codec_exposes_all_p6_message_types`（旧 fixture 未包含 `TYPE_WAKE_REFERENCE=0x29`），B15 不跨批修复。
+  - `node --check`、Ruff check/format、`git diff --check` 均通过。
+- [x] **Step 5: 提交**
   - `git commit -m "feat(tivoo): show wake anchor guard status"`
 
 **Stop after this commit.**

@@ -252,6 +252,77 @@ class TivooControlCenter extends HTMLElement {
       <p>${escapeHTML(turn.user_text || "（无有效文本）")}</p>${badge(turn.status)}`;
   }
 
+  _guardDetail(milestones) {
+    const guard = milestones?.guard;
+    const endpointSource = milestones?.endpoint_source;
+    if ((!guard || typeof guard !== "object") && !endpointSource) return "";
+
+    const rows = [];
+    const row = (name, value) => {
+      if (value == null || value === "") return;
+      rows.push(`<div class="timing"><span>${escapeHTML(name)}</span><strong>${escapeHTML(value)}</strong></div>`);
+    };
+    const endpointLabels = {
+      device: "设备结束", server_target: "目标说话者结束", timeout: "超时", cancel: "取消",
+    };
+    const anchorLabels = {
+      ready: "已就绪", reused: "已复用", failed: "失败", replaced: "已替换", destroyed: "已销毁",
+    };
+    const decisionLabels = {
+      target: "目标", non_target: "非目标", uncertain: "不确定",
+      insufficient_speech: "语音不足", degraded: "降级",
+    };
+    const offset = (value) => Number.isFinite(value) ? `${value} B` : null;
+    const anchor = guard?.anchor && typeof guard.anchor === "object" ? guard.anchor : {};
+    const backend = guard?.backend && typeof guard.backend === "object" ? guard.backend : {};
+
+    row("输入结束来源", endpointLabels[endpointSource] || endpointSource);
+    if (anchor.status) {
+      const generation = Number.isInteger(anchor.generation) ? ` · Generation ${anchor.generation}` : "";
+      row("Anchor 状态", `${anchorLabels[anchor.status] || anchor.status}${generation}`);
+    }
+    for (const [key, name] of [
+      ["ready_ms", "Anchor 就绪"], ["reused_ms", "Anchor 复用"], ["failed_ms", "Anchor 失败"],
+      ["replaced_ms", "Anchor 替换"], ["destroyed_ms", "Anchor 销毁"],
+    ]) {
+      if (anchor[key] != null) row(name, duration(anchor[key]));
+    }
+    row("首次目标位置", offset(guard?.first_target_offset));
+    row("最后目标位置", offset(guard?.last_target_offset));
+    if (guard?.first_target_ms != null) row("首次目标", duration(guard.first_target_ms));
+    if (guard?.target_grace_ms != null) row("进入 Grace", duration(guard.target_grace_ms));
+    if (guard?.target_ended_ms != null) row("目标结束", duration(guard.target_ended_ms));
+    if (guard?.fallback_ms != null) row("Fallback", duration(guard.fallback_ms));
+
+    const decisions = backend.decisions && typeof backend.decisions === "object"
+      ? Object.entries(backend.decisions)
+        .filter(([, count]) => Number.isInteger(count))
+        .map(([name, count]) => `${decisionLabels[name] || name} ${count}`)
+        .join(" · ")
+      : "";
+    row("Backend 决策", decisions);
+    const inference = backend.inference_ms;
+    if (inference && typeof inference === "object") {
+      const parts = [];
+      if (inference.p50 != null) parts.push(`P50 ${duration(inference.p50)}`);
+      if (inference.p95 != null) parts.push(`P95 ${duration(inference.p95)}`);
+      if (inference.last != null) parts.push(`最近 ${duration(inference.last)}`);
+      row("Backend 推理", parts.join(" · "));
+    }
+    const score = backend.score;
+    if (score && typeof score === "object") {
+      const parts = [];
+      if (score.last != null) parts.push(`最近 ${score.last}`);
+      if (score.min != null) parts.push(`最低 ${score.min}`);
+      if (score.max != null) parts.push(`最高 ${score.max}`);
+      row("Backend 分数", parts.join(" · "));
+    }
+    row("Anchor 降级原因", anchor.reason);
+    row("Fallback 原因", guard?.fallback_reason);
+
+    return `<h3>目标说话者 Guard</h3><p class="meta">只读状态；不改变端点或模型配置。</p>${rows.join("")}`;
+  }
+
   _turnDetail(turn) {
     const events = (turn.events || []).map((entry) => {
       const at = turn.started_at && entry.offset_ms != null ? new Date(new Date(turn.started_at).getTime() + entry.offset_ms).toISOString() : null;
@@ -264,7 +335,8 @@ class TivooControlCenter extends HTMLElement {
       ${turn.milestones?.breakdown_partial ? '<p class="notice">分段不完整，缺失耗时保留为未知。</p>' : ""}
       ${timings(Object.entries(turn.segments || {})) || '<p class="muted">暂无分段</p>'}
       <h3>辅助里程碑 / 工具</h3><p class="meta">内部区间可能重叠，不与主时间线相加。</p>
-      ${timings(Object.entries(turn.milestones || {}).filter(([key]) => key !== "breakdown_partial"))}
+      ${timings(Object.entries(turn.milestones || {}).filter(([key]) => !["breakdown_partial", "guard", "endpoint_source"].includes(key)))}
+      ${this._guardDetail(turn.milestones)}
       <ul class="events">${tools || "<li>本轮无工具调用</li>"}</ul>
       <details><summary>技术详情</summary><pre>${escapeHTML(JSON.stringify({ turn_id: turn.turn_id, session_id: turn.session_id, parent_turn_id: turn.parent_turn_id, tools: turn.tools, failure: turn.failure }, null, 2))}</pre></details>`;
   }

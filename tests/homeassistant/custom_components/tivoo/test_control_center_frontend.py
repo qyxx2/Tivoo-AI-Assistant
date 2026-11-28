@@ -289,3 +289,57 @@ assert.match(currentFeedback.textContent || "", /控制失败/);
 assert.match(panel._controls(), /控制失败/);
 """,
     )
+
+
+def test_js_guard_summary_renders_b14_shape_and_old_turns_still_render(node_module):
+    run_node(
+        node_module,
+        r"""
+const detail = panel._turnDetail({ segments: {}, tools: [], events: [], milestones: {
+  endpoint_source: "server_target",
+  guard: {
+    anchor: { status: "reused", generation: 7, reused_ms: 120, reason: "anchor_degraded:noisy_reference" },
+    first_target_offset: 1600, last_target_offset: 32000,
+    first_target_ms: 180, target_grace_ms: 900, target_ended_ms: 1200, fallback_ms: 1300,
+    fallback_reason: "persistent_uncertain",
+    backend: {
+      decisions: { target: 2, non_target: 1, uncertain: 3, degraded: 1 },
+      score: { last: 0.61, min: 0.21, max: 0.84 },
+      inference_ms: { last: 52, p50: 44, p95: 68 },
+    },
+  },
+} });
+assert.ok(detail.includes("目标说话者 Guard"));
+assert.ok(detail.includes("目标说话者结束"));
+assert.ok(detail.includes("已复用"));
+assert.ok(detail.includes("Generation 7"));
+assert.ok(detail.includes("1600 B")); assert.ok(detail.includes("32000 B"));
+assert.ok(detail.includes("180 ms")); assert.ok(detail.includes("900 ms"));
+assert.ok(detail.includes("1.20 s")); assert.ok(detail.includes("1.30 s"));
+assert.ok(detail.includes("目标 2")); assert.ok(detail.includes("非目标 1"));
+assert.ok(detail.includes("不确定 3")); assert.ok(detail.includes("降级 1"));
+assert.ok(detail.includes("P50 44 ms")); assert.ok(detail.includes("P95 68 ms"));
+assert.ok(detail.includes("最近 52 ms"));
+assert.ok(detail.includes("persistent_uncertain"));
+assert.ok(detail.includes("anchor_degraded:noisy_reference"));
+assert.ok(!detail.includes("[object Object]"));
+
+const oldDetail = panel._turnDetail({ segments: {}, tools: [], events: [], milestones: { tool_span_ms: 12 } });
+assert.ok(oldDetail.includes("工具跨度"));
+assert.ok(oldDetail.includes("12 ms"));
+assert.ok(!oldDetail.includes("目标说话者 Guard"));
+""",
+    )
+
+
+def test_guard_display_adds_no_guard_controls_or_stream_polling(source):
+    for forbidden in (
+        'name="threshold"',
+        'name="profile"',
+        'name="enrollment"',
+        'data-service="target_endpoint"',
+        "tivoo/control_center/guard_stream",
+        "tivoo/control_center/pcm",
+        "tivoo/control_center/score_stream",
+    ):
+        assert forbidden not in source
