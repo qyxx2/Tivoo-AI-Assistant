@@ -88,7 +88,8 @@ async def test_target_end_callback_seals_only_current_turn_and_drains_normally(h
         args, kwargs = observer.speech_ended.call_args
         assert args == ("turn-1",)
         assert isinstance(kwargs["mono"], float)
-        display.update_voice.assert_called_once()
+        # Endpoint seals audio input, but listening stays visible until STT_END.
+        display.update_voice.assert_not_called()
         assert guard.activities[-1] == (SESSION_1, "speech_end")
         stop.assert_awaited_once_with(SESSION_1, "server_target")
 

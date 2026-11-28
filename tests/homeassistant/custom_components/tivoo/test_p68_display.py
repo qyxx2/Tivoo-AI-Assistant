@@ -66,12 +66,19 @@ async def test_physical_wake_listen_endpoint_and_stt(hass, satellite, monkeypatc
     explicit = build_expression_command("fish")
     await display.async_set_explicit(explicit)
     assert display.desired_state is DisplayState.WAKE_CONFIRMED
+    adapter = display._adapter
+    before_speech = len(adapter.displays)
     await speech(entity, manager)
     await hass.async_block_till_done()
     assert display.desired_state is DisplayState.ACTIVE_LISTENING
+    assert display.desired_command.data["name"] == "question_listening"
+    assert len(adapter.displays) == before_speech
+    before_endpoint = len(adapter.displays)
     await endpoint(manager)
     await hass.async_block_till_done()
-    assert display.desired_state is DisplayState.EXPLICIT_CONTENT
+    assert display.desired_state is DisplayState.ACTIVE_LISTENING
+    assert display.desired_command.data["name"] == "question_listening"
+    assert len(adapter.displays) == before_endpoint
     entity.on_pipeline_event(PipelineEvent(Event.STT_END, {"stt_output":{"text":text}}))
     await hass.async_block_till_done()
     assert display.desired_state is (DisplayState.THINKING if text.strip() else DisplayState.EXPLICIT_CONTENT)

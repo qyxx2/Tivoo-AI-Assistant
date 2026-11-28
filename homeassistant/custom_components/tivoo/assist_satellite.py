@@ -349,10 +349,8 @@ class AudioSessionCoordinator:
                 if endpoint_source in {"device", "server_target"}:
                     self._observe("endpoint_source", turn, endpoint_source)
                 self._observe("speech_ended", turn)
-                # Keep the upload deadline until the consumer actually drains.
-                self.display.update_voice(
-                    turn.context.id, clear=(DisplayState.ACTIVE_LISTENING,)
-                )
+                # Keep ACTIVE_LISTENING visible while Sherpa drains/finalizes.
+                # STT_END atomically replaces it with THINKING or retires the turn.
             return
         if self._followup and state == "speech_start":
             self._cancel_prompt()
