@@ -1079,6 +1079,7 @@ async def test_voice_display_context_kws_stt_playback_and_followup(
     )
     await hass.async_block_till_done()
     assert display.desired_state is DisplayState.WAKE_CONFIRMED
+    assert display.desired_command.data["name"] == "question_listening"
     entity.on_pipeline_event(PipelineEvent(Event.STT_VAD_START))
     entity.on_pipeline_event(PipelineEvent(Event.STT_END, {"stt_output": {"text": ""}}))
     await hass.async_block_till_done()
@@ -1119,6 +1120,7 @@ async def test_voice_display_context_kws_stt_playback_and_followup(
     assert display.active_generation == context2.id
     await hass.async_block_till_done()
     assert display.desired_state is DisplayState.ACTIVE_LISTENING
+    assert display.desired_command.data["name"] == "question_listening"
     entity.coordinator.on_playback("current", "playing")
     await hass.async_block_till_done()
     assert display.desired_state is DisplayState.ACTIVE_LISTENING

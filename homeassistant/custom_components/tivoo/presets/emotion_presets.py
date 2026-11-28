@@ -1076,6 +1076,12 @@ def question():
 
     return [f1, f2, f3, f4, f5, f6], [500, 350, 400, 400, 400, 400]
 
+
+def question_listening():
+    """Listening — reuse only the existing question-mark tail frames."""
+    frames, delays = question()
+    return frames[-3:], delays[-3:]
+
 EMOTION_PRESETS = {
     "happy": ("Happy face", happy),
     "sad": ("Sad face", sad),
@@ -1102,4 +1108,5 @@ EMOTION_PRESETS = {
     "tasklist": ("Tasklist face", tasklist),
     "taskdone": ("Task done face", taskdone),
     "question": ("Question face", question),
+    "question_listening": ("Question listening face", question_listening),
 }

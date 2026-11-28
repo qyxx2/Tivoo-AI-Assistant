@@ -222,7 +222,7 @@ async def test_slow_power_write_does_not_send_before_latest_power():
     try:
         assert [cmd.name for cmd in output.commands[:2]] == ["set_screen_power","set_screen_power"]
         assert output.powers == [False, True]
-        assert all(cmd.data["name"] == "question" for cmd in output.displays)
+        assert all(cmd.data["name"] == "question_listening" for cmd in output.displays)
     finally:
         await display.async_shutdown()
 
@@ -278,7 +278,7 @@ async def test_local_off_survives_wake_replacement_reconnect_and_expiry(
     assert output.displays == []
     await display.async_temporary_wake("preview", .5)
     assert output.powers[-1] is True
-    assert output.displays[-1].data["name"] == "question"
+    assert output.displays[-1].data["name"] == "question_listening"
     await advance_clock(.6)
     # Timer callback creates a separate task; allow that task to run.
     for _ in range(20):
@@ -471,7 +471,7 @@ async def test_local_playing_mood_is_retired_by_new_wake(hass, satellite, monkey
     await asyncio.wait_for(entered.get(),1)
     await hass.async_block_till_done()
     assert display.desired_state is DisplayState.WAKE_CONFIRMED
-    assert display.desired_command.data["name"] == "question"
+    assert display.desired_command.data["name"] == "question_listening"
     await speech(entity, manager, SESSION_2)
     await endpoint(manager, SESSION_2)
     entity.on_pipeline_event(PipelineEvent(Event.STT_END, {"stt_output":{"text":"new command"}}))

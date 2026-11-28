@@ -44,6 +44,29 @@ def display_names(adapter):
     return [cmd.data["name"] for cmd in adapter.displays]
 
 
+async def test_question_listening_reuses_only_existing_question_mark_tail():
+    from custom_components.tivoo.presets.emotion_presets import question
+
+    question_frames, question_delays = question()
+    command = build_expression_command("question_listening")
+
+    assert command.data["frames"] == question_frames[-3:]
+    assert command.data["delays"] == question_delays[-3:]
+
+
+async def test_wake_confirmed_uses_question_listening_tail():
+    adapter = RecordingAdapter()
+    coordinator = ExpressionCoordinator(adapter)
+    await coordinator.async_start()
+
+    coordinator.begin_generation("turn", wake=True)
+    await asyncio.sleep(0)
+
+    assert coordinator.desired_state is DisplayState.WAKE_CONFIRMED
+    assert coordinator.desired_command.data["name"] == "question_listening"
+    await coordinator.async_shutdown()
+
+
 async def test_expression_command_matches_existing_service_registry():
     from custom_components.tivoo.services import PRESET_REGISTRY
 

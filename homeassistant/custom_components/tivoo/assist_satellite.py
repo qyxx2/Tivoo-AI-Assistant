@@ -342,7 +342,7 @@ class AudioSessionCoordinator:
                 self.display.update_voice(
                     turn.context.id,
                     clear=(DisplayState.WAKE_CONFIRMED, DisplayState.FOLLOWUP_WAIT),
-                    state=DisplayState.ACTIVE_LISTENING, preset="standby",
+                    state=DisplayState.ACTIVE_LISTENING, preset="question_listening",
                 )
             else:
                 endpoint_source = self.ingress.local_endpoint_source(session_id)
@@ -424,7 +424,7 @@ class AudioSessionCoordinator:
             self._show(
                 self.display.async_set_intent(
                     DisplayState.WAKE_CONFIRMED,
-                    build_expression_command("question"),
+                    build_expression_command("question_listening"),
                     generation=turn.context.id,
                 ),
                 "wake confirmed",
@@ -433,7 +433,7 @@ class AudioSessionCoordinator:
             self._show(
                 self.display.async_set_intent(
                     DisplayState.ACTIVE_LISTENING,
-                    build_expression_command("standby"),
+                    build_expression_command("question_listening"),
                     generation=turn.context.id,
                 ),
                 "followup listening",
@@ -1021,7 +1021,7 @@ class AudioSessionCoordinator:
                     self._show(
                         self.display.async_set_intent(
                             DisplayState.WAKE_CONFIRMED,
-                            build_expression_command("question"),
+                            build_expression_command("question_listening"),
                             generation=turn.context.id,
                         ),
                         "wake confirmed",

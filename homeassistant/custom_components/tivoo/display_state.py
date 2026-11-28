@@ -224,7 +224,7 @@ class ExpressionCoordinator:
         self._clear_session_intents()
         if wake:
             self._intents[DisplayState.WAKE_CONFIRMED] = _Intent(
-                build_expression_command("question"), generation
+                build_expression_command("question_listening"), generation
             )
         self._schedule_recompute()
 
