@@ -15,7 +15,7 @@ export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
 export PYTHONPATH="${ROOT}/homeassistant${PYTHONPATH:+:${PYTHONPATH}}"
 
 if [[ "$#" -eq 0 ]]; then
-  set -- tests
+  set -- tests/homeassistant
 fi
 
 exec "${PYTHON_BIN}" -m pytest -p pytest_homeassistant.bootstrap -p pytest_asyncio.plugin -p pytest_socket "$@"
