@@ -297,7 +297,7 @@ async def test_seek_refreshes_once_when_target_missing_then_seeks() -> None:
     client = FakeClient()
     entity = _entity(coordinator, client)
 
-    await entity.async_media_seek_position(52.25)
+    await entity.async_media_seek(52.25)
 
     assert coordinator.refresh_calls == 1
     assert client.calls == [("seek", (52.25, TARGET_A_NEW))]
@@ -312,7 +312,7 @@ async def test_seek_fails_when_target_still_missing_after_one_refresh() -> None:
     entity = _entity(coordinator, client)
 
     with pytest.raises(HomeAssistantError):
-        await entity.async_media_seek_position(52.25)
+        await entity.async_media_seek(52.25)
 
     assert coordinator.refresh_calls == 1
     assert client.calls == []
@@ -328,7 +328,7 @@ async def test_seek_conflict_retries_with_new_token_for_same_occurrence() -> Non
     client.seek_results.extend([conflict, {"ok": True}])
     entity = _entity(coordinator, client)
 
-    await entity.async_media_seek_position(52.25)
+    await entity.async_media_seek(52.25)
 
     assert coordinator.refresh_calls == 1
     assert client.calls == [
@@ -348,7 +348,7 @@ async def test_seek_conflict_never_applies_old_seek_to_new_queue_occurrence() ->
     entity = _entity(coordinator, client)
 
     with pytest.raises(HomeAssistantError):
-        await entity.async_media_seek_position(52.25)
+        await entity.async_media_seek(52.25)
 
     assert coordinator.refresh_calls == 1
     assert client.calls == [("seek", (52.25, TARGET_A))]

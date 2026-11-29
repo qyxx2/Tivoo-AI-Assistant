@@ -383,6 +383,31 @@ async def test_stop_cancels_open_realtime_connection_without_pending_reconnect(
     assert coordinator._realtime_task is None
 
 
+async def test_start_registers_realtime_loop_as_background_task(
+    hass, monkeypatch
+) -> None:
+    client = FakeClient(
+        [_state("epoch-a", 1)],
+        [_Connection(hold=True)],
+    )
+    coordinator = MPDServerCoordinator(hass, client)
+    created: list[str] = []
+    original = hass.async_create_background_task
+
+    def capture_background_task(target, name: str, eager_start: bool = True):
+        created.append(name)
+        return original(target, name, eager_start)
+
+    monkeypatch.setattr(hass, "async_create_background_task", capture_background_task)
+    await coordinator.async_refresh()
+
+    await coordinator.async_start()
+    await _eventually(lambda: client.connection_calls == 1)
+
+    assert created == ["mpd_server_realtime"]
+    await coordinator.async_stop()
+
+
 async def test_entry_loads_when_initial_state_is_unreachable_and_unloads_cleanly(
     hass, enable_custom_integrations, monkeypatch
 ) -> None:

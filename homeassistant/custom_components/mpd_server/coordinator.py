@@ -79,7 +79,7 @@ class MPDServerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._realtime_task is not None and not self._realtime_task.done():
             return
         self._stopping = False
-        self._realtime_task = self.hass.async_create_task(
+        self._realtime_task = self.hass.async_create_background_task(
             self._async_realtime_loop(),
             "mpd_server_realtime",
         )

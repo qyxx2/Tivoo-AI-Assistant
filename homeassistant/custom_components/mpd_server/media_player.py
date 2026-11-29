@@ -208,7 +208,7 @@ class MPDServerMediaPlayer(
         except MPDServerError as err:
             raise _as_home_assistant_error(err) from err
 
-    async def async_media_seek_position(self, position: float) -> None:
+    async def async_media_seek(self, position: float) -> None:
         """Seek only while the same authoritative queue occurrence is current."""
         target = self._control_target()
         if target is None:

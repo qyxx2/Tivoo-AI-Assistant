@@ -476,7 +476,7 @@ async def test_seek_conflict_does_not_apply_old_seek_to_new_occurrence(
         )
 
         with pytest.raises(HomeAssistantError, match="current track changed"):
-            await entity.async_media_seek_position(42)
+            await entity.async_media_seek(42)
 
         calls = wire.path_requests("/api/playback/seek")
         assert len(calls) == 1
