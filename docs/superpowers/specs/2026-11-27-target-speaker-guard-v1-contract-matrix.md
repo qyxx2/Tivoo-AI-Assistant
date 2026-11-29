@@ -406,8 +406,8 @@ server_target
 | target backend/model | CAMPPlus exact fingerprint `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25` | 实际持续 false/miss 且统一参数修正无效时再换 backend |
 | analysis_window_ms | `1000` ms | target 稳定性或结束延迟问题 |
 | analysis_step_ms | `250` ms | backlog 或结束响应问题 |
-| target_threshold | `0.45` bootstrap；统一配置，不按用户分叉 | missed target 多时下调；false target 多时上调 |
-| non_target_threshold | `0.20` bootstrap；`0.20 < score < 0.45` 为 `uncertain` | target-end 过慢/误封口 |
+| target_threshold | `0.40`（2026-11-29 真人 PCM 校准后的保守统一值）；不按用户分叉 | missed target 多时下调；false target 多时上调 |
+| non_target_threshold | `0.25`（同批校准）；`0.25 < score < 0.40` 为 `uncertain` | target-end 过慢/误封口 |
 | target_confirmations | `2` | target 激活过慢或误激活 |
 | end_confirmations | `3` | 自然停顿误封口/结束过慢 |
 | target_end_grace_ms | `500` ms | 自然停顿误封口/结束过慢 |
@@ -417,7 +417,7 @@ server_target
 | no-target | **默认关闭** | 只有专门真实证据满足 C063/C067 才启用 |
 | worker queue | one in-flight + latest pending，stale drop | 集成压力测试 |
 
-其中 `1000/250 ms` 已有真实 NAS benchmark：CAMPPlus p95 `109.33 ms < 250 ms step`，可作为工程 bootstrap。exact CAMPPlus ModelScope 示例允许自定义 `thr` 且示例为 `0.31`；sherpa-onnx speaker-identification 示例常见默认 threshold 为 `0.6`，并明确 threshold 需要按 use case 调整。因此第一版故意用较严格的 `0.45` 作为 target、较低的 `0.20` 作为 confident non-target，中间留宽 uncertain band；这些是安全 bootstrap，不是行业真值或本房间已验证值。
+其中 `1000/250 ms` 已有真实 NAS benchmark：CAMPPlus p95 `109.33 ms < 250 ms step`。exact CAMPPlus ModelScope 示例允许自定义 `thr` 且示例为 `0.31`；sherpa-onnx speaker-identification 示例常见默认 threshold 为 `0.6`，并明确 threshold 需要按 use case 调整。初版 `0.45/0.20` 仅作为安全 bootstrap；2026-11-29 基于真人安静、电视干扰、持续电视尾音及仅电视人声 PCM 统一校准为 `0.40/0.25`，仍保留 uncertain band，且不做 per-user tuning。
 
 Bootstrap 参数变更不需要重新做完整多真人科研门禁；只要保持合同边界、自动化测试、compute/freshness 与 fail-open 即可继续迭代。若真实使用出现可复现的 false target、missed target、截尾或延迟问题，再保留最小必要诊断数据做针对性校准。
 

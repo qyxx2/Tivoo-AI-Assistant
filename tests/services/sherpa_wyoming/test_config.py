@@ -106,8 +106,8 @@ def test_load_config_target_activity_bootstrap_profile() -> None:
     assert config.target_activity_post_margin_ms == 200
     assert config.target_activity_window_ms == 1000
     assert config.target_activity_step_ms == 250
-    assert config.target_activity_target_threshold == 0.45
-    assert config.target_activity_non_target_threshold == 0.20
+    assert config.target_activity_target_threshold == 0.40
+    assert config.target_activity_non_target_threshold == 0.25
 
 
 @pytest.mark.parametrize(

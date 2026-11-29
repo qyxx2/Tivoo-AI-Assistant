@@ -32,8 +32,8 @@ class ServiceConfig:
     target_activity_post_margin_ms: int = 200
     target_activity_window_ms: int = 1000
     target_activity_step_ms: int = 250
-    target_activity_target_threshold: float = 0.45
-    target_activity_non_target_threshold: float = 0.20
+    target_activity_target_threshold: float = 0.40
+    target_activity_non_target_threshold: float = 0.25
 
 
 def _parse_int(environ: Mapping[str, str], key: str, default: int) -> int:
@@ -101,8 +101,8 @@ def load_config(
     target_activity_post_margin_ms = _parse_int(values, "TARGET_ACTIVITY_POST_MARGIN_MS", 200)
     target_activity_window_ms = _parse_int(values, "TARGET_ACTIVITY_WINDOW_MS", 1000)
     target_activity_step_ms = _parse_int(values, "TARGET_ACTIVITY_STEP_MS", 250)
-    target_activity_target_threshold = _parse_float(values, "TARGET_ACTIVITY_TARGET_THRESHOLD", 0.45)
-    target_activity_non_target_threshold = _parse_float(values, "TARGET_ACTIVITY_NON_TARGET_THRESHOLD", 0.20)
+    target_activity_target_threshold = _parse_float(values, "TARGET_ACTIVITY_TARGET_THRESHOLD", 0.40)
+    target_activity_non_target_threshold = _parse_float(values, "TARGET_ACTIVITY_NON_TARGET_THRESHOLD", 0.25)
 
     for key, value in (
         ("KWS_NUM_THREADS", kws_num_threads),

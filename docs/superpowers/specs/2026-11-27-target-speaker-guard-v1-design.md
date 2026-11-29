@@ -344,7 +344,7 @@ Bootstrap 原则：
 - 所有人使用同一套配置，不引入 per-user threshold；
 - `no-target` 继续关闭，除非以后有专门真实证据证明它不会把漏检短命令提前取消。
 
-第一版直接给出可运行的 bootstrap 参数，避免 B9 再因为“没有冻结值”停住：`target_threshold=0.45`、`non_target_threshold=0.20`、`target_confirmations=2`、`end_confirmations=3`、`target_end_grace_ms=500`、`tail_ms=250`、`analysis_freshness_ms=500`、`persistent_uncertain_ms=2000`。这些值的设计取向是 **false target 优先保守，拿不准就 uncertain/fail-open**；实际使用出现问题时统一调整，不做 per-user tuning。
+第一版 bootstrap 参数经 2026-11-29 真人 PCM 校准后采用保守统一值：`target_threshold=0.40`、`non_target_threshold=0.25`、`target_confirmations=2`、`end_confirmations=3`、`target_end_grace_ms=500`、`tail_ms=250`、`analysis_freshness_ms=500`、`persistent_uncertain_ms=2000`。仍保持 **false target 优先保守，拿不准就 uncertain/fail-open**；参数按真实样本统一调整，不做 per-user tuning。
 
 行业参考：
 

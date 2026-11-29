@@ -80,6 +80,12 @@ def test_compose_passes_only_the_runtime_settings_needed_by_service() -> None:
         "${TARGET_ACTIVITY_MODEL:-speaker/"
         "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx}"
     )
+    assert service["environment"]["TARGET_ACTIVITY_TARGET_THRESHOLD"] == (
+        "${TARGET_ACTIVITY_TARGET_THRESHOLD:-0.40}"
+    )
+    assert service["environment"]["TARGET_ACTIVITY_NON_TARGET_THRESHOLD"] == (
+        "${TARGET_ACTIVITY_NON_TARGET_THRESHOLD:-0.25}"
+    )
 
 
 def test_model_preparation_includes_pinned_target_activity_asset() -> None:
