@@ -189,6 +189,36 @@ assert.equal(query.kind, undefined); assert.equal(query.route, undefined);
     )
 
 
+def test_js_guard_detail_is_compact_and_user_facing(node_module):
+    run_node(
+        node_module,
+        r"""
+const html = panel._guardDetail({
+  endpoint_source: "server_target",
+  guard: {
+    first_target_ms: 2532,
+    target_grace_ms: 3256,
+    target_ended_ms: 3769,
+    backend: {
+      decisions: { target: 3, uncertain: 1, non_target: 3 },
+      score: { last: 0.1048945678, min: 0.0477608004, max: 0.5189459524 },
+      inference_ms: { last: 114, p50: 114, p95: 127 },
+    },
+    anchor: { status: "destroyed", generation: 61, ready_ms: 793, reason: "pipeline_failed" },
+    first_target_offset: 0,
+    last_target_offset: 48000,
+    requested_end_offset: 56000,
+  },
+});
+for (const text of ["结束方式", "Guard 主动结束", "确认目标", "2.53 s", "完成封口", "3.77 s",
+                    "尾音确认", "513 ms", "最高相似度", "0.52", "推理 P95", "127 ms",
+                    "窗口判断", "目标 3", "非目标 3", "不确定 1"]) assert.ok(html.includes(text), text);
+for (const text of ["Backend 分数", "Backend 推理", "首次目标位置", "最后目标位置",
+                    "Generation", "Anchor 销毁", "0.5189459524"]) assert.ok(!html.includes(text), text);
+""",
+    )
+
+
 def test_js_controls_use_existing_typed_service_fields(node_module):
     run_node(
         node_module,
@@ -291,7 +321,7 @@ assert.match(panel._controls(), /控制失败/);
     )
 
 
-def test_js_guard_summary_renders_b14_shape_and_old_turns_still_render(node_module):
+def test_js_guard_summary_is_compact_and_old_turns_still_render(node_module):
     run_node(
         node_module,
         r"""
@@ -304,24 +334,28 @@ const detail = panel._turnDetail({ segments: {}, tools: [], events: [], mileston
     fallback_reason: "persistent_uncertain",
     backend: {
       decisions: { target: 2, non_target: 1, uncertain: 3, degraded: 1 },
-      score: { last: 0.61, min: 0.21, max: 0.84 },
+      score: { last: 0.61, min: 0.21, max: 0.843219 },
       inference_ms: { last: 52, p50: 44, p95: 68 },
     },
   },
 } });
 assert.ok(detail.includes("目标说话者 Guard"));
-assert.ok(detail.includes("目标说话者结束"));
-assert.ok(detail.includes("已复用"));
-assert.ok(detail.includes("Generation 7"));
-assert.ok(detail.includes("1600 B")); assert.ok(detail.includes("32000 B"));
-assert.ok(detail.includes("180 ms")); assert.ok(detail.includes("900 ms"));
-assert.ok(detail.includes("1.20 s")); assert.ok(detail.includes("1.30 s"));
+assert.ok(detail.includes("Guard 主动结束"));
+assert.ok(detail.includes("确认目标"));
+assert.ok(detail.includes("180 ms"));
+assert.ok(detail.includes("完成封口"));
+assert.ok(detail.includes("1.20 s"));
+assert.ok(detail.includes("尾音确认"));
+assert.ok(detail.includes("300 ms"));
 assert.ok(detail.includes("目标 2")); assert.ok(detail.includes("非目标 1"));
-assert.ok(detail.includes("不确定 3")); assert.ok(detail.includes("降级 1"));
-assert.ok(detail.includes("P50 44 ms")); assert.ok(detail.includes("P95 68 ms"));
-assert.ok(detail.includes("最近 52 ms"));
+assert.ok(detail.includes("不确定 3"));
+assert.ok(detail.includes("最高相似度")); assert.ok(detail.includes("0.84"));
+assert.ok(detail.includes("推理 P95")); assert.ok(detail.includes("68 ms"));
 assert.ok(detail.includes("persistent_uncertain"));
-assert.ok(detail.includes("anchor_degraded:noisy_reference"));
+for (const hidden of ["Generation 7", "1600 B", "32000 B", "已复用", "降级 1",
+                      "P50 44 ms", "最近 52 ms", "anchor_degraded:noisy_reference", "0.843219"]) {
+  assert.ok(!detail.includes(hidden), hidden);
+}
 assert.ok(!detail.includes("[object Object]"));
 
 const oldDetail = panel._turnDetail({ segments: {}, tools: [], events: [], milestones: { tool_span_ms: 12 } });
