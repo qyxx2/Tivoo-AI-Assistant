@@ -86,8 +86,8 @@ static void start_wire(void) {
     receive_wire(2,0,"{\"accepted\":true,\"capabilities\":[\"local_wake_stt_v1\"]}");
     assert(host_diag_local_wake_generation()==connection);
 }
-static void stop_wire(const char *id,uint32_t seq) {
-    char body[128];snprintf(body,sizeof(body),"{\"session_id\":\"%s\",\"reason\":\"conversation_complete\"}",id);
+static void stop_wire(const char *id,const char *reason,uint32_t seq) {
+    char body[160];snprintf(body,sizeof(body),"{\"session_id\":\"%s\",\"reason\":\"%s\"}",id,reason);
     receive_wire(0x23,seq,body);
 }
 static void close_wire(void) {
@@ -219,12 +219,15 @@ static bool ack(const char *id,const char *pid,const char *result) {
         "{\"session_id\":\"%s\",\"playback_id\":\"%s\",\"result\":\"%s\"}",id,pid,result);
     return tivoo_s3_local_turn_ack_message((const uint8_t *)json,(size_t)n);
 }
-static void command(void) {
+static void command_open(void) {
     int16_t pcm[320]={0};
     message(false,sid); tivoo_s3_local_turn_tick();
     ++ms;
     tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){.type=TIVOO_AFE_START,.index=0});
     tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){.type=TIVOO_AFE_PCM,.index=0,.pcm=pcm,.count=320});
+}
+static void command(void) {
+    command_open();
     tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){.type=TIVOO_AFE_END,.index=320});
 }
 int main(int argc, char **argv) {
@@ -250,14 +253,42 @@ int main(int argc, char **argv) {
         char first[37]; strcpy(first,sid);
         assert(tivoo_s3_local_turn_bind_playback(first,playback));
         tivoo_s3_local_turn_playback_finished(first,playback,connection,true);
-        stop_wire(first,1);
+        stop_wire(first,"conversation_complete",1);
         tivoo_s3_local_turn_tick(); tivoo_s3_local_turn_tick();
         assert(ends==1 && !gate_open && !strcmp(retired_id,first));
         wake(); assert(starts==2 && gates==2 && strcmp(sid,first));
-        stop_wire(first,2);
+        stop_wire(first,"conversation_complete",2);
         tivoo_s3_local_turn_tick();
         assert(ends==1 && gate_open);
         close_wire();
+        return 0;
+    }
+    if(argc==2 && strcmp(argv[1],"server_target")==0) {
+        start_wire();
+        assert(tivoo_s3_local_turn_init(true,false,0,0)==ESP_OK);
+        wake(); command_open();
+        char first[37]; strcpy(first,sid);
+        assert(!tivoo_s3_local_turn_bind_playback(first,playback));
+        stop_wire(first,"server_target",1);
+        tivoo_s3_local_turn_tick();
+        assert(tivoo_s3_local_turn_bind_playback(first,playback));
+        tivoo_s3_local_turn_playback_finished(first,playback,connection,true);
+        stop_wire(first,"conversation_complete",2);
+        tivoo_s3_local_turn_tick(); tivoo_s3_local_turn_tick();
+        assert(ends==1 && !gate_open && !strcmp(retired_id,first));
+        close_wire();
+        return 0;
+    }
+    if(argc==2 && strcmp(argv[1],"server_target_followup")==0) {
+        assert(tivoo_s3_local_turn_init(true,false,0,0)==ESP_OK);
+        wake(); command_open();
+        char first[37]; strcpy(first,sid);
+        tivoo_s3_local_turn_stop(first,"server_target");
+        tivoo_s3_local_turn_tick();
+        assert(tivoo_s3_local_turn_bind_playback(first,playback));
+        tivoo_s3_local_turn_playback_finished(first,playback,connection,true);
+        message(true,first); tivoo_s3_local_turn_tick();
+        assert(starts==2 && strcmp(parent,first)==0 && strcmp(sid,first)!=0);
         return 0;
     }
     if(argc==2 && strcmp(argv[1],"metrics")==0) {

@@ -63,7 +63,7 @@ static struct {
     uint32_t epoch, fault_serial;
     char uuid[37], playback[37];
     uint64_t ready_ms;
-    bool ready, stop, reply_allowed, followup_requested, playback_completed;
+    bool ready, stop, server_endpoint, reply_allowed, followup_requested, playback_completed;
     bool ack_requested, ack_success;
 } shared;
 static struct {
@@ -479,14 +479,18 @@ static void local_turn_tick_impl(void)
     }
     if (turn_fault_serial!=tivoo_audio_output_fault_serial())
         abort_turn("audio_dma_fault");
-    bool ready,stop,followup;
+    bool ready,stop,server_endpoint,followup;
     uint64_t ready_ms;
     portENTER_CRITICAL(&lock);
     ready=shared.ready; ready_ms=shared.ready_ms; stop=shared.stop;
+    server_endpoint=shared.server_endpoint;
+    shared.server_endpoint=false;
     followup=shared.followup_requested;
     portEXIT_CRITICAL(&lock);
     if(stop) abort_turn("ha_stop");
-    else if(followup && turn->complete && !prompt_generation) {
+    else if(server_endpoint && turn->speaking && !turn->ended && !turn->abort_reason)
+        tivoo_turn_end(turn,now_ms(),turn->next);
+    if(!stop && followup && turn->complete && !prompt_generation) {
         begin_turn(current,NULL,true,now_ms());
         ready=false;
     }
@@ -557,12 +561,18 @@ bool tivoo_s3_local_turn_ready_message(const uint8_t *payload, size_t size)
 }
 void tivoo_s3_local_turn_stop(const char *id, const char *reason)
 {
-    (void)reason;
     const uint32_t current=tivoo_diagnostics_local_wake_generation();
     portENTER_CRITICAL(&lock);
-    if(id && current && current==shared.epoch && strcmp(id,shared.uuid)==0) {
-        shared.stop=true;
-        shared.reply_allowed=false;
+    if(id && reason && current && current==shared.epoch && strcmp(id,shared.uuid)==0) {
+        if(strcmp(reason,"server_target")==0) {
+            /* Guard endpointing ends command capture, not the reply lifecycle.
+             * The turn task will emit a normal SPEECH_END and authorize reply. */
+            shared.server_endpoint=true;
+        } else {
+            shared.stop=true;
+            shared.server_endpoint=false;
+            shared.reply_allowed=false;
+        }
     }
     portEXIT_CRITICAL(&lock);
 }
