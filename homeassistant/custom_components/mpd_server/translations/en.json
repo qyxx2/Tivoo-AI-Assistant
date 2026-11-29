@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure MPD Server",
+        "description": "Connect Home Assistant to the authoritative MPD-Server HTTP API.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "name": "Name"
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "Host is required",
+      "invalid_port": "Port must be between 1 and 65535"
+    }
+  }
+}

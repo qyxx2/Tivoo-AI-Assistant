@@ -1,0 +1,48 @@
+"""Home Assistant integration for the authoritative MPD-Server API."""
+
+from __future__ import annotations
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .client import MPDServerClient
+from .const import CONF_HOST, CONF_NAME, CONF_PORT, DEFAULT_NAME, DEFAULT_PORT, DOMAIN
+from .coordinator import MPDServerCoordinator
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up one MPD-Server runtime."""
+    client = MPDServerClient(
+        async_get_clientsession(hass),
+        entry.data[CONF_HOST],
+        entry.data.get(CONF_PORT, DEFAULT_PORT),
+    )
+    coordinator = MPDServerCoordinator(hass, client)
+
+    await coordinator.async_refresh()
+
+    runtime = {
+        "client": client,
+        "coordinator": coordinator,
+        "name": entry.data.get(CONF_NAME, DEFAULT_NAME),
+    }
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
+    await coordinator.async_start()
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload one MPD-Server runtime."""
+    domain_data = hass.data.get(DOMAIN)
+    if domain_data is None:
+        return True
+
+    runtime = domain_data.get(entry.entry_id)
+    if runtime is not None:
+        await runtime["coordinator"].async_stop()
+
+    domain_data.pop(entry.entry_id, None)
+    if not domain_data:
+        hass.data.pop(DOMAIN, None)
+    return True
