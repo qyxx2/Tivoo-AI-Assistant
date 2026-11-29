@@ -7,22 +7,39 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 
 PANEL_PATH = "tivoo-control-center"
+_FRONTEND_DIR = Path(__file__).parent / "frontend"
+_FRONTEND_JS = _FRONTEND_DIR / "tivoo-control-center.js"
 _STATIC_REGISTERED = "tivoo_control_center_static_registered"
 
 
+def _frontend_version() -> str:
+    """Return a cheap version token for the shipped frontend asset."""
+    return str(_FRONTEND_JS.stat().st_mtime_ns)
+
+
+def _static_url(version: str) -> str:
+    return f"/tivoo-control-center-static-{version}"
+
+
+def _module_url(version: str) -> str:
+    return f"{_static_url(version)}/tivoo-control-center.js"
+
+
 async def async_setup_panel(hass: HomeAssistant) -> None:
-    """Keep static routes across reload; only the sidebar panel is removable."""
-    if not hass.data.get(_STATIC_REGISTERED):
+    """Keep versioned static routes across reload; only the panel is removable."""
+    version = _frontend_version()
+    registered = hass.data.setdefault(_STATIC_REGISTERED, set())
+    if version not in registered:
         await hass.http.async_register_static_paths(
             [
                 StaticPathConfig(
-                    "/tivoo-control-center-static",
-                    str(Path(__file__).parent / "frontend"),
+                    _static_url(version),
+                    str(_FRONTEND_DIR),
                     False,
                 )
             ]
         )
-        hass.data[_STATIC_REGISTERED] = True
+        registered.add(version)
     if not frontend.async_panel_exists(hass, PANEL_PATH):
         await panel_custom.async_register_panel(
             hass,
@@ -30,7 +47,7 @@ async def async_setup_panel(hass: HomeAssistant) -> None:
             webcomponent_name=PANEL_PATH,
             sidebar_title="Tivoo Control Center",
             sidebar_icon="mdi:speaker",
-            module_url="/tivoo-control-center-static/tivoo-control-center.js",
+            module_url=_module_url(version),
             config={"domain": "tivoo"},
         )
 

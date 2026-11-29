@@ -22,14 +22,13 @@ async def test_panel_static_served_and_registration_reused(hass, hass_client):
         await async_setup_panel(hass)
         assert register.call_count == 1
         panel = hass.data[frontend.DATA_PANELS]["tivoo-control-center"]
-        assert (
-            panel.config["_panel_custom"]["module_url"]
-            == "/tivoo-control-center-static/tivoo-control-center.js"
-        )
+        module_url = panel.config["_panel_custom"]["module_url"]
+        assert module_url.startswith("/tivoo-control-center-static-")
+        assert module_url.endswith("/tivoo-control-center.js")
+        version = module_url.removeprefix("/tivoo-control-center-static-").split("/", 1)[0]
+        assert version.isdigit()
         client = await hass_client()
-        response = await client.get(
-            "/tivoo-control-center-static/tivoo-control-center.js"
-        )
+        response = await client.get(module_url)
         assert response.status == 200
         assert 'customElements.define("tivoo-control-center"' in await response.text()
         async_unload_panel(hass)
