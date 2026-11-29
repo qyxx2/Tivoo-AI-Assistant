@@ -10,6 +10,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .client import MPDServerClient
 from .const import CONF_HOST, CONF_NAME, CONF_PORT, DEFAULT_NAME, DEFAULT_PORT, DOMAIN
 from .coordinator import MPDServerCoordinator
+from .services import register_services, unregister_services
 
 PLATFORMS = [Platform.MEDIA_PLAYER]
 
@@ -33,6 +34,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
     await coordinator.async_start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    register_services(hass)
     return True
 
 
@@ -51,5 +53,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     domain_data.pop(entry.entry_id, None)
     if not domain_data:
+        unregister_services(hass)
         hass.data.pop(DOMAIN, None)
     return True
