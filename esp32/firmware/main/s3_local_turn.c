@@ -484,12 +484,13 @@ static void local_turn_tick_impl(void)
     portENTER_CRITICAL(&lock);
     ready=shared.ready; ready_ms=shared.ready_ms; stop=shared.stop;
     server_endpoint=shared.server_endpoint;
-    shared.server_endpoint=false;
     followup=shared.followup_requested;
     portEXIT_CRITICAL(&lock);
     if(stop) abort_turn("ha_stop");
-    else if(server_endpoint && turn->speaking && !turn->ended && !turn->abort_reason)
+    else if(server_endpoint && turn->speaking && !turn->ended && !turn->abort_reason) {
+        tivoo_s3_afe_close_local_gate();
         tivoo_turn_end(turn,now_ms(),turn->next);
+    }
     if(!stop && followup && turn->complete && !prompt_generation) {
         begin_turn(current,NULL,true,now_ms());
         ready=false;
@@ -532,6 +533,19 @@ static void local_turn_event_impl(void *ctx, const tivoo_afe_event_t *event)
         return;
     }
     if(!turn->active || turn->complete || turn->abort_reason) return;
+    bool server_endpoint=false;
+    portENTER_CRITICAL(&lock);
+    server_endpoint=shared.server_endpoint && shared.epoch==epoch &&
+        strcmp(shared.uuid,uuid)==0;
+    portEXIT_CRITICAL(&lock);
+    if(server_endpoint && turn->speaking && turn->valid_samples) {
+        /* The server endpoint owns the logical end of this command. AFE can
+         * still deliver a frame already fetched before the gate was closed;
+         * drain the accepted prefix, but never let that late frame abort or
+         * extend the reply-authorized turn. */
+        tivoo_s3_local_turn_tick();
+        return;
+    }
     switch(event->type) {
     case TIVOO_AFE_START: tivoo_turn_speech(turn,now,event->index); break;
     case TIVOO_AFE_PCM: tivoo_turn_pcm(turn,event->index,event->pcm,event->count); break;

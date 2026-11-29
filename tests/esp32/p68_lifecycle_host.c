@@ -291,6 +291,31 @@ int main(int argc, char **argv) {
         assert(starts==2 && strcmp(parent,first)==0 && strcmp(sid,first)!=0);
         return 0;
     }
+    if(argc==2 && strcmp(argv[1],"server_target_backpressure")==0) {
+        start_wire();
+        assert(tivoo_s3_local_turn_init(true,false,0,0)==ESP_OK);
+        wake(); command_open();
+        char first[37]; strcpy(first,sid);
+        wire_blocked=true;
+        stop_wire(first,"server_target",1);
+        tivoo_s3_local_turn_tick();
+        int16_t late[320]={0};
+        tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){
+            .type=TIVOO_AFE_PCM,.index=320,.pcm=late,.count=320});
+        tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){
+            .type=TIVOO_AFE_END,.index=640});
+        tivoo_s3_local_turn_event(NULL,&(tivoo_afe_event_t){
+            .type=TIVOO_AFE_GAP,.index=640});
+        wire_blocked=false;
+        tivoo_s3_local_turn_tick();
+        assert(tivoo_s3_local_turn_bind_playback(first,playback));
+        tivoo_s3_local_turn_playback_finished(first,playback,connection,true);
+        stop_wire(first,"conversation_complete",2);
+        tivoo_s3_local_turn_tick(); tivoo_s3_local_turn_tick();
+        assert(ends==1 && !gate_open && !strcmp(retired_id,first));
+        close_wire();
+        return 0;
+    }
     if(argc==2 && strcmp(argv[1],"metrics")==0) {
         assert(tivoo_s3_local_turn_init(true,false,0,0)==ESP_OK);
         wake(); ms+=100; message(false,sid); tivoo_s3_local_turn_tick();
