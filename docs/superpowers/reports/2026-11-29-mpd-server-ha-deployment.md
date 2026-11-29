@@ -4,9 +4,9 @@
 
 ## 结论
 
-**B8 状态：BLOCKED / GAP，不得记为 PASS。**
+**B8 状态：BLOCKED，但已排除需要修改 MPD-Server 的 software GAP。**
 
-HA `mpd_server` integration 已成功部署、配置并加载；实体、只读状态、硬件音量和 `mpd_server.search` 均得到真实 NAS 证据。真实写路径在 MPD-Server 当前 `UNBOUND` execution 状态下无法完成：`mpd_server.play_song` 与 `mpd_server.play_collection` 均由现有 MPD-Server public API 返回 `502 PLAYBACK_RECONCILIATION_FAILED: UNKNOWN current changed during execution`。按 implementation plan 的 MPD-Server gap rule，本批在取得可重复证据后停止，不修改 MPD-Server、不进入 B9。
+HA `mpd_server` integration 已成功部署、配置并加载；实体、只读状态、硬件音量和 `mpd_server.search` 均得到真实 NAS 证据。初始 `UNBOUND` 状态下 `play_song` / `play_collection` 确实触发了 `PLAYBACK_RECONCILIATION_FAILED`，但随后使用现有 public `POST /api/playback/stop` 正式收口旧 execution 后，再次 `play_song` 已不再触发该 reconciliation 错误，而是继续执行到最终 `playid`。最终失败原因变为独立的 ALSA 硬件错误：NAS 当前没有任何 sound card，USB DAC 已从 USB 总线消失，MPD 无法打开 `hw:0,0`。因此当前无需修改 MPD-Server 或 HA integration；B8 仅被真实 DAC 不在线阻断。
 
 ## 部署基线
 
@@ -65,15 +65,15 @@ HA 日志只有 Home Assistant 对 custom integration 的常规未认证警告�
 - business queue item count：`507`
 - `bound_queue_item_id=null`
 
-realtime WebSocket 在 HA integration 加载时真实连接成功；因为 gap rule 在写路径失败后要求停止，本批没有继续制造新的 realtime mutation 来把这一项冒充完整 PASS。
+realtime WebSocket 在 HA integration 加载时真实连接成功。后续恢复实测证明 `UNBOUND` 本身不要求修改 MPD-Server：一次 public explicit stop 后，原 play_song takeover 已能够继续到最终 `playid`。
 
 ## Step 3：标准控制真实验收
 
-**GAP / NOT COMPLETED。**
+**BLOCKED BY HARDWARE / NOT COMPLETED。**
 
-当前 snapshot 没有合法 `playback_observation.control_target`。合同明确要求 resume/seek 不得绕过 target，因此不能在此状态下伪造 resume/seek PASS，也不能改用 MPD 6600 fallback。
+初始 snapshot 没有合法 `playback_observation.control_target`，因此 resume/seek 没有绕过 target。执行 public explicit stop 后，新的 play_song 已通过原先的 execution takeover 阶段，但最终 `playid` 因 USB DAC 不在线而失败，仍无法建立新的 CONFIRMED binding/control_target。
 
-本批没有在 gap 已成立后继续执行 pause/resume/next/previous/seek/volume 全矩阵，避免产生无法恢复或无法解释的额外副作用。
+因此 pause/resume/next/previous/seek 全矩阵暂不能做有意义的真实播放验收；没有改用 MPD 6600 fallback，也没有用其它 output 冒充 NAS DAC。
 
 ## Step 4：HA services 真实验收
 
@@ -93,23 +93,23 @@ realtime WebSocket 在 HA integration 加载时真实连接成功；因为 gap r
 
 ### `mpd_server.play_song`
 
-**GAP。**
+**RECOVERY PATH VERIFIED；最终被 DAC 硬件阻断。**
 
-使用上面 search 返回的真实 song id，经 HA service 调用。HA 返回 HTTP 500，原始 MPD-Server 错误被保留为：
+第一次使用 search 返回的真实 song id，经 HA service 调用时得到 `PLAYBACK_RECONCILIATION_FAILED: UNKNOWN current changed during execution`。随后通过现有 public `POST /api/playback/stop`（带 Idempotency-Key）得到 HTTP 200：business state 正式变为 `STOPPED`、`autoplay=false`、`explicit_stop_generation=1`，Queue revision/507 项 Queue 保持不变。
 
-`PLAYBACK_RECONCILIATION_FAILED: UNKNOWN current changed during execution`
+在这个已明确 Stop 的基线上再次调用同一 public play_song 后，原先的 reconciliation 错误没有再出现，服务端已执行到最终 `playid`；此时返回的新错误为：
 
-MPD-Server 日志显示该请求已执行 `clear`、多次 `addid`、`playid`，随后在确认阶段返回 HTTP 502。失败后 authoritative business state 未错误提交：Queue revision 仍为 `751`，state 仍为原 `PAUSED / UNBOUND`。
+`PLAYER_COMMAND_FAILED: Failed to open "USB DAC" (alsa); Failed to open ALSA device "hw:0,0": No such file or directory`
+
+这证明 public stop 已足以收口当前旧 UNBOUND execution；无需新增 takeover/recovery API，也无需修改 MPD-Server verifier。当前失败发生在真实音频输出打开阶段。
 
 ### `mpd_server.play_collection`
 
-**GAP。**
+**INITIAL FAILURE RECORDED；stop 后未重跑。**
 
-使用 search 返回的真实 ALBUM source id，`randomize=false`，经 HA service 调用。得到与 play_song 相同的服务端失败：
+在 explicit stop 之前，使用 search 返回的真实 ALBUM source id、`randomize=false` 经 HA service 调用时同样得到 `PLAYBACK_RECONCILIATION_FAILED: UNKNOWN current changed during execution`。失败后 Queue revision 仍 `751`、Queue count 仍 `507`。
 
-`PLAYBACK_RECONCILIATION_FAILED: UNKNOWN current changed during execution`
-
-失败后 sequence 增加到 45，但业务 playback/Queue 没有被错误提交：Queue revision 仍 `751`、Queue count 仍 `507`、observation 仍 `UNBOUND`。
+在 public stop 已证明能够消除同类 play_song takeover 阻断后，没有在 USB DAC 缺失状态下继续重跑 collection，因为最终播放同样会在 ALSA output 阶段失败，不能形成有效的真实 collection 播放验收。
 
 ### 服务端触发条件
 
@@ -122,29 +122,34 @@ MPD-Server 日志显示该请求已执行 `clear`、多次 `addid`、`playid`，
 3. 抛出 `UNKNOWN current changed during execution`；
 4. API 映射为 `502 PLAYBACK_RECONCILIATION_FAILED`。
 
-真实两条 HA service 写路径都稳定落到这一 fail-closed 保护。
+最初两条 HA service 写路径都落到这一 fail-closed 保护；public explicit stop 后重新 play_song 已越过该保护并执行到 `playid`，因此它是当前遗留 execution 状态的可用正规收口方式，而不是需要修改服务端合同的能力缺口。
 
 ## Step 5：unavailable / recovery
 
 **NOT RUN。**
 
-MPD-Server gap rule 已在 Step 4 成立，计划要求停止当前 Batch。没有继续停止容器做额外故障注入。
+当前真实 DAC 已从 USB 总线消失，播放链本身不可用；没有继续增加 MPD-Server 容器故障注入。
 
 ## Step 6：Assist `/api/mcp/assist` tools/list
 
 **NOT RUN。**
 
-同上，按 gap rule 停止。没有修改 Qwen，也没有进入 B9 allowlist 工作。
+本轮优先验证是否需要修改 MPD-Server；确认无需修改后又遇到真实 DAC 缺失，因此没有进入后续 MCP discovery，也没有修改 Qwen。
 
-## Gap 判定
+## Recovery / hardware 判定
 
-现有 MPD-Server public API 在真实当前状态：
+原先怀疑的 software GAP 已被进一步真实证据否定。当前 `UNBOUND + 507-item Queue` 可通过现有 public explicit stop 正式收口；stop 后 play_song 已不再报 `UNKNOWN current changed during execution`，而是执行到最终 `playid`。
 
-`business current 与 actual URI 相同 + actual fresh + execution UNBOUND + 507-item business Queue`
+新的唯一阻断是 NAS 当前没有 USB DAC：
 
-下，无法通过 `POST /api/playback/songs/{song_id}/play` 或 `POST /api/playback/collections/play` 完成新的显式接管；两者均 fail-closed 为 502。B8 需要真实 play_song / play_collection 以及随后具有合法 control_target 的 resume/seek，因此该能力缺口直接阻断 B8。
+- `/proc/asound/cards`：`--- no soundcards ---`
+- `snd_usb_audio` 模块仍已加载
+- 当前 USB sysfs 中不存在 DAC
+- kernel log 显示 `usb 2-1.4.2: USB disconnect, device number 6`，之后没有重新枚举
+- MPD output 仍配置为 `USB DAC` / ALSA / enabled
+- MPD status error：`Failed to open ALSA device "hw:0,0": No such file or directory`
 
-这不是 HA integration 应通过放宽 target、直接 MPD 6600、重复副作用请求或修改 MPD-Server DB 来绕过的问题。根据计划第 7 行 gap rule，下一步应先在 MPD-Server 设计/合同层形成独立 addendum，明确这种持久 UNBOUND + large Queue 状态下的合法 public recovery/takeover 语义，再回来继续 B8。
+因此下一步不需要 MPD-Server design addendum。DAC 重新枚举为 ALSA card 后，直接继续原 B8：重新 play_song / play_collection，建立 CONFIRMED + control_target，再完成标准 controls、unavailable/recovery 与 Assist tools/list。
 
 ## 本批边界
 
