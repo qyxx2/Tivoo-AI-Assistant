@@ -533,6 +533,8 @@
 
 **2026-11-28 执行记录：SKIPPED（gate closed）。** 已复核当前 B8 engineering gate、合同矩阵与 production wiring：`no-target` 仍未启用，HA 未绑定 `on_no_target` callback，也没有满足 C063/C067 所要求的独立真实 no-target 校准证据。本次不修改 runtime/assist/tests，不连接 NAS、不刷写 S3；以下实现步骤保留未勾选，作为未来 empirical gate 真正通过后的重入计划。
 
+**2026-11-29 重入记录：empirical gate PASS，按保守策略启用。** 真人校准共 25 轮（安静 5、电视干扰命令 5、持续电视尾音命令 4、纯电视/无命令 10，另 1 轮持续尾音采集无有效音频；第三项早先误做的前 5 轮按纯电视重新归类）。使用生产 CAMPPlus、`target_threshold=0.40`、`non_target_threshold=0.25` 对首轮命令 PCM 离线复放后，最终 no-target 规则对所有 14 轮“用户确实说了命令”的样本均不取消；10 轮纯电视中仅 4 轮满足从首个分析窗开始始终 confident non_target 的严格条件并会被取消，其余 uncertain/无充分分析样本全部 fail-open。该门禁只证明当前保守取消规则可投入第一版，不声称多人/所有电视内容泛化完成。
+
 **目标：** 只解决“用户完成 wake 后没有说 command，但 TV/他人 speech_start 把现有输入拖到 15～17 s”的场景。no-target 是 controlled cancel，不是 normal EOF。
 
 **Files:**
@@ -541,24 +543,25 @@
 - Modify: `tests/homeassistant/custom_components/tivoo/test_target_speaker_integration.py`
 
 **Contract:**
-- deadline 从本轮 `COMMAND_GATE` 起，使用未来 no-target 专门 calibration 冻结值；不能把 HA 5/6 s 或 S3 3/4 s 混称为同一个常量。
+- deadline 从本轮 `COMMAND_GATE` 起；真人校准冻结为首轮 `4750 ms`、follow-up `5750 ms`。它们分别由 S3 合法 speech-start 预算 `3/4 s` + 两个 1 s/250 ms step 身份窗口所需 `1.25 s` + `500 ms` freshness 预算组成，不能把 HA 5/6 s 或 S3 3/4 s 单独冒充这个 deadline。
 - S3 普通 `speech_start` 仍按现有代码取消 HA command_timeout 并开启 17 s local_speech_timeout；Guard 自己的 target-wait deadline 不因此延长。
-- 只有 anchor ready + 持续 confident `non_target` + deadline 到达才允许 no-target。
-- uncertain / insufficient_speech / backend degraded → 不 no-target，进入 FALLBACK/基线。
+- 只有 anchor ready + 从首个有效分析窗开始始终为 confident `non_target` + 至少 `2000 ms` 分析跨度 + deadline 到达时最后分析仍在 `500 ms` freshness 内，才允许 no-target。
+- 任一 `target`、`uncertain` 或 `insufficient_speech` **永久取消本 MIC session 的 no-target 资格**，但不关闭既有 target-end Guard；后续仍可正常确认 target 并走 server_target。backend degraded 则继续按既有全 Guard FALLBACK。
 - no-target 调既有 `async_stop_session(..., "no_target_speaker")` / MIC_CAPTURE_STOP 路径；不设置 endpoint_source=server_target，不形成 empty transcript，不进 local intent/Qwen，不播放操作成功/失败反馈。
 
-- [ ] **Step 1: RED deadline**
+- [x] **Step 1: RED deadline**
   - TV speech_start 后独立 Guard deadline 仍按 no-target calibration budget 收口。
-  - first/follow-up 都使用同一语义；若未来启用 no-target，可由专门 calibration 给出各自预算。
-- [ ] **Step 2: RED false-negative protection**
-  - 任一 target evidence 或 uncertain 中断 no-target evidence。
-  - 短命令漏检样本不得被提前取消（使用未来 no-target 专门 calibration 的 hard cases）。
-- [ ] **Step 3: RED downstream**
-  - no-target 后 valid_stt=false、local/Qwen 未调用、正常 cancellation 状态被 Control Center 可识别。
-- [ ] **Step 4: 实现最小 timer/cancel**
-  - 不重构现有 timer 系统；Guard runtime 自己拥有一个 per-session target-wait timer。
-- [ ] **Step 5: GREEN + lifecycle regression**
-- [ ] **Step 6: 提交**
+  - first/follow-up 使用相同语义、不同冻结预算 `4750/5750 ms`。
+- [x] **Step 2: RED false-negative protection**
+  - 任一 target/uncertain/insufficient evidence 永久中断本轮 no-target 资格。
+  - 当前真人命令 hard cases 离线门禁 `0/14` 被取消。
+- [x] **Step 3: RED downstream**
+  - no-target 复用 current local turn 的 controlled cancel；不形成 server_target normal EOF；Control Center 记录 cancel + bounded no-target evidence。
+- [x] **Step 4: 实现最小 timer/cancel**
+  - 不重构现有 timer 系统；Guard runtime 自己拥有一个 generation-fenced per-session target-wait timer。
+- [x] **Step 5: GREEN + lifecycle regression**
+  - 增加 stale/session fence、follow-up budget、callback self-cancel、Control Center bounded telemetry 回归。
+- [x] **Step 6: 提交**
   - `git commit -m "feat(tivoo): cancel turns with confirmed no target command"`
 
 **Stop after this commit.**

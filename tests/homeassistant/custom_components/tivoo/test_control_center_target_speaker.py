@@ -118,6 +118,33 @@ def test_guard_summary_aggregates_backend_without_private_features():
     assert "reference_feature" not in serialized.lower()
 
 
+def test_no_target_summary_records_bounded_cancel_evidence():
+    observer = ControlCenterObserver()
+    _begin(observer, "turn-no-target", "session-no-target")
+
+    observer.guard_event(
+        "turn-no-target",
+        "no_target",
+        {
+            "anchor_session_id": "session-no-target",
+            "deadline_ms": 4750,
+            "evidence_ms": 4500,
+            "last_analysis_end_offset": 152000,
+            "private": "drop-me",
+        },
+        mono=14.8,
+    )
+    observer.endpoint_source("turn-no-target", "cancel", mono=14.9)
+    summary = observer.terminate("turn-no-target", "cancelled", mono=15.0)
+
+    guard = summary.milestones["guard"]
+    assert summary.status == "cancelled"
+    assert summary.milestones["endpoint_source"] == "cancel"
+    assert guard["no_target"] == {"deadline_ms": 4750, "evidence_ms": 4500}
+    assert guard["no_target_ms"] == 4800
+    assert "drop-me" not in json.dumps(summary.to_dict())
+
+
 def test_endpoint_source_is_first_terminal_classification_and_accepts_timeout_cancel():
     observer = ControlCenterObserver()
     for index, source in enumerate(("device", "server_target", "timeout", "cancel"), 1):
@@ -178,10 +205,14 @@ def test_followup_keeps_child_turn_identity_but_links_anchor_root_and_stale_is_i
 class _Guard:
     def __init__(self):
         self.target_ended = None
+        self.no_target = None
         self.guard_event = None
 
     def set_target_ended_callback(self, callback):
         self.target_ended = callback
+
+    def set_no_target_callback(self, callback):
+        self.no_target = callback
 
     def set_guard_event_callback(self, callback):
         self.guard_event = callback

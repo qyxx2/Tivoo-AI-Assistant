@@ -281,11 +281,11 @@ server_target
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
 | WTAG-C062 | **wake anchor 与 command target 必须再次关联** | wake 本身建立 anchor，但命令阶段仍需确认同一 speaker 出现后才进入 TARGET_ACTIVE。 | HARD BOUNDARY |
-| WTAG-C063 | **no-target 为可选优化** | V1 先完成已确认 target 的正常 EOF。仅当 empirical gate 证明持续 confident non_target 可可靠区分真正无命令与漏检短命令，才启用 no-target clean terminal；否则保留现有 device/timeout，不作为 V1 放行前提。 | EMPIRICAL GATE |
-| WTAG-C064 | **uncertain 不得 no-target** | 混合/低信噪/短语音时回退现有 timeout，而不是提前取消。 | FAIL-OPEN |
+| WTAG-C063 | **no-target 为经验门禁优化** | 2026-11-29 真人/电视校准已通过第一版 empirical gate：只有从首个分析窗起始终 confident non_target 的 session 才保留 no-target 资格；任何 target/uncertain/insufficient evidence 均永久取消该 MIC session 的 no-target 资格。 | EMPIRICAL GATE — PASS |
+| WTAG-C064 | **uncertain/insufficient 不得 no-target** | 混合/低信噪/短语音只禁用可选 no-target 路径，继续保留现有 target-end Guard 与 device/timeout 基线，不因一次 uncertain 就关闭整套 Guard。 | FAIL-OPEN |
 | WTAG-C065 | **device endpoint 抢先时保留旧行为** | WAIT_ANCHOR/WAIT_TARGET 中若 S3 已正常 speech_end，不能因 target 尚未确认而丢掉该轮；按旧 device endpoint/STT 处理。 | HARD BOUNDARY |
 | WTAG-C066 | **启用时 no-target 不进入 STT intent/Qwen** | 已开启的 STT consumer 通过现有生命周期取消收尾（非 normal EOF），不可生成空 transcript 或进入 intent/Qwen；未启用时不增加该终态。 | HARD BOUNDARY |
-| WTAG-C067 | **no-target 预算复用现有 gate 生命周期语义** | 若启用，以 COMMAND_GATE 为起点；当前 S3 speech_start 校验为首轮 3 s/follow-up 4 s，HA command_timeout 为 5 s/6 s，普通 speech_start 会取消该 timer 并开启 17 s speech timeout。不得将 5/6 s 当成 S3 gate 常量，也不得改动现有 timer 来强制提前终止；可选 target-wait 预算由实测冻结。 | EMPIRICAL GATE |
+| WTAG-C067 | **no-target 预算复用现有 gate 生命周期语义** | 以 COMMAND_GATE 为起点；2026-11-29 校准冻结首轮/follow-up deadline=`4750/5750 ms`，最小 confident-non-target 分析跨度=`2000 ms`，deadline 时最后分析 freshness=`<=500 ms`。当前 S3 speech_start 校验仍为首轮 3 s/follow-up 4 s，HA command_timeout 仍为 5 s/6 s，普通 speech_start 仍开启 17 s speech timeout；不得改动这些基线 timer 来实现 no-target。 | EMPIRICAL GATE — PASS |
 | WTAG-C068 | **no-target 设备收尾复用现有 stop 能力** | 若需要提前取消设备 capture，优先复用现有 MIC_CAPTURE_STOP；不得新增不必要协议。 | REUSED |
 
 ### 6.8 Server Target Endpoint
@@ -414,7 +414,7 @@ server_target
 | tail_ms | `250` ms | 中文尾音截断/TV 尾部过长 |
 | analysis_freshness_ms | `500` ms | worker/IPC 集成压力测试 |
 | persistent_uncertain_ms | `2000` ms，之后当前 session fail-open | 实际长期 uncertain 行为 |
-| no-target | **默认关闭** | 只有专门真实证据满足 C063/C067 才启用 |
+| no-target | **生产启用（保守）**：first/follow-up `4750/5750 ms`；min evidence `2000 ms`；任一 target/uncertain/insufficient 永久取消本 MIC session 的 no-target 资格；deadline freshness `<=500 ms` | 出现真实命令误取消立即关闭；纯电视漏拦截只作为后续覆盖率优化 |
 | worker queue | one in-flight + latest pending，stale drop | 集成压力测试 |
 
 其中 `1000/250 ms` 已有真实 NAS benchmark：CAMPPlus p95 `109.33 ms < 250 ms step`。exact CAMPPlus ModelScope 示例允许自定义 `thr` 且示例为 `0.31`；sherpa-onnx speaker-identification 示例常见默认 threshold 为 `0.6`，并明确 threshold 需要按 use case 调整。初版 `0.45/0.20` 仅作为安全 bootstrap；2026-11-29 基于真人安静、电视干扰、持续电视尾音及仅电视人声 PCM 统一校准为 `0.40/0.25`，仍保留 uncertain band，且不做 per-user tuning。

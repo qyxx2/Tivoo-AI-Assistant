@@ -57,7 +57,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     audio_session_manager = AudioSessionManager(send_mic_capture_stop)
     adapter.register_audio_session_manager(audio_session_manager)
-    target_speaker_guard = TargetSpeakerGuardRuntime(hass, entry.entry_id)
+    target_speaker_guard = TargetSpeakerGuardRuntime(
+        hass, entry.entry_id, no_target_enabled=True
+    )
     adapter.register_wake_reference_handler(target_speaker_guard.on_reference)
     audio_session_manager.set_local_pcm_observer(target_speaker_guard.on_pcm)
 

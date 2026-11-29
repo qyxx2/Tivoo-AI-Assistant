@@ -22,6 +22,7 @@ class GuardState(StrEnum):
     TARGET_ACTIVE = "target_active"
     TARGET_GRACE = "target_grace"
     TARGET_ENDED = "target_ended"
+    NO_TARGET = "no_target"
     FALLBACK = "fallback"
 
 

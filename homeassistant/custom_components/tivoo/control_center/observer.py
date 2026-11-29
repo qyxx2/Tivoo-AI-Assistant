@@ -436,6 +436,19 @@ class ControlCenterObserver:
             draft.guard_times.setdefault("target_ended_ms", mono)
             return
 
+        if event == "no_target":
+            deadline = summary.get("deadline_ms")
+            evidence = summary.get("evidence_ms")
+            no_target: dict[str, int] = {}
+            if type(deadline) is int and 0 < deadline <= 60_000:
+                no_target["deadline_ms"] = deadline
+            if type(evidence) is int and 0 <= evidence <= 60_000:
+                no_target["evidence_ms"] = evidence
+            if no_target:
+                guard["no_target"] = no_target
+            draft.guard_times.setdefault("no_target_ms", mono)
+            return
+
         if event == "fallback":
             reason = summary.get("reason")
             if isinstance(reason, str) and reason:

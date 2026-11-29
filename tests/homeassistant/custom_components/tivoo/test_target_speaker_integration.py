@@ -13,12 +13,16 @@ from test_p68_local_session import activity, gate, local_start
 class _Guard:
     def __init__(self) -> None:
         self.target_ended = None
+        self.no_target = None
         self.guard_event = None
         self.activities = []
         self.session_ends = []
 
     def set_target_ended_callback(self, callback) -> None:
         self.target_ended = callback
+
+    def set_no_target_callback(self, callback) -> None:
+        self.no_target = callback
 
     def set_guard_event_callback(self, callback) -> None:
         self.guard_event = callback
@@ -97,4 +101,48 @@ async def test_target_end_callback_seals_only_current_turn_and_drains_normally(h
     entity.coordinator._turn = None
     await entity.async_will_remove_from_hass()
     assert guard.target_ended is None
+    assert guard.no_target is None
     assert guard.guard_event is None
+
+
+async def test_no_target_callback_stops_only_the_current_local_turn(hass):
+    ingress = SimpleNamespace(
+        on_activity=None,
+        on_end=None,
+        on_local_start=None,
+        on_gate=None,
+        async_stop_session=AsyncMock(),
+        async_shutdown=AsyncMock(),
+    )
+    guard = _Guard()
+    display = SimpleNamespace()
+    adapter = SimpleNamespace(register_playback_handler=Mock())
+    entity = TivooAssistSatellite(
+        "entry",
+        ingress,
+        adapter,
+        display,
+        target_speaker_guard=guard,
+    )
+    entity.hass = hass
+    await entity.async_added_to_hass()
+
+    entity.coordinator._session_id = SESSION_1
+    entity.coordinator._turn = SimpleNamespace(
+        session_id=SESSION_1,
+        local_mode=True,
+    )
+    assert guard.no_target is not None
+
+    assert not await guard.no_target(SESSION_2)
+    ingress.async_stop_session.assert_not_awaited()
+
+    assert await guard.no_target(SESSION_1)
+    ingress.async_stop_session.assert_awaited_once_with(
+        SESSION_1, "no_target_speaker"
+    )
+
+    entity.coordinator._session_id = None
+    entity.coordinator._turn = None
+    await entity.async_will_remove_from_hass()
+    assert guard.no_target is None

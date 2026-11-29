@@ -53,15 +53,27 @@ class TargetSpeakerStateMachine:
         """Fail open for the current session without producing target EOF."""
 
         del reason
-        if self._state is GuardState.TARGET_ENDED:
+        if self._state in (GuardState.TARGET_ENDED, GuardState.NO_TARGET):
             return GuardTransition.NONE
         self._state = GuardState.FALLBACK
         return GuardTransition.FALLBACK
 
+    def no_target(self) -> GuardTransition:
+        """Enter the calibrated no-target terminal only before target activation."""
+
+        if self._state is not GuardState.WAIT_TARGET:
+            return GuardTransition.NONE
+        self._state = GuardState.NO_TARGET
+        return GuardTransition.NO_TARGET
+
     def push(self, analysis: SpeakerAnalysis) -> GuardTransition:
         """Apply one speaker analysis result."""
 
-        if self._state in (GuardState.TARGET_ENDED, GuardState.FALLBACK):
+        if self._state in (
+            GuardState.TARGET_ENDED,
+            GuardState.NO_TARGET,
+            GuardState.FALLBACK,
+        ):
             return GuardTransition.NONE
 
         if self._state is GuardState.WAIT_ANCHOR:

@@ -101,7 +101,7 @@ async def _feed(
 
 
 def _runtime(
-    factory: _Factory, *, ended=None, events=None
+    factory: _Factory, *, ended=None, no_target=None, events=None, **kwargs
 ) -> TargetSpeakerGuardRuntime:
     return TargetSpeakerGuardRuntime(
         object(),
@@ -109,7 +109,9 @@ def _runtime(
         service_resolver=lambda *_: ("127.0.0.1", 10400),
         client_factory=factory,
         on_target_ended=ended,
+        on_no_target=no_target,
         on_guard_event=events,
+        **kwargs,
     )
 
 
@@ -410,5 +412,172 @@ async def test_guard_events_cover_anchor_failure_replacement_and_destroy() -> No
         assert destroyed["anchor_session_id"] == SECOND_WAKE
         assert destroyed["conversation_generation"] == 2
         assert destroyed["reason"] == "conversation_complete"
+    finally:
+        await runtime.async_close()
+
+
+async def test_no_target_deadline_cancels_only_sustained_confident_non_target() -> None:
+    factory = _Factory([[GuardDecision.NON_TARGET] * 8])
+    cancelled: list[str] = []
+    events: list[tuple[str, str, dict[str, object]]] = []
+    runtime = _runtime(
+        factory,
+        no_target=cancelled.append,
+        events=lambda session_id, event, payload: events.append(
+            (session_id, event, payload)
+        ),
+        no_target_enabled=True,
+        no_target_first_ms=40,
+        no_target_followup_ms=60,
+        no_target_min_evidence_ms=2_000,
+    )
+    try:
+        runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
+        runtime.on_reference(_reference(FIRST))
+        await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
+        await _spin_until(lambda: runtime.current_state is GuardState.WAIT_TARGET)
+        runtime.on_gate(FIRST)
+        await _feed(runtime, FIRST, 125)
+        await _spin_until(lambda: len(factory.clients[0].calls) >= 5)
+        await asyncio.sleep(0.06)
+
+        assert cancelled == [FIRST]
+        assert runtime.current_state is GuardState.NO_TARGET
+        no_target_event = next(
+            payload for _, event, payload in events if event == "no_target"
+        )
+        assert no_target_event["evidence_ms"] >= 2_000
+        assert no_target_event["deadline_ms"] == 40
+    finally:
+        await runtime.async_close()
+
+
+@pytest.mark.parametrize(
+    "breaker",
+    [GuardDecision.TARGET, GuardDecision.UNCERTAIN, GuardDecision.INSUFFICIENT_SPEECH],
+)
+async def test_no_target_is_permanently_disqualified_by_any_ambiguous_or_target_evidence(
+    breaker: GuardDecision,
+) -> None:
+    factory = _Factory(
+        [[GuardDecision.NON_TARGET, breaker, *([GuardDecision.NON_TARGET] * 12)]]
+    )
+    cancelled: list[str] = []
+    runtime = _runtime(
+        factory,
+        no_target=cancelled.append,
+        no_target_enabled=True,
+        no_target_first_ms=40,
+        no_target_followup_ms=60,
+        no_target_min_evidence_ms=1_000,
+    )
+    try:
+        runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
+        runtime.on_reference(_reference(FIRST))
+        await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
+        await _spin_until(lambda: runtime.current_state is GuardState.WAIT_TARGET)
+        runtime.on_gate(FIRST)
+        await _feed(runtime, FIRST, 150)
+        await _spin_until(lambda: len(factory.clients[0].calls) >= 4)
+        await asyncio.sleep(0.06)
+
+        assert cancelled == []
+        assert runtime.current_state is not GuardState.NO_TARGET
+    finally:
+        await runtime.async_close()
+
+
+async def test_no_target_deadline_without_fresh_minimum_evidence_fails_open() -> None:
+    factory = _Factory([[GuardDecision.NON_TARGET]])
+    cancelled: list[str] = []
+    runtime = _runtime(
+        factory,
+        no_target=cancelled.append,
+        no_target_enabled=True,
+        no_target_first_ms=30,
+        no_target_followup_ms=50,
+        no_target_min_evidence_ms=2_000,
+    )
+    try:
+        runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
+        runtime.on_reference(_reference(FIRST))
+        await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
+        await _spin_until(lambda: runtime.current_state is GuardState.WAIT_TARGET)
+        runtime.on_gate(FIRST)
+        await _feed(runtime, FIRST, 50)
+        await asyncio.sleep(0.05)
+        assert cancelled == []
+        assert runtime.current_state is GuardState.WAIT_TARGET
+    finally:
+        await runtime.async_close()
+
+
+async def test_no_target_timer_is_session_fenced_and_followup_uses_own_budget() -> None:
+    factory = _Factory([[GuardDecision.NON_TARGET] * 20])
+    cancelled: list[str] = []
+    events: list[tuple[str, str, dict[str, object]]] = []
+    runtime = _runtime(
+        factory,
+        no_target=cancelled.append,
+        events=lambda session_id, event, payload: events.append(
+            (session_id, event, payload)
+        ),
+        no_target_enabled=True,
+        no_target_first_ms=30,
+        no_target_followup_ms=70,
+        no_target_min_evidence_ms=1_000,
+    )
+    try:
+        runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
+        runtime.on_reference(_reference(FIRST))
+        await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
+        await _spin_until(lambda: runtime.current_state is GuardState.WAIT_TARGET)
+        runtime.on_gate(FIRST)
+        await _feed(runtime, FIRST, 50)
+        runtime.on_session_end(FIRST, "followup")
+        runtime.on_local_start(FOLLOWUP, parent_session_id=FIRST, is_followup=True)
+        runtime.on_gate(FOLLOWUP)
+        await _feed(runtime, FOLLOWUP, 75)
+        await asyncio.sleep(0.045)
+        assert cancelled == []
+        armed = [
+            payload for sid, event, payload in events
+            if sid == FOLLOWUP and event == "no_target_armed"
+        ]
+        assert armed[-1]["deadline_ms"] == 70
+        await asyncio.sleep(0.05)
+        assert cancelled == [FOLLOWUP]
+    finally:
+        await runtime.async_close()
+
+async def test_no_target_callback_can_end_its_own_session_without_self_cancellation() -> None:
+    factory = _Factory([[GuardDecision.NON_TARGET] * 8])
+    completed: list[str] = []
+    runtime: TargetSpeakerGuardRuntime
+
+    async def cancel(session_id: str) -> None:
+        runtime.on_session_end(session_id, "no_target_speaker")
+        await asyncio.sleep(0)
+        completed.append(session_id)
+
+    runtime = _runtime(
+        factory,
+        no_target=cancel,
+        no_target_enabled=True,
+        no_target_first_ms=30,
+        no_target_followup_ms=50,
+        no_target_min_evidence_ms=1_000,
+    )
+    try:
+        runtime.on_local_start(FIRST, parent_session_id=None, is_followup=False)
+        runtime.on_reference(_reference(FIRST))
+        await asyncio.wait_for(factory.clients[0].opened_event.wait(), 1)
+        await _spin_until(lambda: runtime.current_state is GuardState.WAIT_TARGET)
+        runtime.on_gate(FIRST)
+        await _feed(runtime, FIRST, 75)
+        await asyncio.sleep(0.06)
+
+        assert completed == [FIRST]
+        assert runtime.current_state is None
     finally:
         await runtime.async_close()

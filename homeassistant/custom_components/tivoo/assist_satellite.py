@@ -194,6 +194,20 @@ class AudioSessionCoordinator:
             return
         self._observe("guard_event", turn, event, summary)
 
+    async def async_no_target(self, session_id: str) -> bool:
+        """Cancel only a current local turn proven to contain no target command."""
+
+        turn = self._turn
+        if (
+            turn is None
+            or not turn.local_mode
+            or turn.session_id != session_id
+            or self._session_id != session_id
+        ):
+            return False
+        await self.ingress.async_stop_session(session_id, "no_target_speaker")
+        return True
+
     async def async_server_target_endpoint(
         self, session_id: str, requested_end_offset: int
     ) -> bool:
@@ -1259,6 +1273,7 @@ class AudioSessionCoordinator:
             elif reason in {
                 "ha_unload", "shutdown", "cancelled", "stopped",
                 "conversation_complete", "followup", "followup_timeout", "wake_intercepted",
+                "no_target_speaker",
             }:
                 status = "cancelled"
             self._observe(
@@ -1381,6 +1396,9 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         if self.target_speaker_guard is not None:
             self.target_speaker_guard.set_target_ended_callback(
                 self.coordinator.async_server_target_endpoint
+            )
+            self.target_speaker_guard.set_no_target_callback(
+                self.coordinator.async_no_target
             )
             self.target_speaker_guard.set_guard_event_callback(
                 self.coordinator.on_guard_event
@@ -1505,6 +1523,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
             self._unsubscribe_phase = None
         if self.target_speaker_guard is not None:
             self.target_speaker_guard.set_target_ended_callback(None)
+            self.target_speaker_guard.set_no_target_callback(None)
             self.target_speaker_guard.set_guard_event_callback(None)
         await self.coordinator.async_shutdown()
         if self._unsubscribe_stop is not None:

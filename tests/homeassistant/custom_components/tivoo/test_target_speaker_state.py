@@ -275,3 +275,20 @@ def test_terminal_target_ended_ignores_late_analysis():
     )
     assert machine.state is GuardState.TARGET_ENDED
     assert machine.last_target_offset == 1280
+
+
+def test_no_target_is_a_distinct_terminal_from_wait_target_only():
+    machine = _machine(anchor_ready=True)
+
+    assert machine.no_target() is GuardTransition.NO_TARGET
+    assert machine.state is GuardState.NO_TARGET
+    assert (
+        machine.push(_analysis(GuardDecision.TARGET, 0, 640))
+        is GuardTransition.NONE
+    )
+    assert machine.fallback("late") is GuardTransition.NONE
+
+    active = _machine(anchor_ready=True)
+    _confirm_target(active)
+    assert active.no_target() is GuardTransition.NONE
+    assert active.state is GuardState.TARGET_ACTIVE
