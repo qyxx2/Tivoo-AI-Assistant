@@ -71,6 +71,22 @@ Qwen 不支持配置级 `readOnly`/`approval` 策略，不能添加这些字段�
 白名单覆盖当前已授权合同能力；既不把开发测试的工具数量当作上限，也不自动启用 NAS 新出现的非合同能力。
 未列出或 `enabled=false` 的工具不暴露。
 
+### MPD-Server B5 Assist 工具
+
+B5 通过现有 HA Assist MCP 暴露以下五个原始 HA Tool 名称，不新增 MCP Server：
+
+- `mpd_server__get_playback_context`
+- `mpd_server__search_music`
+- `mpd_server__play_song`
+- `mpd_server__play_collection`
+- `mpd_server__random_library_play`
+
+这些名称是代码侧合同，不直接等同于生产 NAS 当前已发现目录。生产启用前仍必须用实际
+HA `/api/mcp/assist` 的 `tools/list` 核对 exact raw name，只把真实存在且需要的项加入
+现有 `homeassistant` allowlist；不得使用通配或因发现失败而删除 allowlist。
+每个新增项沿用模板当前的 `maxCallsPerTurn=2` 默认，不扩大为无界工具循环。
+B5 只记录 allowlist 候选，不修改或部署 Qwen runtime、Token、URL 或 NAS 持久配置。
+
 ### B8.7 冷启动门
 
 生产部署同时安装 `wait-ha-mcp.mjs` 与 `qwen-entrypoint.sh`。Compose 将二者只读挂载到容器，
