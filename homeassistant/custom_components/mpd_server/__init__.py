@@ -10,6 +10,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .client import MPDServerClient
 from .const import CONF_HOST, CONF_NAME, CONF_PORT, DEFAULT_NAME, DEFAULT_PORT, DOMAIN
 from .coordinator import MPDServerCoordinator
+from .receiver import DENON_POWER_ON_TIMEOUT_SECONDS, DenonPlaybackGuard
 from .services import register_services, unregister_services
 
 PLATFORMS = [Platform.MEDIA_PLAYER]
@@ -23,6 +24,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data.get(CONF_PORT, DEFAULT_PORT),
     )
     coordinator = MPDServerCoordinator(hass, client)
+    receiver_guard = DenonPlaybackGuard(
+        hass,
+        power_on_timeout=DENON_POWER_ON_TIMEOUT_SECONDS,
+    )
 
     await coordinator.async_refresh()
 
@@ -30,6 +35,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "client": client,
         "coordinator": coordinator,
         "name": entry.data.get(CONF_NAME, DEFAULT_NAME),
+        "receiver_guard": receiver_guard,
     }
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
     await coordinator.async_start()
