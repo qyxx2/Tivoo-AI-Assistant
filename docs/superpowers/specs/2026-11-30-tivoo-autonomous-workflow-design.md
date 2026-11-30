@@ -233,9 +233,31 @@ All proactive/system speech facts ───────► Voice Event Journal
 
 ## 6. Workflow Registry
 
-### 6.1 持久化
+### 6.1 持久化与真正的 commit 语义
 
-Registry 优先使用 Home Assistant 提供的轻量持久化机制（`Store` 或当前 HA 版本等价机制），保存一个受 schema version 管理的工作流集合。
+Registry 使用一个很小的 **RegistryPersistenceAdapter** 保存受 schema version 管理的工作流集合。第一版优先采用 Tivoo 自己管理的单文件持久化：写临时文件 → 完整关闭 → 原子 replace；写入异常必须向上返回失败。它仍位于 HA `/config` 下，只是一个轻量文件，不引入数据库或第二套服务。
+
+这里不能把“某个存储 API 的 await 返回了”直接等价为 durable commit。对当前开发环境 HA 2026.11.0 的实测显示，`homeassistant.helpers.storage.Store.async_save()` 内部会捕获写入错误，且 `atomic_writes` 默认关闭，因此它不能未经适配就承担 Registry 的 commit acknowledgement。以后如果 HA Store 或其他 HA 原生机制通过资格验证，能够提供本设计要求的明确成功/失败与原子替换语义，可以替换 PersistenceAdapter 的实现，但上层合同不变。
+
+本设计中的 **durable commit** 指：本次 revision 已由 PersistenceAdapter 成功写入其权威持久化文件并完成原子替换；不要求为家庭单机环境额外引入数据库事务、WAL 或物理磁盘 `fsync` 协议。
+
+mutation 顺序固定为：
+
+```text
+validate + expected_revision + idempotency
+  → 构造 next immutable snapshot
+  → PersistenceAdapter.commit(next snapshot)
+  → commit 成功后发布 in-memory snapshot/revision
+  → scheduler/runtime reconcile
+  → 返回 committed revision
+```
+
+如果 commit 失败：
+
+- in-memory Registry 仍保持旧 revision；
+- 不发布 workflow_created/updated/deleted；
+- 不注册新 trigger，也不撤销旧定义对应的权威状态；
+- mutation 返回明确失败，Control Center 不得显示新 revision。
 
 不把工作流定义写入：
 
@@ -245,7 +267,7 @@ Registry 优先使用 Home Assistant 提供的轻量持久化机制（`Store` �
 - 浏览器 localStorage
 - Qwen memory
 
-Registry 载入完成后才允许 scheduler 恢复触发器。
+Registry 载入完成并通过 schema/migration 校验后才允许 scheduler 恢复触发器。
 
 ### 6.2 Workflow 基本模型
 
@@ -282,6 +304,19 @@ UI 可以显示友好名称，但执行不能每次重新用“客厅灯”模�
 - 状态变为 `degraded` 或 `invalid`。
 - 不静默改绑到另一个相似实体。
 - Control Center 明确显示缺失依赖。
+
+### 6.4 HA 全局工作流域与 Tivoo 端点归属
+
+Workflow Registry、Scheduler、Runner、Run Journal、Draft Store 和 Reasoning Trace 是 **HA 级全局单例资源域**，不归属于某一个 Tivoo ConfigEntry。这样 Control Center 永远只管理一套 Tivoo Autonomous Workflow，不会因为未来增加第二个 Tivoo/分身而出现两套 Registry。全局 workflow runtime 在第一个 Tivoo ConfigEntry 加载时初始化，后续 entry 复用；只有最后一个 Tivoo entry 卸载时才关闭，不能因为任意一个设备 reload 就销毁全局工作流状态。
+
+Tivoo ConfigEntry 只代表可交互/可播放的 assistant endpoint。新增轻量 `EndpointRegistry` 维护当前实际可用的 Tivoo 端点及其 Qwen/output owner 状态。工作流定义中的设备实体绑定仍绑定 HA entity/service；语音播报目标单独由 output policy 决定。
+
+首版只需要两种播报目标策略：
+
+- `origin`：澄清、选择、确认等交互必须回到发起该 task session 的端点。
+- `default`：后台完成/失败和定时工作流通知，由 EndpointRegistry 在运行时解析当前默认/活动 Tivoo 输出端点；没有可用端点时记录 voice event failed/undeliverable，不修改工作流业务结果。
+
+工作流不保存“当前 ConfigEntry 对象”作为执行权威；可选固定端点以后可以扩展，但首版不为多设备做复杂路由。现有 Control Center WebSocket 也必须改为读取 HA 全局 workflow runtime，而不是“遍历并取第一个 Tivoo entry”来决定工作流事实。
 
 ## 7. Mutation 一致性与权威删改
 
@@ -336,7 +371,21 @@ Control Center 点击删除后：
 - `announce`：主动播报结果。
 - `return`：形成结构化结果。
 
-这已经覆盖绝大多数“复杂 HA 脚本类任务”，底层尽量复用当前 HA 版本的 Script/Template/Service 语义，而不是重新发明完整 DSL 执行器。后续合同矩阵需基于 NAS 实际 HA 版本冻结采用的具体 API。
+这已经覆盖绝大多数“复杂 HA 脚本类任务”。**Workflow IR 不是另一套运行时 DSL：其控制流执行内核明确采用 Home Assistant Script。** Tivoo 只保留自己的上层 IR、版本/权限/能力绑定和运行事实，不重新实现 choose/repeat/parallel/wait/template 等成熟控制流。
+
+### 8.1 HA Script 作为执行内核
+
+Workflow Compiler 把固定 revision 的 Workflow IR 编译成当前 HA 版本可执行的 Script sequence，并由 `homeassistant.helpers.script.Script`（或当前版本经资格验证的等价 API）运行。当前开发环境 HA 2026.11.0 已确认存在 `Script.async_run()` 与 `Script.async_stop()`；真正上线前仍需按 Runtime Executor Qualification 做最小行为验证。
+
+职责划分固定为：
+
+- **HA Script**：变量、模板、condition/choose、delay/wait、有限 repeat、parallel、HA service 调用及取消控制流。
+- **Workflow Runner**：run_id、revision pinning、开始/终态、取消请求、Run Journal、结果归一化、postcondition verification。
+- **Tivoo Capability Executor**：connector/code asset/subworkflow/announce 等非 HA 原生叶子能力。Compiler 将这些叶子编译成 Tivoo 集成提供的受控 HA action/service 调用，并通过 response data/变量把结构化结果返回 Script。
+
+因此 Runner 不自行写一套 Python 解释器来执行 `choose/repeat/wait/parallel`。如果某个 Workflow IR 语义无法稳定映射到当前 HA Script，则该 IR capability 在 Runtime Executor Manifest 中标记 unavailable/degraded，而不是暗中实现第二套不同语义。
+
+具体 Script sequence 形状、response variable、trace/step hook 和取消映射由后续合同矩阵在真实 HA 版本上冻结；设计要求是 **HA Script 拥有控制流语义，Tivoo 拥有工作流权威与运行事实**。
 
 ## 9. 生成代码步骤：作为扩展能力，不作为默认路径
 
@@ -363,7 +412,16 @@ operation: query_account_balance
 credential_ref: aliyun_readonly
 ```
 
-工作流和生成代码拿到的是逻辑引用或临时受限句柄，而不是 Token 本文。
+真正持有 secret 的只有受信任的 **Connector Executor / Credential Broker**。Workflow IR、Deep Reasoner、Builder workspace 和普通生成 code asset 只拿到逻辑 `credential_ref` 与 operation schema，默认拿不到 Token 本文、环境变量或凭证文件。
+
+对于带凭证的网络调用：
+
+1. Workflow/代码请求一个已注册 `connector_id.operation`。
+2. Connector Executor 校验 operation、目标域名/方法、credential_ref 和输入 schema。
+3. Credential Broker 只在实际请求边界注入 secret。
+4. 返回值按 operation output schema 裁剪后返回 Runner；secret 不进入 code asset stdout、Run Journal 或 Reasoning Trace。
+
+如果新能力既需要认证又没有现成 connector，Capability Builder 可以生成 connector operation manifest/adapter，但发布前必须由 Connector Executor 的资格验证确认其 host、输入输出和 credential binding；**不能因为生成了 Python 就把 secret 直接发给这个 Python**。纯计算、无 secret 的 code asset 继续由低权限 Code Asset Runner 执行。
 
 如果系统从未配置过某服务所需凭证，LLM 不能“自动创造权限”；工作流应进入 `blocked_missing_credential` / degraded，并明确告诉用户缺什么。已经配置过的凭证以后无需用户在每条自然语言任务中重复提供。
 
@@ -482,21 +540,40 @@ degraded        可用但存在已知限制
 
 Deep Reasoner 的 Tool Broker 和 Skill Resolver **只允许从该 Manifest 中选择 verified/degraded 且符合当前 mode 的项目**。文档中的 Python、git、pytest、Superpowers 等名称在资格验证完成前只是候选，不是运行事实。
 
-#### B. Runtime Capability Manifest
+#### B. Runtime Executor Manifest + Runtime Binding Catalog
 
-描述“最终保存的 Workflow IR 在真实 Runner 中，实际能够调用什么”。
+运行阶段拆成两层，避免把“执行器是否真实可用”和“家里当前有哪些动态实体”混成一套重型资格认证。
 
-它与 Builder Capability Manifest 完全分开，至少覆盖：
+**Runtime Executor Manifest** 描述 Runner 真正会执行哪些语义/执行器，至少覆盖：
 
-- 真实 HA entity/state/service 及其 schema。
-- MPD/Tivoo 等现有集成真正暴露的服务与实体。
-- 已配置 connector 的真实 operation、输入/输出和 credential availability。
-- 已发布 code asset 的 runtime executor 与依赖。
-- announce、subworkflow、template、condition、wait、repeat、parallel 等运行语义是否实际支持。
-- 每项能力的副作用类别、真实最小测试结果、postcondition/verification 方法。
-- 当前 revision、验证时间、证据和状态。
+- 当前 HA 版本的 `Script` 控制流内核以及 condition/template/delay/wait/repeat/parallel 的实际行为。
+- HA service/state 读写适配器。
+- Tivoo Capability Executor：connector、code asset、subworkflow、announce。
+- Connector Executor / Credential Broker。
+- Code Asset Runner。
+- Announcement/Qwen voice path。
+- 每类执行器的输入输出合同、副作用类别、取消边界、postcondition 方法、真实最小测试、版本、验证时间和状态。
 
-只有 Runtime Capability Manifest 中 verified/degraded 且满足当前 workflow policy 的 capability，才能进入 Capability Catalog 并被写入正式 Workflow IR。
+这些执行器必须经过最小实测后才能标记 `verified/degraded`。例如验证 `ha_service` executor 不等于资格阶段真的逐个关一次家里的所有灯；验证的是“该 executor 能按当前 HA schema 调用服务、拿到/归一化结果并正确处理失败”。
+
+**Runtime Binding Catalog** 则保存/实时发现当前环境真正存在的绑定对象：
+
+- entity registry + 当前 state/attributes。
+- 当前 HA service registry/schema。
+- MPD/Tivoo 等集成当前真实服务与实体。
+- 已注册 connector operation 与 credential availability。
+- 已发布 code asset revision。
+- 可引用的 workflow revision。
+
+Binding 是动态事实，不需要每个对象都做有副作用的 qualification probe；保存 workflow 时和每次启动 run 前都重新检查其存在性、schema/revision 与对应 executor 状态。需要 postcondition 的具体动作在真正运行时验证。
+
+正式 Workflow IR 只有同时满足以下条件才能进入 ready：
+
+1. 对应 executor 在 Runtime Executor Manifest 中为 verified/degraded 且满足 policy。
+2. 具体 binding 在 Runtime Binding Catalog 中真实存在、schema 可满足。
+3. 所需 credential/capability revision 可用。
+
+这样仍然不允许模型猜能力，同时不会为了动态 HA 实体做不必要的大规模实操测试。
 
 #### C. Skill Qualification 作为 Builder Manifest 的独立分区
 
@@ -513,13 +590,35 @@ Superpowers 是本设计的**首选基础 skill 体系**，但具体哪些 Super
 #### D. 资格结果的权威性
 
 - Builder Capability Manifest 是 Deep Reasoner 构建阶段的可用能力权威。
-- Runtime Capability Manifest 是 Workflow Runner 执行阶段的可用能力权威。
-- Capability Catalog 只能从 Runtime Capability Manifest 派生，不能反过来靠模型猜测。
+- Runtime Executor Manifest 是 Workflow Runner “能怎么执行”的权威。
+- Runtime Binding Catalog 是当前环境“实际有什么可绑定对象”的权威事实源。
+- Capability Catalog 只能由 Runtime Executor Manifest + Runtime Binding Catalog 合成，不能反过来靠模型猜测。
 - Reasoning Tool Broker / Skill Resolver 只能从 Builder Capability Manifest 派生 allowlist。
-- 环境升级、HA 升级、skill/tool 更新后，受影响条目必须重新验证；旧验证不能自动沿用。
+- 环境升级、HA 升级、skill/tool 更新后，受影响 executor/skill 必须重新验证；动态实体/服务变化则刷新 Binding Catalog，不把一次旧 probe 当永久事实。
 - 如果资格结果与设计候选不一致，以真实资格结果为准，设计实现应收缩到已验证能力，而不是为了符合文档伪造工具。
 
-这样后续在“深度模型到底能用哪些工具/skill”和“工作流本身到底能调用哪些能力”上，都先经过真实环境资格验证，而不是靠设计阶段猜测。
+#### E. Voice / Context compatibility qualification
+
+当前代码已经证明 `QwenRealtimeBridge.async_run_text()` 能把文本送入现有 Qwen Gateway 并通过现有 PCM/output owner 播放；**它没有证明**以下能力天然存在：
+
+- system announcement 能彻底禁止 MCP/tool call。
+- Qwen 能对金额、名称、时间做到严格 verbatim。
+- 主动播报可与正在进行的普通 Qwen turn 并发；当前 bridge 实际是 single-owner。
+- Qwen 容器存在一个无需模型生成即可读取长期用户记忆的稳定 API。
+
+因此这些能力必须分别进入资格验证：
+
+```text
+announcement_text_to_pcm
+announcement_tool_disabled
+announcement_verbatim
+announcement_owner_arbitration
+user_context_readonly_bridge
+```
+
+只有验证通过的部分才能被 AnnouncementService / User Context Bridge 使用。未通过不阻塞 Registry/Runner：播报按 §14 降级，用户记忆按 §10.3 降级为“没有事实就询问用户”。
+
+这样后续在“深度模型到底能用哪些工具/skill”“工作流到底能调用哪些能力”“Qwen 哪些播报/记忆接口是真实存在的”上，都先经过真实环境资格验证，而不是靠设计阶段猜测。
 
 ### 9.6 Workflow Builder Container 与任务工作区
 
@@ -602,7 +701,7 @@ Builder Container 的**候选基础能力**包括以下内容；只有通过 9.5
 
 #### B. Runtime Capabilities：正式工作流运行时可以调用的能力
 
-工作流只能引用由 **Runtime Capability Manifest** 验证后进入 Capability Catalog、且具有稳定 schema 的 runtime capability。以下只是候选类别示例：
+工作流只能引用由 **Runtime Executor Manifest + Runtime Binding Catalog** 共同确认后进入 Capability Catalog、且具有稳定 schema 的 runtime capability。以下只是候选类别示例：
 
     ha_service:<domain.service>
     ha_state:<entity/attribute>
@@ -629,9 +728,9 @@ Deep Reasoner 创建 Workflow IR 时必须：
 
 1. 先 capability_search。
 2. 对候选能力读取 capability_get_schema。
-3. 只有 schema 满足任务要求后才能把 capability ref 写入 draft。
-4. 找不到现成 runtime capability 时，**不能把 Builder shell/tool 直接塞进工作流**；必须切换到 capability_build，生成并验证新的 code asset，注册成正式 capability 后再引用。
-5. 运行时 Runner 只根据保存的 capability ID/revision 执行，不重新让模型搜索“差不多的工具”。
+3. 只有对应 executor 已验证、具体 binding 真实存在且 schema 满足任务要求后，才能把 capability ref 写入 draft。
+4. 找不到现成 runtime capability 时，**不能把 Builder shell/tool 直接塞进工作流**；必须切换到 capability_build，生成并验证新的 code asset/connector operation，注册成正式 capability 后再引用。
+5. 运行时 Runner 只根据保存的 capability ID/revision/binding 执行，不重新让模型搜索“差不多的工具”；启动前由 Validator/Binding Catalog 做一次轻量 revalidate。
 
 #### C. Control Plane：最终写入权威状态
 
@@ -711,13 +810,13 @@ Skill 不能越过本设计的交互协议：
 - writing-plans 不能替用户确认删除。
 - executing-plans 不能绕过 WorkflowCommandService。
 - verification-before-completion 只能验证 candidate/capability，不代表已经成功 commit。
-- 需要用户选择/确认的节点永远回到 Orchestrator → Qwen voice → 用户。
+- 需要用户选择/确认的节点永远回到 Orchestrator → AnnouncementService（Qwen 优先、必要时确定性 TTS）→ 用户。
 
 ## 10. Capability Discovery、路由与自然语言编排
 
 ### 10.1 Capability Catalog
 
-深度模型不应每轮拿到整个 HA，也不能根据名字臆测能力。Capability Catalog 按需提供：
+深度模型不应每轮拿到整个 HA，也不能根据名字臆测能力。Capability Catalog 是 **Runtime Executor Manifest 与 Runtime Binding Catalog 的只读合成视图**，按需提供：
 
 - entity registry / 当前 state。
 - HA service schema。
@@ -726,9 +825,10 @@ Skill 不能越过本设计的交互协议：
 - 已注册 connector operations。
 - 已保存可复用 workflow。
 - 已注册 code assets。
+- 对应 executor 是否 verified/degraded。
 - 对应 capability 的读/写性质、副作用类型和可验证 postcondition。
 
-Catalog 返回真实稳定标识、简洁描述、参数 schema、credential availability 和 capability revision。搜索结果只是“候选集合”，不是模型可以自行消歧的授权。
+Catalog 返回真实稳定标识、简洁描述、参数 schema、credential availability、binding revision/更新时间与 executor 状态。搜索结果只是“候选集合”，不是模型可以自行消歧的授权。动态 HA entity/service 不因为资格验证时没逐个实操就消失；只要绑定真实存在且对应 executor 已通过资格验证，就可以成为候选。
 
 ### 10.2 Conversation Orchestrator / Python Router
 
@@ -747,12 +847,23 @@ COMPLEX_REASONING   非工作流复杂分析
 判断顺序：
 
 1. **硬规则优先**：local intent 明确命中直接 LOCAL；创建工作流、生成代码、复杂 workflow revise 直接 WORKFLOW_REASONING；“最近完成哪些工作流/刚刚那个完成了吗”等直接 WORKFLOW_READ。
-2. **会话状态优先于关键词**：存在 active draft/pending selection/pending confirmation 时，“改成十点”“第二个”“删除”等短句按当前 task session 解释。
+2. **会话状态优先于关键词**：存在 foreground draft/pending selection/pending confirmation 时，“改成十点”“第二个”“删除”等短句按当前 foreground task session 解释。
 3. **多维特征只处理剩余模糊请求**：任务类型、条件数量、等待/超时、动作数量、能力域数量、工具依赖、是否要求深度分析、是否需要生成新 capability 等可以形成可解释 complexity score。
 4. **命令长度不是主要特征**：长句可能只是一个简单设备控制，短句也可能是复杂架构分析。
 5. 第一版不增加额外“路由 LLM”，避免为每次语音再增加一次网络推理延迟。
 
 Router 每次决定都应记录 route、命中特征和耗时到 Turn/Reasoning 详情，便于以后根据真实误路由数据调阈值。
+
+#### Foreground task 规则
+
+允许多个 deep reasoning/capability build 后台 task 同时存在，但每个语音交互端点同一时刻只有一个 `foreground_task_session_id`。只有 foreground task 可以消费“改成十点”“第二个”“取消”这种省略主语的短句。
+
+- 新的明确工作流创建请求可以成为新的 foreground；旧 task 若仍在处理则继续后台执行，但不再自动吃后续短句。
+- clarification/selection/confirmation 发出时，对应 task 自动成为 foreground，直到用户回答、取消或超时。
+- 没有 foreground 时，不把省略句猜给“最近的某个 draft”。
+- 如果用户明确点名某个 workflow/draft，则可切换 foreground。
+
+这只解决交互归属，不把后台 task 串行化，也不要求引入复杂多用户会话系统。
 
 ### 10.3 Qwen Realtime 的职责与低延迟只读工作流查询
 
@@ -800,14 +911,14 @@ Qwen 自己在 FAST 对话中发现需要工作流事实时，也只能调用上
 
 #### Qwen 用户记忆与深度模型的协调
 
-人格和长期用户记忆仍留在 Qwen 容器，不复制成第二套“深度模型记忆”。新增一个只读 **User Context Bridge**：
+人格和长期用户记忆仍留在 Qwen 容器，不复制成第二套“深度模型记忆”。**User Context Bridge 是可选兼容层，不是当前已存在接口。** 只有 `user_context_readonly_bridge` 资格验证通过后才启用：
 
 - 由本地 Orchestrator 按任务需要请求与当前 workflow 相关的最小用户约束/偏好快照。
-- 读取已有 Qwen 容器侧记忆/用户信息，不触发一次 Qwen 云端生成，因此不为每个深度任务增加语音模型推理延迟。
+- 只允许读取 provider/Qwen 容器真实暴露的结构化用户事实，不通过额外一次 Qwen 云端生成来“回忆”。
 - 深度模型只得到本任务需要的 user-context facts，不得到整套人格 prompt，也不能修改用户记忆。
-- 如果现有 Qwen 容器没有可直接读取的相关事实，深度模型不得猜测“用户习惯”，而应通过 Orchestrator/Qwen 向用户询问。
+- 如果当前 Qwen 容器没有这种可读接口、资格验证失败或没有相关事实，则 Bridge 返回 unavailable/empty；深度模型不得猜测“用户习惯”，而应通过 Orchestrator/Qwen 向用户询问。
 
-具体 Context Bridge 能读取哪些现有字段，需要后续合同矩阵结合 Qwen 容器真实实现冻结。
+因此 User Context Bridge 不作为首版工作流正确性的前置依赖。具体可读字段只有在真实 Qwen 容器探测后才能进入合同矩阵。
 
 ### 10.4 Qwen 作为路由兜底的边界
 
@@ -855,8 +966,9 @@ created_at / updated_at
 - 用户说“取消”时丢弃 draft；如果尚未 commit，不得误删 Registry 中其他工作流。
 - provider 支持 session/cache 时可以作为性能优化复用，但正确性绝不能依赖 provider session。
 - 一个新的 Qwen 会话仍可以在后端允许的短期 resume 窗口内恢复明确的 active/paused draft；若存在多个候选 draft，必须让用户选择。
+- Draft 本身不等于 foreground。`foreground_task_session_id` 单独由 Orchestrator/endpoint interaction state 持有；后台可同时存在多个 draft，但省略式短句只绑定 foreground。
 
-精确 TTL 和 resume 规则由合同矩阵冻结。
+精确 TTL、foreground 切换和 resume 规则由合同矩阵冻结。
 
 ### 10.6 工作流创建：先反馈、后深度处理、完成再通知
 
@@ -993,7 +1105,29 @@ created_at
 
 ## 12. Workflow Runner
 
-### 12.1 revision pinning
+### 12.1 HA Script 执行内核与 Runner 边界
+
+Runner 启动一个 run 时，不逐 step 自己解释 Workflow IR，而是让 Workflow Compiler 将该 revision 编译为 HA Script sequence，再由当前 HA 版本的 `Script` 执行。
+
+编译映射原则：
+
+- `condition / choose / delay / wait_* / repeat / parallel / template / variables / ha_service` 优先直接映射到 HA Script 原生语义。
+- `connector_call / code_asset / subworkflow / announce / return` 等 Tivoo 叶子步骤映射到 Tivoo Integration 注册的受控 action/service；这些 action 只接受稳定 capability/binding ID 和结构化参数，并通过 HA 支持的 response data/变量机制返回结果。
+- Builder shell、任意 Python 命令、模型 tool call 绝不能直接成为 Script action。
+- Compiler 失败、目标 HA Script schema 不支持或对应 executor 未通过资格验证时，workflow 保持 invalid/degraded，不偷偷换成另一套解释器。
+
+Runner 仍负责 Script 之外的工作流事实：
+
+1. runnable/revision/dependency revalidate。
+2. 创建 run_id 并写 `run_started`。
+3. 创建并持有 HA Script execution owner。
+4. 将 cancel/delete/disable 的运行中止请求映射到 `Script.async_stop()` 或资格验证后的等价取消 API。
+5. 收集 Script/Tivoo capability 的结构化 step 结果并写 Run Journal。
+6. 执行必要的 postcondition verification，形成最终 `verified_success / accepted_unverified / ...`。
+
+HA Script 自带 trace 如果在真实版本上能稳定提供所需 step identity/result，可以作为 Run Journal 采集来源之一；若 trace API 不稳定，则由 Compiler 在 Tivoo 叶子/关键步骤插入轻量 instrumentation。无论采用哪种采集方式，**HA trace 不是运行事实权威，Run Journal 才是**。具体 hook 在合同矩阵通过真实 HA 测试冻结。
+
+### 12.2 revision pinning
 
 每个 run 在启动时冻结：
 
@@ -1005,7 +1139,7 @@ created_at
 
 运行途中即使 Control Center 编辑工作流，当前 run 仍按旧 revision 完成或被明确取消。
 
-### 12.2 结果语义
+### 12.3 结果语义
 
 “服务调用返回”不能一律显示“设备已经成功完成”。
 
@@ -1025,7 +1159,7 @@ created_at
 - 发送一次 notify 或无法读取终态的红外动作，只能标为 accepted_unverified，除非后续有真实反馈。
 - Connector 查询余额必须使用实际 API 返回值，不能把 LLM 预计值写成运行结果。
 
-### 12.3 子工作流
+### 12.4 子工作流
 
 subworkflow 调用形成 parent_run_id / child_run_id 关系。
 
@@ -1043,8 +1177,8 @@ subworkflow 调用形成 parent_run_id / child_run_id 关系。
 
 ```
 /config/tivoo/control-center/workflows/
-  registry storage          # HA Store 管理
-  drafts storage            # 短生命周期草稿/待确认
+  registry.json             # RegistryPersistenceAdapter 权威文件
+  drafts storage            # 短生命周期草稿/待确认，可用 HA Store/等价轻量存储
   runs-YYYY-MM-DD.jsonl
   reasoning-YYYY-MM-DD.jsonl
   voice-events-YYYY-MM-DD.jsonl
@@ -1125,7 +1259,9 @@ Reasoning Trace 必须保留深度模型 API 实际返回的详细内容和工�
 
 ## 14. 全局语音反馈与主动音频：复用当前 Qwen 声音
 
-当前项目已经有 `QwenRealtimeBridge.async_run_text()`，可以从文本输入直接走现有 Qwen Audio Agent → 24 kHz PCM → HA SRC → S3 output owner 的真实播放链。主动播报不伪造 MIC PCM，也不需要让 Qwen 再次执行用户命令。
+当前项目已经有 `QwenRealtimeBridge.async_run_text()`，已经证明“文本输入 → 现有 Qwen Audio Agent → PCM → S3 output owner”这条播放链存在。它**尚不能被直接等价为完整 AnnouncementService**：当前 bridge 是 single-owner，而且真实接口没有现成参数证明可以禁用 MCP/tool call 或保证严格逐字输出。
+
+因此 AnnouncementService 是这条真实播放链之上的仲裁/资格层：优先复用当前 Qwen 声音，但只有 §9.5E 对应能力通过实测后才启用相关模式。主动播报不伪造 MIC PCM，也不能因为复用 Qwen 就让它重新执行用户命令。
 
 工作流相关语音反馈分三类：
 
@@ -1133,7 +1269,7 @@ Reasoning Trace 必须保留深度模型 API 实际返回的详细内容和工�
 2. **交互反馈**：候选消歧、缺失参数、删除确认等需要用户回答的问题。
 3. **主动完成/失败通知**：后台 deep reasoning、commit 或 workflow run 到达终态后，即使原 Qwen 会话已经结束也要主动播报结果。
 
-所有这三类最终都通过统一 `AnnouncementService`/Qwen voice path 输出，不能各模块自己直接向 S3 写 PCM。
+所有这三类最终都通过统一 `AnnouncementService` 输出；Qwen voice 是首选 provider，资格不满足时使用确定性 TTS fallback。不能各模块自己直接向 S3 写 PCM。
 
 ### 14.1 Qwen 只接收最小语音载荷
 
@@ -1147,12 +1283,14 @@ Qwen 的职责是使用现有人格和音色自然表达这句结果，不重新
 
 ### 14.2 announcement 与正常对话隔离
 
-- system announcement 默认不依赖上一轮用户会话历史。
-- 默认禁止 MCP/tool call，避免“播报关灯成功”时模型再次执行关灯。
+- system announcement 默认使用新的独立 speech session，不依赖上一轮用户会话历史。
+- `announcement_tool_disabled` 通过资格验证后，Qwen announcement session 必须禁用 MCP/tool call；未验证或无法禁用时，不允许用生成式 Qwen 路径播报任何可能被解释为动作指令的 system payload，改走确定性 TTS fallback。
 - 只允许表达提供给它的 `voice_payload`/结构化 speech facts。
-- 默认播报结束后不进入 follow-up；只有明确的“请选择/确认吗？”类交互反馈才打开续聊。
-- 与正常语音输出共用现有 output owner；低优先级通知排队，不抢占正在进行的用户对话。
+- 默认播报结束后不进入 follow-up；只有明确的“请选择/确认吗？”类交互反馈才打开续聊，并绑定 origin endpoint/foreground task。
+- `AnnouncementService` 在 HA 全局维护一个 output arbitration queue。当前 Qwen Bridge single-owner，因此普通对话拥有输出权时，后台通知排队，不并发创建第二个 owner，也不抢占用户对话。
+- interaction clarification/confirmation 优先级高于普通后台通知，但也必须等待当前不可安全中断的 owner 结束。
 - 创建工作流时 deep reasoning 可以与“正在创建”语音生成并行开始；如果结果很快返回，最终通知也必须排在受理反馈之后，不能乱序。
+- 实际播放目标由 §6.4 EndpointRegistry 解析：交互反馈回 origin，后台通知走 default。
 
 ### 14.3 Voice Event Journal：任何主动语音必须有记录
 
@@ -1179,12 +1317,18 @@ error
 - 如果请求了主动语音但播放失败，必须有 `failed` 记录；不能只有成功播报才记。
 - 浏览器或 Qwen 文本回复不能反推“应该播过”；只有 Voice Event Journal 的播放事实可以证明实际播报状态。
 
-### 14.4 两种播报模式
+### 14.4 两种播报模式与降级
 
-1. `natural`：给 Qwen 极短、已核实的 speech facts，让它保持当前人格自然表达。
-2. `verbatim`：要求尽量逐字播报；对于 workflow 名称、金额、时间、确认候选等优先使用此模式或等价的严格文本约束。
+1. `natural`：在 `announcement_tool_disabled` 已验证的前提下，给 Qwen 极短、已核实的 speech facts，让它保持当前人格自然表达。
+2. `verbatim`：只有 `announcement_verbatim` 经过真实测试证明满足精确文本要求时才使用 Qwen；用于 workflow 名称、金额、时间、候选确认等不可改写事实。
 
-若未来 Omni 对精确文字改写不可接受，可以在 AnnouncementService 后替换成 Qwen TTS，而不改变 Router、Registry、Run Journal 或 Voice Event Journal 合同。
+如果 Qwen 无法满足 tool-disable 或 verbatim 合同：
+
+- 业务事实仍然完成并写入 Registry/Run Journal。
+- AnnouncementService 对需要精确/安全播报的消息使用现有 HA/local deterministic TTS 作为 fallback。
+- Voice Event Journal 记录实际 provider/mode，不能把 fallback 伪装成 Qwen。
+
+这意味着“尽量使用当前 Qwen 声音”是产品偏好，“不能二次执行工具、不能改写关键事实”是正确性约束；两者冲突时以后者为准。以后若增加独立 Qwen TTS/严格 speech API，只替换 Announcement provider，不改变 Router、Registry、Run Journal 或 Voice Event Journal 合同。
 
 ## 15. Control Center 信息架构
 
@@ -1384,7 +1528,7 @@ Deep Reasoner candidate ─┘           ↑
                                   validator
 ```
 
-Qwen 只拥有 `WorkflowReadService` 和 confirmation/handoff 能力，不拥有 create/update/delete mutation。Deep Reasoner 只返回 candidate/patch，也不直接调用 mutation。真正写入只发生在 `WorkflowCommandService`，从而保证 Control Center 与语音入口永远操作同一个权威 Registry。
+Qwen 只拥有 `WorkflowReadService` 和 confirmation/handoff 能力，不拥有 create/update/delete mutation。Deep Reasoner 只返回 candidate/patch，也不直接调用 mutation。真正写入只发生在 `WorkflowCommandService`，从而保证 Control Center 与语音入口永远操作同一个 HA 全局 Registry。Control Center workflow WebSocket 从全局 workflow runtime 取数据，不绑定“当前第一个 Tivoo ConfigEntry”；设备端点只在交互/播报时由 EndpointRegistry 解析。
 
 ### 16.1 WebSocket mutation 返回
 
@@ -1510,7 +1654,7 @@ manual/ephemeral run
 
 ### 19.2 “以后每天九点查，低于十块告诉我”
 
-Router 直接进入 WORKFLOW_REASONING，先通过 Qwen voice 给出受理反馈：
+Router 直接进入 WORKFLOW_REASONING，先通过 AnnouncementService 给出受理反馈（Qwen voice 在资格满足时优先）：
 
 > 收到，目前正在创建余额提醒工作流，完成后我会通知你。
 
@@ -1590,15 +1734,18 @@ Orchestrator 通过 Interaction Link Index 找到对应 workflow/run，再从 Ru
 
 ## 20. 重启与恢复
 
-HA/Tivoo 集成启动：
+HA 工作流全局 runtime 启动：
 
-1. 加载 Registry。
-2. 校验 schema/migration。
-3. 恢复 active run journal 中没有 terminal 的记录为 interrupted。
-4. 重新校验 enabled workflow dependencies。
-5. 为 ready workflow 注册 trigger。
-6. 计算/读取真实 runtime next-run。
-7. Control Center 才将 workflow runtime 标为 ready。
+1. 初始化 RegistryPersistenceAdapter 并加载唯一 Registry。
+2. 校验 schema/migration；PersistenceAdapter 不满足 commit 合同时直接 unavailable。
+3. 加载 Runtime Executor qualification 结果，并刷新当前 Runtime Binding Catalog。
+4. 恢复 active run journal 中没有 terminal 的记录为 interrupted；不尝试把崩溃前的 HA Script 从中间步骤继续跑。
+5. 将未 commit draft 置为 paused，并清空旧 foreground/pending confirmation 绑定。
+6. 重新校验 enabled workflow 的 Script 编译能力、binding 与 credential/capability revision。
+7. 为 ready workflow 注册 trigger。
+8. 初始化 EndpointRegistry；端点晚于 workflow runtime 上线不影响调度，只影响主动语音是否可送达。
+9. 计算/读取真实 runtime next-run。
+10. Control Center 才将 workflow subsystem 标为 ready/degraded。
 
 Registry 读取失败时：
 
@@ -1640,7 +1787,7 @@ Draft/Trace/Voice 状态恢复规则：
 
 工作流 subsystem 失败不能拖垮现有语音主链。
 
-- Registry/runner 初始化失败：工作流功能 unavailable，普通 Tivoo 语音继续。
+- Registry persistence/runner/HA Script executor 初始化失败：工作流功能 unavailable，普通 Tivoo 语音继续；不从旧内存 snapshot 假装 Registry 已提交。
 - Run Journal 写失败：当前 run 可以继续，但 Control Center 显示 audit degraded，并写技术日志；不能假装历史完整。
 - Deep Reasoning provider 不可用：已有工作流继续本地运行；WORKFLOW_READ 和普通 Qwen FAST 对话继续，工作流创建/复杂修改进入明确失败/稍后重试状态。
 - Qwen voice/announcement 不可用：workflow create/commit/run 的业务结果不因此改写为失败；Voice Event Journal 记录 `failed`，Control Center 仍显示真实结果。
@@ -1669,8 +1816,8 @@ Workflow schema 必须有 `schema_version`，每个工作流有 `revision`。
 - revision conflict。
 - idempotency key。
 - stale callback runnable check。
-- 低权限 code runner。
-- secret 不进入 LLM/日志。
+- 低权限 code runner；生成 code asset 默认不持有真实 secret。
+- credentialed 网络调用经 Connector Executor/Credential Broker 注入 secret；secret 不进入 LLM/普通生成代码/日志。
 - bounded wait/repeat。
 - 删除/停用即时阻止新 run。
 
@@ -1706,15 +1853,20 @@ control_center/
   workflows/
     models.py
     registry.py
+    persistence.py
     read_service.py
     commands.py
     drafts.py
     validator.py
     scheduler.py
+    compiler.py
     runner.py
     journal.py
     reasoning_trace.py
     capabilities.py
+    bindings.py
+    connectors.py
+    endpoints.py
     announcements.py
     voice_events.py
 
@@ -1739,23 +1891,26 @@ reasoning/
 后续合同矩阵重点冻结：
 
 - Workflow / Trigger / Step schema。
-- Registry durable commit 与 in-memory publish 顺序。
+- RegistryPersistenceAdapter 的原子写、失败传播、durable commit acknowledgement 与 in-memory publish 顺序。
+- HA 全局 workflow runtime 与 Tivoo ConfigEntry/EndpointRegistry 的归属关系。
 - mutation lock、revision conflict、idempotency 行为。
 - delete/disable/edit 对 active run 的精确语义。
 - stale callback guard。
 - scheduler registration 与 next_run 的真实来源。
+- HA Script Compiler 映射、Script owner/cancel/trace hook、Tivoo capability action response-variable 合同。
+- Runtime Executor Manifest 与动态 Runtime Binding Catalog 的刷新/revalidate 边界。
 - Run Journal event/schema/恢复规则，以及 verified vs accepted_unverified 判定边界。
 - Conversation Router 的 LOCAL / WORKFLOW_READ / FAST / WORKFLOW_REASONING / COMPLEX_REASONING 路由合同、硬规则与 complexity score 字段。
 - Qwen `WorkflowReadService` read-only 工具 schema，以及 `handoff_workflow_request/delegate_reasoning` 的权限边界。
-- Workflow Draft Session schema、active task 绑定、TTL/resume、pending selection/confirmation 状态机。
+- Workflow Draft Session schema、每端点 foreground task 绑定、后台 draft 并发、TTL/resume、pending selection/confirmation 状态机。
 - Interaction Link Index 的持久化/重建和“刚刚/最近”解析边界。
 - Deep Reasoning Gateway provider 抽象、mode、ReasoningRequest、Tool Broker allowlist 和结构化输出 schema。
 - `skill_refs` 发现/加载、编程模式必须遵循的 skill 合同及验证结果记录。
 - Reasoning Trace schema、secret redaction、保留期限和 Control Center 展示字段。
-- Capability Catalog、connector/code asset schema 与 secret_ref 数据边界。
-- User Context Bridge 能读取的 Qwen 容器用户信息范围、只读约束和失败降级。
+- Capability Catalog、Runtime Binding、connector/code asset schema，以及 Connector Executor/Credential Broker 的 secret_ref 数据边界。
+- User Context Bridge 资格结果、能读取的 Qwen 容器用户信息范围、只读约束和失败降级。
 - 候选搜索 0/1/N 结果、用户选择、删除二次确认、revision revalidate、read-back 的精确协议。
-- AnnouncementService owner、排队、顺序、follow-up、tool-disable 合同。
+- AnnouncementService 全局 owner arbitration、EndpointRegistry target、排队/顺序/follow-up、tool-disable/verbatim qualification 与 deterministic TTS fallback 合同。
 - Voice Event Journal schema，以及 progress/confirmation/completion/failure 的播放事实定义。
 - Control Center WebSocket read/write/trace/voice-event schema。
 - 手机工作流列表、详情、运行记录、深度处理与主动语音审计的数据字段。
@@ -1784,26 +1939,31 @@ reasoning/
 16. HA 重启后工作流定义恢复，未完成 run/trace/voice event 正确标记 interrupted，未 commit draft 不自动提交，旧 pending confirmation 失效。
 17. 没有凭证时不会伪造外部查询结果；已有凭证无需每次自然语言任务重新输入。
 18. 复杂多实体工作流无需用户先手写 HA Script；确需代码时由受 skill 约束的 capability_build 生成并验证。
-19. Qwen 主动播报复用现有 text-input/PCM 链路，不伪造用户 MIC 输入，且不会二次执行工具。
+19. 主动播报不伪造用户 MIC 输入；Qwen text-input/PCM 只在对应 announcement 资格满足时使用，否则走确定性 TTS fallback，任何路径都不得二次执行工具。
 20. S3 不增加工作流常驻计算负担，普通 FAST/WORKFLOW_READ 不额外调用深度模型。
 21. Deep Reasoner Builder 上线前必须存在基于真实环境实测产生的 Builder Capability Manifest；未验证的工具/skill 不得进入 Tool Broker / Skill Resolver allowlist，且 `superpowers/using-superpowers` 未通过资格验证时 Builder 不得标记 ready。
-22. Workflow Runner 只能执行 Runtime Capability Manifest 已验证的 capability；设计文档里的 HA service、connector、announce、code asset 等候选项不能因为“理论支持”直接进入正式 Workflow IR。
-23. 手机 360–430 px 下能在一屏看到多条工作流的名称、状态、触发、下次运行和最近结果，并可在详情展开 Reasoning Trace 与 Voice Event。
+22. Workflow Runner 的控制流必须由已验证的 HA Script executor 承担；Tivoo 不另写一套 choose/repeat/wait/parallel 解释器。正式 IR 同时要求 executor 已验证且具体 Runtime Binding 真实存在。
+23. Registry mutation 只有在 PersistenceAdapter 明确 commit 成功后才能发布新 revision；持久化失败时 UI、scheduler 和内存 snapshot 都不得假装成功。
+24. Workflow subsystem 在 HA 内只有一套全局 Registry/Runner；增加第二个 Tivoo ConfigEntry 不会产生第二套工作流事实，Control Center 也不会靠“第一个 entry”选权威状态。
+25. 带凭证的外部调用由 Connector Executor/Credential Broker 持有和注入 secret；Deep Reasoner、Builder workspace、普通生成 code asset 与日志中看不到真实凭证。
+26. Qwen 主动播报只有在 tool-disable/verbatim/owner arbitration 对应资格通过后才启用相关模式；不满足时按设计降级到确定性 TTS，不能二次执行工具或改写关键事实。
+27. 多个后台 draft 可以存在，但每个语音端点最多一个 foreground task；省略式续聊不会被路由给任意“最近 draft”。
+28. 手机 360–430 px 下能在一屏看到多条工作流的名称、状态、触发、下次运行和最近结果，并可在详情展开 Reasoning Trace 与 Voice Event。
 
 ## 28. 后续开发顺序建议
 
-设计批准后再进入合同矩阵和实施计划。建议依赖顺序：
+设计批准后再进入合同矩阵和实施计划。后续拆分时必须把“真实能力资格验证”作为独立前置工作，而不是在实现过程中边猜边补。高层依赖顺序建议：
 
-1. Registry + WorkflowReadService + revision/mutation。
-2. Run Journal + runner 基础 + Interaction Link Index。
-3. Conversation Orchestrator/Router + WORKFLOW_READ 快路径。
-4. Workflow Draft Session + pending selection/confirmation 状态机。
-5. Deep Reasoning Gateway + provider abstraction + Tool Broker + structured output + Reasoning Trace。
-6. Control Center 权威工作流列表/详情/CRUD/run history/trace 展示。
-7. Capability discovery + HA 复杂 IR（condition/wait/repeat/parallel/subworkflow）。
-8. AnnouncementService + Qwen minimal voice_payload + Voice Event Journal + 全局进度/完成反馈。
-9. User Context Bridge + connectors/credential refs。
-10. skill loader + capability_build/code_task runner。
+1. 真实环境资格基线：Registry persistence、HA Script executor、Builder tools/skills、Runtime executors、Qwen announcement/context 能力分别实测并形成 manifests。
+2. HA 全局 Registry + PersistenceAdapter + WorkflowReadService + revision/mutation。
+3. Workflow Compiler(HA Script) + Runner + Run Journal + Runtime Binding Catalog。
+4. Conversation Orchestrator/Router + WORKFLOW_READ + foreground task / Interaction Link Index。
+5. Workflow Draft Session + pending selection/confirmation 状态机。
+6. Deep Reasoning Gateway + Tool Broker + Skill Resolver + structured output + Reasoning Trace。
+7. Control Center 权威工作流列表/详情/CRUD/run history/trace 展示。
+8. Capability discovery + connector/code asset/subworkflow 等 Tivoo leaf executors。
+9. EndpointRegistry + AnnouncementService + Voice Event Journal；Qwen 能力不满足时保留 deterministic TTS fallback。
+10. 通过资格验证后再启用 User Context Bridge、capability_build 与更多 domain skills。
 11. 更复杂 trigger 与 UI 增强。
 
 这里的顺序不是实施分批合同，后续仍需根据真实代码依赖重新拆分。
@@ -1820,7 +1980,9 @@ Tivoo 的“自动化”不应实现成一个只能保存定时开关灯的任�
 - **Workflow Draft Session 管普通工作流的多轮完善，不依赖任一模型 session。**
 - **Registry 管工作流定义，Control Center 管人工权威操作。**
 - **任何歧义候选由用户消歧，删除固定二次确认；模型没有自动选择权。**
-- **Runner 执行固定 revision，Run Journal 管真实运行事实。**
-- **AnnouncementService 只把极短权威结果交给 Qwen 播报，所有主动语音进入 Voice Event Journal。**
+- **Workflow Compiler 把固定 revision 编译给 HA Script；HA Script 管控制流，Runner 管 run 生命周期与事实，Run Journal 管真实运行记录。**
+- **Workflow runtime 是 HA 全局单例；Tivoo ConfigEntry 只是交互/播放端点，由 EndpointRegistry 解析。**
+- **AnnouncementService 只把极短权威结果交给经过资格验证的语音路径；若无法保证 tool-disable/verbatim，则降级为确定性 TTS，所有主动语音进入 Voice Event Journal。**
+- **Credential Broker/Connector Executor 独占真实 secret，生成代码和模型默认只看到逻辑引用。**
 
 这样既能让普通查询保持低延迟，又能把需要编程/深度推理的工作流交给更强模型；同时模型上下文丢失、模型更换、语音会话结束都不会破坏 Registry、Draft、Reasoning Trace、Run Journal 和 Control Center 的真实权威链路。
