@@ -22,6 +22,7 @@
 - [B8.8 local-first 合同矩阵](superpowers/specs/2026-11-25-p6-8-b8-8-stt-local-intent-qwen-text-contract-matrix.md)：当前 STT/local/Qwen 路由合同。
 - [Tivoo Control Center 高层设计](superpowers/specs/2026-11-26-tivoo-control-center-design.md)：项目健康状态、对话/工具流水账、每轮与分链路耗时、Tivoo 基础控制及低开销观测边界。
 - [Tivoo Control Center 合同矩阵](superpowers/specs/2026-11-26-tivoo-control-center-contract-matrix.md)：冻结 turn 身份、总耗时/分段耗时、本地与 Qwen 工具事实来源、健康状态、持久化、筛选、前端与性能边界。
+- [Tivoo Autonomous Workflow 自主工作流设计](superpowers/specs/2026-11-30-tivoo-autonomous-workflow-design.md)：定义 Control Center 权威工作流管理、Registry/Run Journal 真实数据源、自然语言编排、复杂 HA/连接器/生成代码扩展以及 Qwen 主动播报边界。
 - [Tivoo Control Center 实施计划](superpowers/plans/2026-11-26-tivoo-control-center-implementation-plan.md)：B1–B10 已收尾并归档；每批独立测试、复核和提交。
 - [Tivoo Control Center B10 验收](superpowers/reports/2026-11-26-tivoo-control-center-acceptance.md)：195 项专项通过，103 条合同映射、同环境基线回归对照、性能边界及浏览器/全量测试 GAP。
 - [Wake-Anchored Target Activity Guard V1 设计](superpowers/specs/2026-11-27-target-speaker-guard-v1-design.md)：以本次唤醒为临时 speaker anchor，在电视/多人声干扰下做 target activity 判定；不引入永久声纹身份。
