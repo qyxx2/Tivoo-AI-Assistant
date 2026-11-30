@@ -150,6 +150,10 @@ Code Asset Runner：
 
 **Stop after this commit.**
 
+### Post-B0 外部前置能力冻结（2026-11-30）
+
+后续 Batch 开始前统一引用 `docs/superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md`；运行时资格单一权威为 `docs/superpowers/reports/evidence/autonomous-workflow-qualification.json`，部署时原样放入 HA 默认 `/config/tivoo_autonomous_workflow_qualification.json`。B0/Post-B0 原始 evidence 只作为证据来源，不再分别作为 loader 输入。该补充资格已在真实 NAS/HA 环境确认：B1 `/config` 同目录 `os.replace` 可用；B8 使用 HA `async_track_time_change` + `find_next_time_expression_time` 的本地时区/DST 语义；Deep Reasoner 已有可用 DashScope OpenAI-compatible `/chat/completions` 入口，`qwen3.8-flash` 的 function tool calling 与 strict `json_schema` 均实测通过；Qwen Gateway `GET /api/memory` 可作为只读 User Context Bridge；当前 Qwen bridge 不提供单次 tool-disable/verbatim 保证且是 single-owner，因此精确信息冻结为 deterministic TTS fallback。Builder 容器仍由 B11 创建，不把“当前不存在”解释成外部能力不可实现。
+
 ---
 
 ## B1: Workflow V1 Schema + RegistryPersistenceAdapter
@@ -406,7 +410,7 @@ Code Asset Runner：
 - [ ] Step 4: RED once_at completion/missed consume occurrence，通过 internal CommandService durable lifecycle=completed。
 - [ ] Step 5: RED catch_up_window 0/default skip、有界补一次、busy trigger 写 trigger_missed 不写 run_started。
 - [ ] Step 6: RED registration failure → runtime degraded，不回滚 committed enabled definition。
-- [ ] Step 7: 实现时间型 trigger 使用 B0 已验证 HA timezone API；DST 行为引用 qualification evidence。
+- [ ] Step 7: 实现时间型 trigger 使用 Post-B0 补充资格已验证的 HA `async_track_time_change` + `find_next_time_expression_time`；DST 缺失/重复小时行为直接引用补充资格证据，不自行实现时区算法。
 - [ ] Step 8: GREEN focused + command/runner regression。
 - [ ] Step 9: Commit: git commit -m "feat(workflows): schedule revision-fenced triggers"
 
@@ -512,7 +516,7 @@ Code Asset Runner：
 - [ ] Step 4: RED terminal workspace TTL 24h + recreate from Draft refs。
 - [ ] Step 5: 构建并在真实 NAS 启动 Builder；记录实际 image digest/CPU/memory/pids/network，不在计划中预设数值。
 - [ ] Step 6: 真实验证 using-superpowers loader + 最小模拟；再逐项验证 brainstorming/writing-plans/TDD/executing-plans/verification/requesting-review 等候选 skill。
-- [ ] Step 7: 真实验证 provider structured output/tool calling/context 能力；不支持的能力状态明确。
+- [ ] Step 7: 消费并在 Builder 目标环境复核 Post-B0 provider 资格：已知可用基线为 DashScope OpenAI-compatible `/chat/completions` + `qwen3.8-flash`，function tool calling 与 strict `json_schema` 已实测通过；若生产模型/endpoint 改变则对该精确组合重跑资格，失败时退回该已验证组合。现有 NAS `/volume1/docker/qwen-audio-agent/config/config.env`（0600）已确认包含所需 API key/base URL/model，HA 容器也已用选择性注入完成 HTTP 200 provider probe；部署使用 Compose 1.28.5 `--env-file` 做插值，只映射三个命名值到 trusted Gateway 的 `TIVOO_REASONING_PROVIDER_*`，禁止 shell `source` 该 env file，且不把整份 qwen env 或任何 provider secret 暴露给 Builder。
 - [ ] Step 8: 生成 Builder Manifest；未资格 tool/skill 不进入 verified/degraded。
 - [ ] Step 9: GREEN service/client tests + evidence review。
 - [ ] Step 10: Commit: git commit -m "feat(workflows): add qualified builder workspace"
@@ -704,7 +708,7 @@ Code Asset Runner：
 - [ ] Step 3: RED secret 注入只发生在 HTTP request boundary；Trace/Run/Builder logs 中搜索不到 secret。
 - [ ] Step 4: RED output schema crop；raw response header/body 不直接进入 Runner。
 - [ ] Step 5: RED missing credential → blocked_missing_credential/degraded，绝不生成假 result。
-- [ ] Step 6: 选取当前真实环境已有的 read-only connector 做最小 probe；connector 身份与 API 由真实环境决定，不在计划中猜。
+- [ ] Step 6: 选取当前真实环境已有的 read-only connector 做最小 probe；若届时没有更贴近业务的已配置 connector，使用 Post-B0 已实测 HTTP 200 的 DashScope `GET /compatible-mode/v1/models` 作为最小 credential-injection/read-only gate。该资格不代表“千问账号余额”等未验证业务 API 可用。
 - [ ] Step 7: Runtime Binding Catalog 注册 verified connector operation。
 - [ ] Step 8: GREEN tests + real evidence。
 - [ ] Step 9: Commit: git commit -m "feat(workflows): add trusted connector execution"
@@ -768,7 +772,7 @@ Code Asset Runner：
 - AnnouncementService.async_enqueue(request) -> voice_event_id
 - EndpointRegistry.resolve_origin/default(...)
 - VoiceEventJournal queued/playing/completed/failed/cancelled/interrupted。
-- provider = qwen | deterministic_tts；选择只依据 B0/B19 qualification。
+- provider = qwen | deterministic_tts；选择依据 Post-B0 外部前置资格 + B19 本批 playback 资格。
 
 **Steps:**
 - [ ] Step 1: RED queue priority + FIFO + max 64；queue_full 留 failed event。
@@ -776,9 +780,9 @@ Code Asset Runner：
 - [ ] Step 3: RED origin unavailable 不改投其它 endpoint；default 按 explicit default → 15m active → only one available。
 - [ ] Step 4: RED completed 只认真实 playback completion；Qwen final transcript/HTTP EOF 不算 completed。
 - [ ] Step 5: RED run terminal 与 announcement terminal 分离；voice failed 不把 verified_success 改 failed。
-- [ ] Step 6: 真实资格逐项验证 announcement_text_to_pcm/tool_disabled/verbatim/owner_arbitration；不通过项标 degraded/unavailable。
-- [ ] Step 7: 精确金额/名称/时间在 verbatim 未通过时使用 deterministic TTS；natural completion 可用 qualified Qwen。
-- [ ] Step 8: User Context Bridge 只在真实存在非生成式 structured read API 时 verified；否则明确 unavailable，V1 不阻塞。
+- [ ] Step 6: 复核 Post-B0 已冻结事实：现有 Qwen text→PCM→匹配 playback completion 底层链路已有真实历史证据；bridge 为 single-owner，公告必须排队等 owner retire；当前 `create_turn/async_run_text` 没有单次 tool-disable/verbatim 参数，因此这两项按当前接口直接记 unavailable，不等待模型行为猜测。只对 AnnouncementService 新增的 owner/queue→真实 playback 生命周期做本批端到端资格。
+- [ ] Step 7: 使用当前已配置的 `tts.sherpa_onnx_matcha_baker`，按已冻结真实接口 `tts.generate_media_source_id(...)` → `media_source.async_resolve_media(...) -> PlayMedia(/api/tts_proxy/<token>, mime_type)` → `adapter.async_send_tts_play(...)` 做一次 arbitrary text → Tivoo matching playback completed 实测；通过后精确金额/名称/时间固定走 deterministic TTS，natural completion 才可使用 qualified Qwen。该实测失败时精确 proactive speech 保持 unavailable，不回退到 generative Qwen。
+- [ ] Step 8: User Context Bridge 使用 Post-B0 已实测的 authenticated Qwen Gateway `GET /api/memory`（返回 `user`/`memory` + revision）作为 structured read-only 接口；若 Qwen Gateway fingerprint/API 改变再重跑资格，不通过时 V1 降级为无 user-context。
 - [ ] Step 9: GREEN + real evidence。
 - [ ] Step 10: Commit: git commit -m "feat(workflows): add factual proactive announcements"
 

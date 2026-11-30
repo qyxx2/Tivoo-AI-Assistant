@@ -1,0 +1,183 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-30T20:13:41+08:00",
+  "scope": "Post-B0 external prerequisite qualification only; no B1+ implementation",
+  "environment": {
+    "nas": "Synology DS920",
+    "ha_core": "2026.11.0",
+    "ha_time_zone": "Asia/Shanghai",
+    "qwen_audio_agent": "2.1.0"
+  },
+  "capabilities": [
+    {
+      "id": "registry.persistence.os_replace",
+      "status": "verified",
+      "interface": "os.replace(src, dst) with same-directory temp under /config/tivoo",
+      "observation": "Temporary source was atomically replaced, expected revision read back, probe files removed"
+    },
+    {
+      "id": "ha.scheduler.local_time",
+      "status": "verified",
+      "interface": "homeassistant.helpers.event.async_track_time_change(hass, action, hour=None, minute=None, second=None)",
+      "calculator": "homeassistant.util.dt.find_next_time_expression_time(now, seconds, minutes, hours)",
+      "dst": {
+        "spring_nonexistent_0230": "2026-03-30T02:30:00+02:00",
+        "fall_second_fold_0230": "2026-10-25T02:30:00+01:00",
+        "fall_fold": 1
+      }
+    },
+    {
+      "id": "reasoning.provider.chat_completions",
+      "status": "verified",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "endpoint": "/chat/completions",
+      "known_good_model": "qwen3.8-flash",
+      "credential": "present; value not recorded",
+      "credential_source": "/volume1/docker/qwen-audio-agent/config/config.env",
+      "credential_source_mode": "0600",
+      "credential_variables_present": [
+        "QWEN_AUDIO_MEMORY_API_KEY",
+        "QWEN_AUDIO_MEMORY_BASE_URL",
+        "QWEN_AUDIO_MEMORY_MODEL"
+      ],
+      "credential_injection_path": "Use Docker Compose 1.28.5 --env-file for interpolation and map only QWEN_AUDIO_MEMORY_API_KEY/BASE_URL/MODEL into dedicated TIVOO_REASONING_PROVIDER_* variables on the trusted Gateway/HA service; do not shell-source the env file and never expose the whole qwen env to Builder",
+      "ha_container_network_probe": {
+        "unauthenticated_models_endpoint": "reachable_http_401",
+        "selected_env_provider_request_http_status": 200,
+        "selected_env_provider_request_content": "HA_PROVIDER_OK"
+      },
+      "ordinary_request": {
+        "http_status": 200,
+        "content": "PROBE_OK"
+      },
+      "function_tools": {
+        "http_status": 200,
+        "finish_reason": "tool_calls",
+        "tool_name": "echo_probe",
+        "arguments": {
+          "value": 7
+        }
+      },
+      "strict_json_schema": {
+        "http_status": 200,
+        "parsed": {
+          "status": "ok",
+          "value": 7
+        }
+      }
+    },
+    {
+      "id": "connector.readonly.minimum",
+      "status": "verified",
+      "method": "GET",
+      "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/models",
+      "http_status": 200,
+      "record_count": 191,
+      "configured_model_present": true,
+      "limitation": "Does not qualify account-balance or other business APIs"
+    },
+    {
+      "id": "skills.superpowers.source",
+      "status": "verified_source",
+      "version": "7.0.1",
+      "source_path": "~/.codex/plugins/cache/openai-curated-remote/superpowers/7.0.1/skills",
+      "base_skill": "using-superpowers",
+      "limitation": "Builder loader/model adherence still belongs to B11; Builder must package a pinned read-only copy"
+    },
+    {
+      "id": "qwen.user_context_readonly_bridge",
+      "status": "verified",
+      "method": "GET",
+      "endpoint": "http://127.0.0.1:3101/api/memory",
+      "auth": "Bearer TIVOO_QWEN_GATEWAY_TOKEN",
+      "http_status": 200,
+      "document_count": 2,
+      "scopes": [
+        "user",
+        "memory"
+      ],
+      "revision_present": true
+    },
+    {
+      "id": "qwen.text_to_physical_playback",
+      "status": "verified_underlying_path",
+      "interface": "QwenRealtimeBridge.async_run_text -> Qwen PCM stream -> Tivoo playback receipt",
+      "real_history_examples": [
+        {
+          "started_at": "2026-11-30T05:21:42.154135+00:00",
+          "status": "success",
+          "first_output_ms": 2384,
+          "playback_playing_ms": 2718,
+          "playback_completed_ms": 18431
+        },
+        {
+          "started_at": "2026-11-30T06:00:52.543955+00:00",
+          "status": "success",
+          "first_output_ms": 2505,
+          "playback_playing_ms": 2805,
+          "playback_completed_ms": 6244
+        }
+      ],
+      "limitation": "AnnouncementService owner/queue path still requires B19 integration qualification"
+    },
+    {
+      "id": "qwen.concurrent_owner",
+      "status": "unavailable",
+      "observation": "Current bridge rejects a second owner with RuntimeError: Previous Qwen owner has not been retired",
+      "fallback": "AnnouncementService queue waits for current conversational owner to retire"
+    },
+    {
+      "id": "qwen.per_announcement_tool_disable",
+      "status": "unavailable",
+      "observation": "Current create_turn/async_run_text interface has no per-call tool policy parameter",
+      "fallback": "Use deterministic TTS for exact/action-free announcement payloads"
+    },
+    {
+      "id": "qwen.strict_verbatim",
+      "status": "unavailable",
+      "observation": "Current generative bridge exposes no verbatim mode",
+      "fallback": "Exact names, amounts and times use deterministic TTS"
+    },
+    {
+      "id": "tts.deterministic",
+      "status": "degraded",
+      "configured_engine": "tts.sherpa_onnx_matcha_baker",
+      "language": "zh-CN",
+      "voice": "0",
+      "used_by_pipelines": [
+        "Astrbot",
+        "Tivoo Device STT"
+      ],
+      "generation_interface": "tts.generate_media_source_id(hass, message, engine, language, options) -> media_source.async_resolve_media(hass, media_id, target_media_player=None) -> PlayMedia(url, mime_type)",
+      "ha_stream_url_contract": "/api/tts_proxy/<token>",
+      "transport_interface": "adapter.async_send_tts_play(playback_id, url, mime_type, *, session_id=None)",
+      "remaining_gate": "B19 must verify arbitrary text -> TTS resource -> matching Tivoo playback completed"
+    },
+    {
+      "id": "builder.container",
+      "status": "unavailable_now_in_scope_to_create",
+      "observation": "No workflow Builder container in real NAS Docker inventory",
+      "fallback": "B11 creates controlled Builder; provider/skill feasibility is already established independently"
+    }
+  ],
+  "blockers": [
+    {
+      "batch": "B11/B13",
+      "kind": "implementation_gate",
+      "issue": "Builder/Reasoner cannot be marked ready until the trusted Gateway/HA service declares selective TIVOO_REASONING_PROVIDER_* mappings",
+      "path": "Use Compose --env-file with the existing qwen config.env for interpolation, map only API key/base URL/model into the trusted Gateway, and use qwen3.8-flash as the verified fallback; Builder receives no provider secret"
+    },
+    {
+      "batch": "B19",
+      "kind": "qualification_gate",
+      "issue": "Deterministic TTS arbitrary-text physical playback completion has not yet been exercised by this supplement",
+      "path": "Run one real B19 playback qualification; if it fails, exact proactive speech remains unavailable while workflow business execution stays valid"
+    },
+    {
+      "batch": "B17/domain capability",
+      "kind": "capability_specific",
+      "issue": "No Qwen account-balance endpoint/schema was qualified",
+      "path": "Discover and qualify the real read-only API before exposing that specific capability; generic connector architecture can use verified /models gate"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -143,10 +144,56 @@ async def test_loader_reads_probe_bundle_and_invalidates_only_changed_records(
     assert bundle.builder.get("builder.container").status is QualificationStatus.UNAVAILABLE
 
 
+async def test_canonical_bundle_is_the_single_loader_input_for_post_b0_facts(
+    hass, monkeypatch
+):
+    root = Path(__file__).resolve().parents[4]
+    path = (
+        root
+        / "docs"
+        / "superpowers"
+        / "reports"
+        / "evidence"
+        / "autonomous-workflow-qualification.json"
+    )
+    monkeypatch.setenv(QUALIFICATION_PATH_ENV, str(path))
+
+    bundle = await async_load_qualification(hass)
+
+    assert bundle.runtime.get("registry.persistence.os_replace").status is (
+        QualificationStatus.VERIFIED
+    )
+    assert bundle.runtime.get("ha.scheduler.local_time").status is (
+        QualificationStatus.VERIFIED
+    )
+    assert bundle.runtime.get("user_context_readonly_bridge").status is (
+        QualificationStatus.VERIFIED
+    )
+    assert bundle.runtime.get("announcement_tool_disabled").status is (
+        QualificationStatus.UNAVAILABLE
+    )
+    assert bundle.runtime.get("announcement_verbatim").status is (
+        QualificationStatus.UNAVAILABLE
+    )
+    assert bundle.runtime.get("deterministic_tts").status is (
+        QualificationStatus.UNVERIFIED
+    )
+    assert bundle.builder.get("reasoning.provider.chat_completions").status is (
+        QualificationStatus.VERIFIED
+    )
+    assert bundle.builder.get("reasoning.provider.runtime_binding").status is (
+        QualificationStatus.UNVERIFIED
+    )
+    assert bundle.builder.get("builder.skill.using-superpowers").status is (
+        QualificationStatus.UNVERIFIED
+    )
+    assert bundle.builder.get("builder.container").status is (
+        QualificationStatus.UNAVAILABLE
+    )
+
 
 def test_probe_cli_emits_all_script_gates_and_non_promoted_builder(tmp_path):
     import os
-    from pathlib import Path
     import subprocess
     import sys
 

@@ -1,0 +1,400 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-30T12:13:41Z",
+  "authority": "autonomous-workflow-qualification",
+  "sources": [
+    "docs/superpowers/reports/evidence/autonomous-workflow-b0-qualification.json",
+    "docs/superpowers/reports/evidence/autonomous-workflow-external-prerequisite-qualification.json"
+  ],
+  "runtime": [
+    {
+      "capability_id": "HA-SCRIPT-01",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-01"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-02",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-02"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-03",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-03"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-04",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-04"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-05",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-05"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-06",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-06"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-07",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-07"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-08",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-08"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-09",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [
+        "uses explicit instrumentation service; HA trace is not authoritative"
+      ],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-09"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "HA-SCRIPT-10",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [
+        "Script cancel has no independent terminal enum; Runner must retain its stop intent"
+      ],
+      "evidence_refs": [
+        "probe://HA-SCRIPT-10"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "qwen.async_run_text",
+      "status": "verified",
+      "version": "b4e1343262730b0d",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://qwen/async_run_text"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "qwen_bridge": "b4e1343262730b0d26bf86c9dcf02a5f8ae5199136e161c7b44bd69cb1773040"
+      }
+    },
+    {
+      "capability_id": "qwen.single_owner_guard",
+      "status": "verified",
+      "version": "b4e1343262730b0d",
+      "limitations": [],
+      "evidence_refs": [
+        "probe://qwen/single_owner_guard"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "qwen_bridge": "b4e1343262730b0d26bf86c9dcf02a5f8ae5199136e161c7b44bd69cb1773040"
+      }
+    },
+    {
+      "capability_id": "registry.persistence.os_replace",
+      "status": "verified",
+      "version": "python-os.replace",
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://post-b0/registry.persistence.os_replace"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "ha.scheduler.local_time",
+      "status": "verified",
+      "version": "2026.11.0",
+      "limitations": [
+        "DST semantics are delegated to Home Assistant local-time helpers"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/ha.scheduler.local_time"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "user_context_readonly_bridge",
+      "status": "verified",
+      "version": "qwen-audio-agent-2.1.0",
+      "limitations": [
+        "read_only"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/qwen.user_context_readonly_bridge"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "qwen_bridge": "b4e1343262730b0d26bf86c9dcf02a5f8ae5199136e161c7b44bd69cb1773040"
+      }
+    },
+    {
+      "capability_id": "announcement_text_to_pcm",
+      "status": "unverified",
+      "version": "b4e1343262730b0d",
+      "limitations": [
+        "underlying_qwen_text_to_physical_playback_verified",
+        "announcement_owner_queue_end_to_end_pending_b19"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/qwen.text_to_physical_playback"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "qwen_bridge": "b4e1343262730b0d26bf86c9dcf02a5f8ae5199136e161c7b44bd69cb1773040"
+      }
+    },
+    {
+      "capability_id": "announcement_tool_disabled",
+      "status": "unavailable",
+      "version": "b4e1343262730b0d",
+      "limitations": [
+        "current_bridge_has_no_per_call_tool_policy"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/qwen.per_announcement_tool_disable"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "qwen_bridge": "b4e1343262730b0d26bf86c9dcf02a5f8ae5199136e161c7b44bd69cb1773040"
+      }
+    },
+    {
+      "capability_id": "announcement_verbatim",
+      "status": "unavailable",
+      "version": "b4e1343262730b0d",
+      "limitations": [
+        "current_generative_bridge_has_no_verbatim_mode"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/qwen.strict_verbatim"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "qwen_bridge": "b4e1343262730b0d26bf86c9dcf02a5f8ae5199136e161c7b44bd69cb1773040"
+      }
+    },
+    {
+      "capability_id": "announcement_owner_arbitration",
+      "status": "unavailable",
+      "version": "b4e1343262730b0d",
+      "limitations": [
+        "current_bridge_is_single_owner",
+        "b19_must_queue_until_conversation_owner_retires"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/qwen.concurrent_owner"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "qwen_bridge": "b4e1343262730b0d26bf86c9dcf02a5f8ae5199136e161c7b44bd69cb1773040"
+      }
+    },
+    {
+      "capability_id": "deterministic_tts",
+      "status": "unverified",
+      "version": "tts.sherpa_onnx_matcha_baker",
+      "limitations": [
+        "provider_and_transport_interfaces_verified",
+        "arbitrary_text_to_matching_physical_playback_completion_pending_b19"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/tts.deterministic"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "connector.readonly.minimum",
+      "status": "unverified",
+      "version": "dashscope-compatible-v1",
+      "limitations": [
+        "external_readonly_endpoint_verified",
+        "trusted_connector_executor_not_implemented_until_b17",
+        "does_not_qualify_account_balance_api"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/connector.readonly.minimum"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    }
+  ],
+  "builder": [
+    {
+      "capability_id": "builder.container",
+      "status": "unavailable",
+      "version": "",
+      "limitations": [
+        "no_qualified_builder_environment"
+      ],
+      "evidence_refs": [
+        "probe://builder/observation"
+      ],
+      "validated_at": "2026-11-30T11:23:00.808610Z",
+      "environment_fingerprint": {
+        "builder_environment": "missing"
+      }
+    },
+    {
+      "capability_id": "reasoning.provider.chat_completions",
+      "status": "verified",
+      "version": "qwen3.8-flash@dashscope-compatible-v1",
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://post-b0/reasoning.provider.chat_completions"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "reasoning.provider.function_tools",
+      "status": "verified",
+      "version": "qwen3.8-flash@dashscope-compatible-v1",
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://post-b0/reasoning.provider.function_tools"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "reasoning.provider.strict_json_schema",
+      "status": "verified",
+      "version": "qwen3.8-flash@dashscope-compatible-v1",
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://post-b0/reasoning.provider.strict_json_schema"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "reasoning.provider.runtime_binding",
+      "status": "unverified",
+      "version": "qwen-config-env",
+      "limitations": [
+        "source_credential_and_ha_network_path_verified",
+        "selective_tivoo_reasoning_provider_env_mapping_not_deployed"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/reasoning.provider.runtime_binding"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {
+        "ha_core": "2026.11.0"
+      }
+    },
+    {
+      "capability_id": "builder.skill.using-superpowers",
+      "status": "unverified",
+      "version": "7.0.1",
+      "limitations": [
+        "pinned_source_present_on_development_host",
+        "builder_readonly_skill_bundle_and_loader_not_qualified_until_b11"
+      ],
+      "evidence_refs": [
+        "evidence://post-b0/skills.superpowers.source"
+      ],
+      "validated_at": "2026-11-30T12:13:41Z",
+      "environment_fingerprint": {}
+    }
+  ],
+  "notes": {
+    "raw_evidence_is_not_loader_authority": true,
+    "runtime_default_path": "/config/tivoo_autonomous_workflow_qualification.json",
+    "promotion_rule": "Only verified/degraded records are usable; discovered-but-not-end-to-end-qualified paths remain unverified."
+  }
+}
