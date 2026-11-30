@@ -264,6 +264,24 @@ async def test_assist_discovers_exact_tools_only_while_entry_is_loaded(
     api = await _assist_api(hass, regular)
     tools = {tool.name: tool for tool in api.tools if tool.name in TOOL_NAMES}
     assert set(tools) == TOOL_NAMES
+    context_description = tools["mpd_server__get_playback_context"].description.lower()
+    search_description = tools["mpd_server__search_music"].description.lower()
+    play_song_description = tools["mpd_server__play_song"].description.lower()
+    play_collection_description = tools[
+        "mpd_server__play_collection"
+    ].description.lower()
+    assert "standard media_player next/previous" in context_description
+    assert "read this context again" in context_description
+    assert "do not read a third time" in context_description
+    assert "authoritative playable library search" in search_description
+    assert "generic web search" in search_description
+    assert "preserve the user's search phrase" in search_description
+    assert "conditional next/previous/skip" in search_description
+    assert (
+        "not a substitute for standard media_player next/previous/skip"
+        in play_song_description
+    )
+    assert "conditional next/previous/skip" in play_collection_description
     for name, tool in tools.items():
         assert tool.integration == DOMAIN
         assert tool.annotations.destructive is False

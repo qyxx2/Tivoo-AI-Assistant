@@ -173,9 +173,12 @@ class GetPlaybackContextTool(Tool):
     title = "Get MPD playback context"
     description = (
         "Read the current MPD-Server playback context: current, previous and next "
-        "song plus bounded queue counts. It never returns the full queue. If an ID "
-        "from an earlier turn is no longer in conversation context, search again "
-        "instead of guessing the old ID."
+        "song plus bounded queue counts. It never returns the full queue. For "
+        "conditional next/previous control, inspect here, use the standard "
+        "media_player next/previous control, then read this context again before "
+        "deciding whether one more control is needed. After that optional second "
+        "control, stop and answer; do not read a third time. If an ID from an earlier "
+        "turn is no longer in conversation context, search again instead of guessing it."
     )
     parameters = _schema({})
     annotations = _annotations(read_only=True)
@@ -200,10 +203,17 @@ class SearchMusicTool(Tool):
     name = "mpd_server__search_music"
     title = "Search MPD music"
     description = (
-        "Search MPD-Server without changing playback. preview is only a bounded "
+        "Use this as the authoritative playable library search when the user wants "
+        "to find, select, or play music from their MPD library, including songs, "
+        "artists, and albums; do not substitute generic web search for that task. "
+        "Preserve the user's search phrase instead of rewriting it into web-style "
+        "keywords, including Chinese particles and spacing. Search MPD-Server without "
+        "changing playback. preview is only a bounded "
         "sample and preview count is not total; total is the true available match "
-        "count. Never invent songs or groups that were not returned. If prior IDs "
-        "are no longer in conversation context, search again instead of guessing."
+        "count. Never invent songs or groups that were not returned. Do not search "
+        "for replacement music just to satisfy conditional next/previous/skip; those "
+        "use standard media_player controls. If prior IDs are no longer in "
+        "conversation context, search again instead of guessing."
     )
     parameters = _schema(
         {
@@ -245,7 +255,8 @@ class PlaySongTool(Tool):
     description = (
         "Play one song selected from MPD Tool results. song_id must be a real ID "
         "returned by a current or prior MPD Tool result; a song title is not a "
-        "song_id. If conversation context lost the ID, search again instead of "
+        "song_id. This is not a substitute for standard media_player next/previous/skip "
+        "controls. If conversation context lost the ID, search again instead of "
         "guessing or substituting another song."
     )
     parameters = _schema(
@@ -280,7 +291,9 @@ class PlayCollectionTool(Tool):
         "collection. source_id must come from a real MPD group result for ID-based "
         "scopes; SEARCH uses query. randomize only changes order inside that same "
         "scope and must never turn scoped random playback into full-library random. "
-        "If the prior group ID is no longer in context, search again."
+        "Do not construct a collection to satisfy conditional next/previous/skip; "
+        "use standard media_player controls. If the prior group ID is no longer in "
+        "context, search again."
     )
     parameters = _schema(
         {
