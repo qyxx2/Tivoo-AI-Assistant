@@ -12,7 +12,8 @@
 Tivoo 当前已经具备 Sherpa STT、HA local-first、Qwen 文本回退、HA/MCP 工具调用、Qwen 流式语音输出，以及可观测的 Control Center。下一步不应只增加“七点关灯”这类定时器，而应建设一层可扩展的 **自主工作流系统**：
 
 - 用户用自然语言描述结果，而不是手工编写 HA YAML/Python。
-- Qwen 可以发现现有 HA 实体、服务、连接器和可复用工作流，自主编排结构化流程。
+- 工作流创建、复杂修改、能力生成和代码任务由独立深度模型承担；Qwen Realtime 不生成 Workflow IR，不负责工作流规划。
+- Qwen Realtime 保留现有人格、用户记忆、快速对话与语音表达职责，并可通过权威只读接口查询已有工作流及真实运行记录。
 - 简单任务和复杂多实体协同任务使用同一套工作流模型。
 - 当结构化能力不足时，允许后续扩展到 LLM 自动生成的受控代码步骤，而不是要求用户先手写脚本。
 - 定时、状态变化、事件、立即运行只是工作流的不同触发方式。
@@ -34,8 +35,9 @@ Tivoo 当前已经具备 Sherpa STT、HA local-first、Qwen 文本回退、HA/MC
 2. **Control Center：权威人工管理入口**
    - 用户在 Control Center 做出的删改启停必须走 Registry 的事务式 mutation API。
    - mutation 成功响应必须携带已经提交的真实 revision；前端不得先乐观改 UI 再假定成功。
-   - Voice/Qwen 也可以创建和修改工作流，但必须调用与 Control Center 相同的 Registry API，不能绕过它直接写 HA Automation、scripts.yaml 或其他旁路状态。
-   - 因此 Control Center 可以完整看见语音创建的工作流，并可对其进行权威删改。
+   - 语音可以发起创建、修改、删除和运行请求，但 Qwen Realtime 不直接规划或写工作流；Conversation Orchestrator 将创建/复杂修改交给深度模型，将最终 mutation 统一提交到 Registry。
+   - 深度模型只能提出 candidate/patch，不能绕过 `WorkflowCommandService` 直接写 Registry、HA Automation、`scripts.yaml` 或其他旁路状态。
+   - 因此 Control Center 可以完整看见所有语音发起、深度模型生成的正式工作流，并可对其进行权威删改。
 
 3. **Run Journal：运行事实权威**
    - 记录真正发生过的 trigger、run、step、结果和终态。
@@ -49,9 +51,9 @@ Tivoo 当前已经具备 Sherpa STT、HA local-first、Qwen 文本回退、HA/MC
 任何来源的 mutation 都必须经过：
 
 ```
-Control Center / Voice / Qwen tool
+Control Center / Voice Orchestrator / Deep-Reasoner proposal
         ↓
-Workflow Command API
+WorkflowCommandService
         ↓
 validation + expected_revision + idempotency
         ↓
@@ -65,7 +67,7 @@ scheduler reconcile
 禁止：
 
 - Control Center 直接写 YAML。
-- Qwen 直接创建 HA Automation 后再让 Control Center “扫描出来”。
+- Qwen 或深度模型直接创建 HA Automation/Script 后再让 Control Center “扫描出来”。
 - 多套数据库分别保存工作流。
 - UI 删除只隐藏列表项。
 - LLM 根据对话记忆认为某工作流存在或已删除。
@@ -73,6 +75,13 @@ scheduler reconcile
 ### 2.3 定义与执行解耦
 
 Registry 保存“用户想要什么以及已经编译好的执行定义”；调度器和执行器只消费指定 revision 的不可变快照。正在运行的旧 revision 不被中途编辑污染，新 revision 只影响后续启动。
+
+### 2.4 模型不持有工作流上下文权威
+
+- Qwen 的会话上下文、人格和用户记忆继续保留在现有 Qwen 容器；这些内容可以影响表达和用户偏好，但不能决定工作流是否存在、当前 revision 或运行结果。
+- 深度模型的 provider session 也不是工作流上下文权威。多轮完善依赖后端 `Workflow Draft Session`，每轮都把当前 draft、必要历史和权威检索结果重新组成任务包交给深度模型。
+- 即使 Qwen 新开会话、深度模型换 provider 或 provider session 丢失，只要 Registry/Draft/Journal 仍在，工作流创建、修改、查询和审计都必须可继续。
+- 所有模型读取到的工作流事实都来自 Registry/Run Journal；模型记忆只能作为非权威上下文。
 
 ## 3. 范围
 
@@ -150,22 +159,55 @@ Registry 自己保存 Tivoo 工作流定义，触发器和执行器运行于现�
 
 结论：不采用。
 
+### 4.4 模型编排方案比较
+
+**方案 1：所有请求先给 Qwen Realtime，由 Qwen 决定是否调用深度模型。**
+
+优点是改动小；缺点是每个复杂工作流都先支付一次 Qwen 理解/工具回合延迟，而且“思考深度不够的模型负责判断自己是否需要更深思考”本身会产生漏路由。
+
+**方案 2：所有非本地请求都先给深度模型，再由 Qwen 负责语音。**
+
+复杂任务一致，但普通聊天、工作流状态查询也额外增加一次云端文本推理，违背当前项目的延迟优先目标。
+
+**方案 3：Python Orchestrator 本地粗路由，Qwen 走 FAST/WORKFLOW_READ，Deep Reasoner 只处理复杂任务；Qwen 保留少量误路由 handoff。**
+
+本地路由开销近似可忽略，普通请求不增加深度模型调用；创建/复杂修改直接进入深度模型，避免 Qwen→Deep→Qwen 的正常链路。Qwen 的 handoff 只作为误路由兜底。
+
+**选择方案 3。** Router 使用硬规则 + active task state + 可解释多维 complexity features，不以命令长度或单一关键词决定模型。
+
 ## 5. 总体架构
 
 ```
-Tivoo voice / Control Center
-          │
-          ▼
-  Natural-language Planner
-  (Qwen, only when needed)
-          │
-          ▼
- Capability Discovery ────── Credential/Connector Registry
-          │
-          ▼
- Workflow IR + validation
-          │
-          ▼
+Tivoo voice
+    │ Sherpa final text
+    ▼
+Conversation Orchestrator / Python Router
+    │
+    ├─ LOCAL ───────────────► HA / MPD deterministic path
+    │
+    ├─ WORKFLOW_READ ───────► Registry + Run Journal read model
+    │                           │
+    │                           └────► Qwen Realtime 只做人格化语音回答
+    │
+    ├─ FAST ────────────────► Qwen Realtime
+    │                           │
+    │                           └─ 非工作流复杂问题可请求 reasoning fallback
+    │
+    └─ WORKFLOW_REASONING ──► Workflow Draft Session
+                                │
+                                ▼
+                         Deep Reasoning Gateway
+                    (OpenAI-compatible provider)
+                                │
+                   Capability / Tool / Skill Broker
+                                │
+                                ▼
+                       candidate / patch / code asset
+                                │
+                                ▼
+                         Validator + CommandService
+                                │
+                                ▼
   ┌──────────────────────────────┐
   │ Workflow Registry            │  ← 定义权威
   │ durable Store + revisions    │
@@ -181,11 +223,13 @@ Tivoo voice / Control Center
         Append-only Run Journal  ← 运行事实权威
                  │
                  ├─────────────► Control Center
-                 │
-                 └─────────────► Qwen announce / local feedback
+                 └─────────────► Announcement Service → Qwen voice
+
+Deep model visible output/tool trace ─────► Reasoning Trace Store
+All proactive/system speech facts ───────► Voice Event Journal
 ```
 
-现有 Control Center observation layer 继续负责对话与设备运行状态；工作流是新的“可管理资源域”，不混进现有 TurnHistoryStore。
+现有 Control Center observation layer 继续负责对话与设备运行状态；工作流是新的“可管理资源域”，不混进现有 TurnHistoryStore。Qwen 保持现有人格、用户记忆和自然语音优势，但工作流规划从 Qwen 中移出；深度模型只做需要深度推理的规划/编程，不参与日常快速查询，从而避免所有请求都多一次云端推理延迟。
 
 ## 6. Workflow Registry
 
@@ -215,7 +259,7 @@ name / description
 enabled
 lifecycle            active / completed / degraded / invalid
 created_at / updated_at
-created_by           control_center / voice / qwen / migration
+created_by           control_center / voice / deep_reasoner / migration
 source_text          创建时用户自然语言（可选，非执行权威）
 trigger              结构化 TriggerSpec
 steps                结构化 Workflow IR
@@ -249,7 +293,7 @@ UI 可以显示友好名称，但执行不能每次重新用“客厅灯”模�
 
 ### 7.2 idempotency
 
-create/run/mutation 接受请求级 idempotency key，防止 WebSocket 重试、Qwen tool retry 或网络重连造成重复创建/重复运行。
+create/run/mutation 接受请求级 idempotency key，防止 WebSocket/Voice Orchestrator 重试、Reasoning proposal 重放或网络重连造成重复创建/重复运行。
 
 ### 7.3 删除语义
 
@@ -325,7 +369,7 @@ credential_ref: aliyun_readonly
 
 ### 9.3 自动生成新能力的生命周期
 
-当用户提出的任务没有现成 connector/HA service 时，不要求用户先去写脚本。Planner 按以下顺序处理：
+当用户提出的任务没有现成 connector/HA service 时，不要求用户先去写脚本。Deep Reasoner / Capability Builder 按以下顺序处理：
 
 1. Capability Catalog 明确返回“没有现成能力”，避免重复造轮子。
 2. Capability Builder 根据已知接口文档/返回 schema 生成 `code asset + manifest`；manifest 定义输入、输出、所需网络域、credential_ref 和副作用类型。
@@ -336,11 +380,81 @@ credential_ref: aliyun_readonly
 
 例如系统还没有 `aliyun_billing.query_account_balance`，但已经有可用的阿里云只读凭证引用和接口定义时，LLM 可以自动生成并验证这一 capability，再创建“查询余额”工作流；如果缺少真实授权，则只生成到 blocked/degraded 边界，不能凭空返回余额。
 
-## 10. Capability Discovery 与自然语言编排
+### 9.4 深度模型工作模式合同
+
+深度模型不是另一个“聊天机器人”，而是受 Orchestrator 约束的任务处理器。第一版至少区分四种 mode：
+
+- `workflow_create`：从用户目标生成新的 Workflow Draft。
+- `workflow_revise`：基于已有 draft 或指定 `workflow_id@revision` 产生 patch，不从零重建。
+- `capability_build`：在 Catalog 确认无现成能力后生成/修订 code asset、manifest 和验证步骤。
+- `complex_analysis`：非工作流的复杂分析；可以给 Qwen 提供结论，但不得借此写 Registry。
+
+每次调用都由后端构造 `ReasoningRequest`，至少包含：
+
+```text
+request_id / turn_id / task_session_id
+mode
+latest_user_text
+current_draft_id + current_draft_snapshot（如有）
+base_workflow_id + base_revision（修改现有工作流时）
+authoritative_context_refs
+capability/tool allowlist
+skill_refs
+output_schema_version
+```
+
+#### 工具调用逻辑
+
+1. 深度模型只能通过 `Reasoning Tool Broker` 使用本轮 allowlist 中的工具。
+2. 读取工作流只能通过 Registry read API；读取运行结果只能通过 Run Journal read API。
+3. Capability discovery 返回真实 schema/binding，模型不能凭名称猜实体、接口或返回值。
+4. 搜索得到多个候选对象时，模型**没有自动选择权**；必须返回 `needs_user_selection` 和候选引用，由 Orchestrator/Qwen 向用户复述并等待选择。
+5. 深度模型没有 `workflow_create/update/delete` 的最终 mutation 权限；它只能返回 candidate/patch，随后由 validator + `WorkflowCommandService` 提交。
+6. 工具失败、数据缺失或凭证不可用时必须显式返回 blocked/failed，禁止补造结果。
+
+#### 编程与 capability_build 必须遵循 skill
+
+`capability_build`/代码修复不是自由生成代码。Reasoning Gateway 必须在调用前加载适合本任务的本地 skill/policy bundle，并把实际 `skill_refs` 写入 Reasoning Trace。设计目标是复用类似 Superpowers 的“先检查现状、遵循现有实现、最小改动、测试/验证后再宣称完成”的流程，而不是把整套开发纪律写死在某个模型 prompt 中。
+
+最低要求：
+
+- 先检查已有 capability、项目代码和已采用的开源/官方实现，确认确实需要新代码。
+- 优先复用现有库/接口和项目模式，不为极小概率冲突设计大套框架。
+- 生成代码前明确输入/输出、依赖、credential refs、副作用和验证方法。
+- 代码变更必须经过对应 skill 要求的测试/验证；无法在线验证时明确标记 `unverified`，不能写成已验证。
+- skill 是 provider-agnostic 的本地约束；以后更换 DeepSeek、Qwen 文本模型或其他 OpenAI-compatible provider 不改变这一合同。
+
+#### 结构化输出规范
+
+深度模型最终必须返回符合版本化 schema 的结构化结果，不允许让后端从长篇自然语言中猜最终动作。高层形态：
+
+```json
+{
+  "status": "ready | needs_user_input | needs_user_selection | blocked | failed",
+  "mode": "workflow_create | workflow_revise | capability_build | complex_analysis",
+  "draft": {},
+  "patch": {},
+  "code_assets": [],
+  "candidate_refs": [],
+  "required_inputs": [],
+  "validation_requests": [],
+  "result_summary": "供日志和 Control Center 展示的完整结论摘要"
+}
+```
+
+`draft/patch/code_assets` 按 mode 互斥或为空，具体 schema 在合同矩阵冻结。面向用户的最终语音文本不由深度模型直接决定；Orchestrator 根据真实 commit/run/read-back 结果生成一个极短的 `voice_payload` 再交给 Qwen。
+
+#### 完整输出留档
+
+Reasoning Gateway 必须保存 provider **实际返回且可见**的内容：文本输出、provider 暴露的 reasoning content/summary（如有）、tool calls、tool results、结构化最终结果、validation 结果、使用的 model/provider/skill_refs 与耗时。不存在或 API 不暴露的 hidden chain-of-thought 不虚构。
+
+这些内容进入 Reasoning Trace Store，并关联 `turn_id / draft_id / workflow_id / revision`，在 Control Center 对话详情或工作流变更详情中可展开查看。它们不是 Run Journal 的运行事实，也不会整段送给 Qwen 语音模型。
+
+## 10. Capability Discovery、路由与自然语言编排
 
 ### 10.1 Capability Catalog
 
-Planner 不应每轮把整个 HA 暴露给模型，而是按需查询：
+深度模型不应每轮拿到整个 HA，也不能根据名字臆测能力。Capability Catalog 按需提供：
 
 - entity registry / 当前 state。
 - HA service schema。
@@ -348,51 +462,238 @@ Planner 不应每轮把整个 HA 暴露给模型，而是按需查询：
 - MPD-Server HA integration 提供的实体与服务。
 - 已注册 connector operations。
 - 已保存可复用 workflow。
-- 未来的 code assets。
+- 已注册 code assets。
+- 对应 capability 的读/写性质、副作用类型和可验证 postcondition。
 
-Catalog 返回真实标识、简洁描述、参数 schema、只读/写入性质、可验证 postcondition 等信息。
+Catalog 返回真实稳定标识、简洁描述、参数 schema、credential availability 和 capability revision。搜索结果只是“候选集合”，不是模型可以自行消歧的授权。
 
-### 10.2 创建流程
+### 10.2 Conversation Orchestrator / Python Router
 
-示例用户：
+路由器是本地 Python 状态机，不再让 Qwen 先处理所有请求后决定是否调用深度模型。目标是让普通对话和只读查询保持接近现有延迟，只把真正需要深度推理的任务交给 Reasoning Gateway。
 
-> 每天晚上十一点，如果客厅灯还亮着，而且音乐没停，就等音乐停了再关；最晚等到凌晨一点。
+首批路由：
 
-处理流程：
+```text
+LOCAL               已被 HA/MPD 等确定性意图明确命中
+WORKFLOW_READ       查询已有工作流、运行状态、最近完成记录
+FAST                普通聊天、简单问答 → Qwen Realtime
+WORKFLOW_REASONING  创建工作流、复杂修改、能力生成/编程
+COMPLEX_REASONING   非工作流复杂分析
+```
 
-1. Sherpa 得到最终文本。
-2. Local intent 若无法直接完成，交给 Qwen Planner。
-3. Planner 查询相关灯、MPD state 和可用 action。
-4. 生成 Workflow IR。
-5. validator 检查：
-   - trigger 合法。
-   - entity/service/connector 存在。
-   - 参数符合 schema。
-   - subworkflow 无循环依赖。
-   - wait/repeat 有边界。
-   - 需要的 credential 可用。
-6. 生成面向用户的简短摘要。
-7. 通过 Workflow Command API 提交 Registry。
-8. durable commit 成功后才回复“已创建”。
-9. Control Center 立即通过订阅收到真实 workflow revision。
+判断顺序：
 
-不允许 Qwen 先说“创建好了”，后台保存失败后页面却没有任务。
+1. **硬规则优先**：local intent 明确命中直接 LOCAL；创建工作流、生成代码、复杂 workflow revise 直接 WORKFLOW_REASONING；“最近完成哪些工作流/刚刚那个完成了吗”等直接 WORKFLOW_READ。
+2. **会话状态优先于关键词**：存在 active draft/pending selection/pending confirmation 时，“改成十点”“第二个”“删除”等短句按当前 task session 解释。
+3. **多维特征只处理剩余模糊请求**：任务类型、条件数量、等待/超时、动作数量、能力域数量、工具依赖、是否要求深度分析、是否需要生成新 capability 等可以形成可解释 complexity score。
+4. **命令长度不是主要特征**：长句可能只是一个简单设备控制，短句也可能是复杂架构分析。
+5. 第一版不增加额外“路由 LLM”，避免为每次语音再增加一次网络推理延迟。
 
-### 10.3 修改流程
+Router 每次决定都应记录 route、命中特征和耗时到 Turn/Reasoning 详情，便于以后根据真实误路由数据调阈值。
 
-用户说：
+### 10.3 Qwen Realtime 的职责与低延迟只读工作流查询
 
-> 把刚才那个改成十二点开始。
+Qwen Realtime **不参与 Workflow IR 创建/修改**。它保留：
 
-Qwen 必须先从 Registry 查询候选工作流和当前 revision，再提交 update；不能仅凭对话上下文重建一个“差不多”的工作流。
+- 当前人格、语气、用户记忆和用户信息。
+- 普通 FAST 对话。
+- 用户可听到的进度、澄清、确认和最终结果表达。
+- 对 Registry / Run Journal 的权威只读查询能力。
 
-当候选不唯一时再询问用户。
+为避免“所有问题都先绕深度模型”，提供低延迟 read model：
 
-### 10.4 临时任务与保存任务
+```text
+workflow_search
+workflow_get
+workflow_list
+workflow_recent_runs
+workflow_run_get
+workflow_recent_voice_links
+```
 
-- “你兜里还有多少钱”：可以编译为临时 workflow/run，立即执行，不一定保存为长期工作流。
-- “以后每天晚上九点查，低于十块提醒我”：在同一能力基础上保存周期工作流。
-- 临时 run 同样进入 Run Journal，只是 `workflow_id` 可以指向 ephemeral definition snapshot 或专用临时 ID。
+对于 Router 已经能明确识别的 WORKFLOW_READ，请求由 Python **先直接读取权威后端**，把结构化 facts 交给 Qwen 表达，不需要 Deep Reasoner。
+
+例如：
+
+> 你最近完成了哪些工作流？
+
+路径：
+
+```
+STT
+ → Router: WORKFLOW_READ
+ → Run Journal query
+ → structured facts
+ → Qwen Realtime（使用现有人格简短回答）
+```
+
+例如：
+
+> 我刚刚交代你的工作流完成了吗？
+
+不依赖 Qwen 是否还保留上轮上下文。Orchestrator 通过 `source_turn_id / task_session_id / workflow_id / run_id` 的关联记录查最近语音发起的 workflow/run；唯一匹配时直接查询真实 Run Journal，多项匹配时进入用户消歧。
+
+Qwen 自己在 FAST 对话中发现需要工作流事实时，也只能调用上述 read-only 工具。它可以自然表达结果，但不能把 memory 中的旧印象替代 Registry/Journal 的当前值。
+
+#### Qwen 用户记忆与深度模型的协调
+
+人格和长期用户记忆仍留在 Qwen 容器，不复制成第二套“深度模型记忆”。新增一个只读 **User Context Bridge**：
+
+- 由本地 Orchestrator 按任务需要请求与当前 workflow 相关的最小用户约束/偏好快照。
+- 读取已有 Qwen 容器侧记忆/用户信息，不触发一次 Qwen 云端生成，因此不为每个深度任务增加语音模型推理延迟。
+- 深度模型只得到本任务需要的 user-context facts，不得到整套人格 prompt，也不能修改用户记忆。
+- 如果现有 Qwen 容器没有可直接读取的相关事实，深度模型不得猜测“用户习惯”，而应通过 Orchestrator/Qwen 向用户询问。
+
+具体 Context Bridge 能读取哪些现有字段，需要后续合同矩阵结合 Qwen 容器真实实现冻结。
+
+### 10.4 Qwen 作为路由兜底的边界
+
+Python 路由器不可能零误判，因此 Qwen FAST 路径可以保留一个兜底 handoff：
+
+- 普通复杂分析：Qwen 可调用 `delegate_reasoning`，把当前问题升级为 COMPLEX_REASONING。
+- 如果 Qwen 发现用户实际上在要求创建/修改工作流，它只能调用 `handoff_workflow_request` 把原始请求退回 Orchestrator；**不得自己生成 draft、选择 workflow 或执行 mutation**。
+- 兜底只解决误路由，不作为工作流正常创建路径。
+
+这样正常工作流不会经历“Qwen 思考 → 深度模型 → Qwen 再思考”的高延迟链；Qwen 的二级判断只在少数误路由时发生。
+
+### 10.5 Workflow Draft Session：深度模型多轮完善的真实上下文
+
+普通工作流可能需要在一个语音交流里经过 2–3 次完善。该上下文由后端保存，而不是依赖 Qwen 或 Deep Reasoner provider session。
+
+Draft 至少保存：
+
+```text
+draft_id
+task_session_id
+source_turn_id
+status = editing / awaiting_user / validating / committed / discarded
+base_workflow_id + base_revision（修改现有工作流时）
+current_candidate
+pending_selection
+pending_confirmation
+reasoning_trace_ids[]
+created_at / updated_at
+```
+
+调用深度模型时总是传：
+
+```
+当前 draft snapshot
++ latest user text
++ 本轮权威查询结果
++ 需要的 user-context facts
++ mode/tool/skill contract
+```
+
+因此：
+
+- 第一次“每天九点查余额，低于十块提醒我”产生 Draft v1。
+- 用户续聊“改成十点”时，Orchestrator 根据 active `task_session_id` 找到同一 draft，以 `workflow_revise` 模式生成 Draft v2。
+- 用户说“取消”时丢弃 draft；如果尚未 commit，不得误删 Registry 中其他工作流。
+- provider 支持 session/cache 时可以作为性能优化复用，但正确性绝不能依赖 provider session。
+- 一个新的 Qwen 会话仍可以在后端允许的短期 resume 窗口内恢复明确的 active/paused draft；若存在多个候选 draft，必须让用户选择。
+
+精确 TTL 和 resume 规则由合同矩阵冻结。
+
+### 10.6 工作流创建：先反馈、后深度处理、完成再通知
+
+用户提出明确工作流创建请求后：
+
+1. STT final text → Router 命中 WORKFLOW_REASONING。
+2. Orchestrator 创建 `task_session_id + draft_id`，并立即产生全局语音进度反馈，例如：
+   > 收到，目前正在创建余额提醒工作流，完成后我会通知你。
+3. 深度模型按 `workflow_create` 合同查询 capability、生成 draft、必要时构建 capability。
+4. 所有 provider-visible 详细输出、tool calls、tool results、validator 信息进入 Reasoning Trace；**不把这些详细内容送给 Qwen 朗读**。
+5. 如果深度模型返回 `needs_user_input/needs_user_selection`，Orchestrator 生成明确问题，由 Qwen 说出并等待用户；回答继续更新同一个 draft。
+6. draft ready 后经过 validator，再由 `WorkflowCommandService` durable commit。
+7. commit 后重新读取 Registry/runtime，确认真实 revision 和调度状态。
+8. Orchestrator 根据真实结果生成极短 `voice_payload`，例如：
+   > 已帮你设置好查询余额的工作流，你可以试试。
+9. Qwen 只负责把 `voice_payload` 以当前人格/音色表达；详细设计留在 Control Center 的对话/工作流详情。
+
+如果创建失败，语音必须明确失败或缺失条件，不能因为前面已经说“正在创建”而最终静默。
+
+### 10.7 工作流修改：先权威检索，再消歧，再让深度模型改
+
+例如：
+
+> 帮我把余额提醒改为 5 元。
+
+先由 Registry 做真实搜索。搜索结果**不交给任一模型自行选择**。后端 `CandidateResolver` 持有完整候选集合和稳定 ID，只把用于复述的 `candidate_presentations` 给 Qwen；Deep Reasoner 在用户完成选择前拿不到任何“已选目标”。
+
+规则：
+
+- 0 个：Qwen 根据结构化结果说“没有找到对应工作流”，不创建新的替代品。
+- 1 个：把明确的 workflow_id/revision 绑定到 edit draft；如果修改语义仍有缺口，再向用户提问。
+- 多个：Orchestrator 保存 `pending_selection`，Qwen 必须复述后端提供的候选摘要，例如：
+  > 找到 2 个余额提醒：每天晚上 9 点的“千问余额提醒”，以及每周一的“备用余额检查”。你要修改哪一个？
+  在用户选择前，不调用深度模型修改任何一个候选。
+
+用户回答“第一个”时，后端根据 pending candidate list 映射为稳定 `workflow_id@revision`，不是让模型重新猜名称。随后才创建 edit draft，把选中的权威 revision 交给 Deep Reasoner。
+
+对于普通可逆且目标唯一的修改，不强制额外确认；对于存在多候选、语义缺口或 capability policy 要求确认的情况，确认步骤不能省略。
+
+### 10.8 删除工作流：固定的权威确认协议
+
+语音必须可以直接删除工作流，但删除不使用深度模型规划，避免额外延迟和错误选择。
+
+固定流程：
+
+```
+RESOLVE natural-language target
+ → Registry SEARCH
+ → PRESENT authoritative candidate(s)
+ → USER SELECT（多候选时）
+ → READ exact workflow_id@revision
+ → USER CONFIRM delete
+ → REVALIDATE revision
+ → WorkflowCommandService.delete
+ → Registry/runtime READ BACK
+ → Qwen REPORT actual result
+```
+
+即使只找到一个目标，删除也必须二次确认。Qwen 复述至少包含名称、触发摘要和关键动作，例如：
+
+> 找到了“千问余额不足提醒”，每天晚上 9 点检查，低于 10 元时提醒你。要删除它吗？
+
+pending confirmation 绑定：
+
+```text
+operation = delete
+workflow_id
+expected_revision
+candidate_snapshot
+expires_at
+```
+
+用户确认后再次校验 revision。如果 Control Center 在确认期间把 rev4 改成 rev5，则旧确认失效，Qwen 必须复述新的权威内容并重新确认。
+
+删除完成后必须重新读取 Registry 和 runtime registration。只有 read-back 证明目标已 tombstone/not-found 且不能再启动，Qwen 才能说“已经删除了”。
+
+### 10.9 “最近/刚刚”工作流的关联索引
+
+为解决 Qwen 单次新会话没有历史上下文的问题，Orchestrator 维护一个轻量 **Interaction Link Index**，只记录引用关系，不保存另一份工作流事实：
+
+```text
+turn_id
+task_session_id
+draft_id
+workflow_id
+workflow_revision
+run_id(s)
+operation
+created_at
+```
+
+它用于解释“刚刚那个工作流”“我刚交代的任务”等指代。真正状态仍实时读取 Registry/Run Journal。
+
+如果“刚刚”对应多个可能对象，不按时间最近自动猜，转入候选复述和用户选择。
+
+### 10.10 临时任务与保存任务
+
+- “你兜里还有多少钱”：如果现成 connector 已可用，可以作为临时 read/tool run 立即执行，不一定创建长期工作流。
+- “以后每天晚上九点查，低于十块提醒我”：进入 Workflow Draft，完成后保存周期工作流。
+- 临时 run 同样进入真实执行记录；如果它不是正式 workflow，使用 ephemeral definition snapshot / task id 关联，而不是伪造一个永久 Registry 对象。
 
 ## 11. Trigger 模型
 
@@ -475,13 +776,18 @@ subworkflow 调用形成 parent_run_id / child_run_id 关系。
 
 ### 13.2 append-only 事实日志
 
-建议目录：
+建议逻辑目录（具体 Store 文件名由实现冻结）：
 
 ```
 /config/tivoo/control-center/workflows/
-  registry storage     # HA Store 管理
+  registry storage          # HA Store 管理
+  drafts storage            # 短生命周期草稿/待确认
   runs-YYYY-MM-DD.jsonl
+  reasoning-YYYY-MM-DD.jsonl
+  voice-events-YYYY-MM-DD.jsonl
 ```
+
+这些是同一 HA 集成内的轻量逻辑数据域，不代表新增数据库或常驻服务。
 
 Run Journal 不是一轮结束才写一个“想象总结”，而是在低频生命周期点追加真实事件：
 
@@ -531,45 +837,91 @@ announcement_status
 
 具体条数/大小上限由合同矩阵结合 NAS 实际负载冻结。
 
-## 14. 主动音频：复用当前 Qwen 声音
+### 13.5 Reasoning Trace：保留深度模型真正做过什么
 
-当前项目已经有 `QwenRealtimeBridge.async_run_text()`，可以从文本输入直接走现有 Qwen Audio Agent → 24 kHz PCM → HA SRC → S3 output owner 的真实播放链。
+Run Journal 只记录“工作流实际运行”的事实，不能拿它塞规划过程；因此新增独立的 Reasoning Trace Store。每一次深度模型调用至少保存：
 
-因此主动播报不需要：
-
-- 伪造 MIC PCM。
-- 真的“喊一遍用户命令”。
-- 用本地 TTS 再喂给 Qwen。
-
-新增的是一个 **system announcement mode**：
-
-```
-Workflow result
-   ↓
-Announcement request
-   ↓
-Qwen text input (独立 system/announce owner)
-   ↓
-现有 Qwen voice / persona
-   ↓
-现有 PCM playback
+```text
+trace_id
+request_id / turn_id / task_session_id / draft_id
+workflow_id / base_revision / committed_revision（若有）
+mode
+provider / model
+skill_refs
+tool calls + tool results
+provider-visible detailed output
+structured final output
+validator result
+started_at / finished_at / duration_ms
+status / error
 ```
 
-### 14.1 announcement 与正常对话隔离
+Reasoning Trace 必须保留深度模型 API 实际返回的详细内容和工具往返结果，经过 secret redaction 后可在 Control Center 的“对话详情 → 深度处理”或“工作流详情 → 变更记录”展开。不能为了语音简短而丢掉这些信息。
 
-- 默认不携带上一轮用户会话历史。
+同一个 draft 的多轮完善通过 `reasoning_trace_ids[]` 串联；正式 commit 的 workflow revision 记录产生它的 trace_id。这样以后可以回答“这版工作流为什么这么设计”，同时又不会把规划内容冒充实际运行事实。
+
+## 14. 全局语音反馈与主动音频：复用当前 Qwen 声音
+
+当前项目已经有 `QwenRealtimeBridge.async_run_text()`，可以从文本输入直接走现有 Qwen Audio Agent → 24 kHz PCM → HA SRC → S3 output owner 的真实播放链。主动播报不伪造 MIC PCM，也不需要让 Qwen 再次执行用户命令。
+
+工作流相关语音反馈分三类：
+
+1. **即时受理反馈**：用户刚发起创建/复杂修改后马上说“收到，目前正在创建……，完成后我会通知你。”
+2. **交互反馈**：候选消歧、缺失参数、删除确认等需要用户回答的问题。
+3. **主动完成/失败通知**：后台 deep reasoning、commit 或 workflow run 到达终态后，即使原 Qwen 会话已经结束也要主动播报结果。
+
+所有这三类最终都通过统一 `AnnouncementService`/Qwen voice path 输出，不能各模块自己直接向 S3 写 PCM。
+
+### 14.1 Qwen 只接收最小语音载荷
+
+深度模型详细输出、tool trace、Workflow IR、validator 细节不送给 Qwen。Orchestrator 只给它一个由权威结果生成的短 `voice_payload`，例如：
+
+```text
+已帮你设置好查询余额的工作流，你可以试试。
+```
+
+Qwen 的职责是使用现有人格和音色自然表达这句结果，不重新分析工作流。对于精确数值/名称，payload 中的事实不得被 Qwen 自行改写。
+
+### 14.2 announcement 与正常对话隔离
+
+- system announcement 默认不依赖上一轮用户会话历史。
 - 默认禁止 MCP/tool call，避免“播报关灯成功”时模型再次执行关灯。
-- 只允许表达提供给它的结构化事实。
-- 默认播报结束后不进入 follow-up。
-- 与正常语音输出共用现有 output owner；普通低优先级通知默认排队，不抢占用户正在进行的对话。
-- announcement run/result 同样写入工作流运行记录。
+- 只允许表达提供给它的 `voice_payload`/结构化 speech facts。
+- 默认播报结束后不进入 follow-up；只有明确的“请选择/确认吗？”类交互反馈才打开续聊。
+- 与正常语音输出共用现有 output owner；低优先级通知排队，不抢占正在进行的用户对话。
+- 创建工作流时 deep reasoning 可以与“正在创建”语音生成并行开始；如果结果很快返回，最终通知也必须排在受理反馈之后，不能乱序。
 
-### 14.2 两种播报模式
+### 14.3 Voice Event Journal：任何主动语音必须有记录
 
-1. `natural`：给 Qwen 结构化事实，让它保持当前人格自然表达。
-2. `verbatim`：要求尽量逐字播报；若未来发现 Omni 对精确数字/文本改写不可接受，可单独接 Qwen TTS 模型，不改变工作流上层接口。
+任何 system/proactive speech 在真正送入音频链前先分配 `voice_event_id`，并追加事实记录。至少保存：
 
-第一版优先复用现有 Omni text-input 路径，因为项目已验证该链路可以直接产出 Qwen 语音。
+```text
+voice_event_id
+event_type = progress / clarification / confirmation / completion / failure / workflow_run_notification
+source_turn_id / task_session_id / draft_id
+workflow_id / revision / run_id（有则记录）
+requested_text / speech_facts
+provider / voice mode
+requested_at / playback_started_at / playback_finished_at
+playback_id
+status = queued / playing / completed / failed / cancelled
+error
+```
+
+记录规则：
+
+- “正在创建……”这类即时受理反馈也必须记录，不能因为它不是 workflow run 就丢失。
+- workflow run 触发的主动播报同时在 Run Journal 中保存 `announcement_status/voice_event_id`，而 Voice Event Journal 保存完整音频生命周期，两边用 ID 关联而不是复制事实。
+- 创建/修改过程产生的主动语音则关联 Reasoning Trace / draft / turn，在 Control Center 对话详情中可见。
+- 如果请求了主动语音但播放失败，必须有 `failed` 记录；不能只有成功播报才记。
+- 浏览器或 Qwen 文本回复不能反推“应该播过”；只有 Voice Event Journal 的播放事实可以证明实际播报状态。
+
+### 14.4 两种播报模式
+
+1. `natural`：给 Qwen 极短、已核实的 speech facts，让它保持当前人格自然表达。
+2. `verbatim`：要求尽量逐字播报；对于 workflow 名称、金额、时间、确认候选等优先使用此模式或等价的严格文本约束。
+
+若未来 Omni 对精确文字改写不可接受，可以在 AnnouncementService 后替换成 Qwen TTS，而不改变 Router、Registry、Run Journal 或 Voice Event Journal 合同。
 
 ## 15. Control Center 信息架构
 
@@ -688,7 +1040,7 @@ Control Center 必须能完成权威管理，但不要求用户手改 YAML。
 
 支持两条路径：
 
-1. **自然语言修改**：例如“改成每天十点，而且低于二十块提醒”。Qwen 基于 Registry 当前 revision 生成 patch，普通可逆任务可直接提交并展示已提交的变更摘要；是否需要额外确认由 capability policy 决定，不给所有修改强加二次确认。
+1. **自然语言修改**：例如“改成每天十点，而且低于二十块提醒”。Control Center 先绑定当前 Registry revision，再调用 Deep Reasoner 的 `workflow_revise` 生成 patch；Qwen 不参与 IR 修改。普通可逆且目标唯一的修改可直接提交并展示已提交摘要；需要消歧/确认时必须停在用户确认点。
 2. **直接字段修改**：名称、启停、常见时间 trigger、输出策略等高频字段直接编辑。
 
 高级结构化定义可以提供只读检查视图；首版不需要做一个完整可视化 DAG 编辑器。
@@ -722,6 +1074,16 @@ Control Center 必须能完成权威管理，但不要求用户手改 YAML。
 - 详情信息分区使用紧凑标题和折叠，不使用“每个字段一张卡”。
 - 底部导航保持固定，工作流页内部不再增加第二层占屏导航栏。
 
+### 15.7 深度处理与主动语音审计
+
+工作流详情与对话详情增加紧凑可折叠区域，不占主列表空间：
+
+- **深度处理**：显示 model/provider、mode、skill_refs、耗时、trace 状态；展开后读取 Reasoning Trace 的详细输出、工具调用、验证结果和结构化 candidate/patch。
+- **变更记录**：按 workflow revision 显示来源（voice/control center）、base revision、trace_id、commit 时间和 validator 结果。
+- **主动语音**：显示 progress/confirmation/completion/failure 等 Voice Event，包含实际文本、播放状态、时间和关联 workflow/run。
+
+主列表仍只显示最关键三行，详细审计只在用户主动展开时加载，避免手机页面信息过载。
+
 ## 16. Control Center / Voice 共用 Command API
 
 当前 Control Center WebSocket 是只读接口；新功能需要增加工作流专用读写命令，而不是把现有对话接口改成通用 CRUD。
@@ -731,6 +1093,7 @@ Control Center 必须能完成权威管理，但不要求用户手改 YAML。
 ```text
 tivoo/control_center/workflows
 tivoo/control_center/workflow
+tivoo/control_center/workflow_search
 tivoo/control_center/workflow_create
 tivoo/control_center/workflow_update
 tivoo/control_center/workflow_delete
@@ -738,21 +1101,27 @@ tivoo/control_center/workflow_enable
 tivoo/control_center/workflow_run
 tivoo/control_center/workflow_runs
 tivoo/control_center/workflow_run_detail
-tivoo/control_center/workflow_compile
+tivoo/control_center/workflow_draft
+tivoo/control_center/workflow_drafts
+tivoo/control_center/reasoning_trace
+tivoo/control_center/voice_events
 tivoo/control_center/subscribe
 ```
 
-Qwen/MCP 不必直接调用 WebSocket，但应走同一个后端 `WorkflowCommandService`，与 WebSocket handler 共用业务入口。Control Center 的 mutation WebSocket 必须沿用 HA 身份认证，并要求具备管理该集成所需的写权限；只读列表/运行记录可以继续按现有面板权限模型提供。具体 admin/permission check 由合同矩阵按当前 HA API 冻结。
+Control Center 的 mutation WebSocket 必须沿用 HA 身份认证，并要求具备管理该集成所需的写权限；只读列表/运行记录可以继续按现有面板权限模型提供。具体 admin/permission check 由合同矩阵按当前 HA API 冻结。
 
-因此：
+后端分成两个入口但共用同一事实层：
 
 ```
-Control Center ─┐
-Voice/Qwen ─────┼─> WorkflowCommandService ─> Registry
-HA internal ────┘
+Qwen / Router read-only ────────> WorkflowReadService ──> Registry / Run Journal
+
+Control Center mutation ─┐
+Voice Orchestrator ──────┼─────> WorkflowCommandService ──> Registry
+Deep Reasoner candidate ─┘           ↑
+                                  validator
 ```
 
-不允许为 Qwen 再实现一套“几乎一样”的 mutation 逻辑。
+Qwen 只拥有 `WorkflowReadService` 和 confirmation/handoff 能力，不拥有 create/update/delete mutation。Deep Reasoner 只返回 candidate/patch，也不直接调用 mutation。真正写入只发生在 `WorkflowCommandService`，从而保证 Control Center 与语音入口永远操作同一个权威 Registry。
 
 ### 16.1 WebSocket mutation 返回
 
@@ -773,8 +1142,11 @@ HA internal ────┘
 - `workflow_created/updated/deleted`
 - `workflow_runtime_changed`
 - `run_started/updated/finished`
+- `draft_created/updated/committed/discarded`
+- `reasoning_trace_started/finished`
+- `voice_event_queued/playing/completed/failed`
 
-事件只用于 UI 实时刷新；断线重连后仍必须重新 query Registry/Run Journal，不能依赖事件流补齐事实。
+事件只用于 UI 实时刷新；断线重连后仍必须重新 query Registry/Run Journal/Draft/Trace/VoiceEvent 权威存储，不能依赖事件流补齐事实。
 
 ## 17. 数据真实可靠的具体约束
 
@@ -819,13 +1191,21 @@ HA internal ────┘
 
 每次 revision 保存 mutation metadata：
 
-- origin：control_center / voice / qwen / internal。
+- origin：control_center / voice / deep_reasoner / internal。
 - request_id。
 - timestamp。
 - previous_revision。
 - 可选 source turn_id。
 
 不保存敏感 prompt 内的 secret。
+
+### 17.6 语音查询得到的工作流事实
+
+“有哪些工作流”“最近完成了什么”“刚刚那个完成了吗”这类问题必须从 `WorkflowReadService` 的 Registry/Run Journal 读模型得到答案。Qwen 可以负责自然语言表达，但不得自己补全缺失状态、根据 memory 猜 workflow_id，或把搜索排序第一项当成用户目标。
+
+### 17.7 检索候选与用户确认
+
+Registry/search 返回 0/1/N 个候选是后端事实。N>1 时必须生成 `pending_selection` 并让用户选择；删除即使 N=1 也必须生成 `pending_confirmation`。用户确认后 mutation 前再次读取 revision，mutation 后再次 read-back。模型只负责复述后端生成的候选摘要和确认问题，不拥有最终消歧权。
 
 ## 18. 凭证与外部能力
 
@@ -839,11 +1219,11 @@ aliyun_billing
   credential: ready
 ```
 
-Qwen 看到“ready”，但看不到 secret 值。
+Reasoning Tool Broker/深度模型只看到“ready”和逻辑 `credential_ref`，看不到 secret 值；Qwen 的只读工作流查询也不暴露 secret。
 
 若需要新增一个从未授权的外部账号：
 
-- Planner 可以生成工作流框架。
+- Deep Reasoner 可以生成工作流 draft/capability 框架。
 - Registry 将其保存为 degraded/blocked，或在创建前要求完成 connector setup。
 - Control Center 明确显示“缺少 aliyun_billing 凭证”。
 - 用户完成一次授权后，validator/reconcile 可以使相关工作流恢复 ready。
@@ -867,6 +1247,12 @@ manual/ephemeral run
 
 ### 19.2 “以后每天九点查，低于十块告诉我”
 
+Router 直接进入 WORKFLOW_REASONING，先通过 Qwen voice 给出受理反馈：
+
+> 收到，目前正在创建余额提醒工作流，完成后我会通知你。
+
+Deep Reasoner 产生并验证类似：
+
 ```text
 trigger: daily 21:00
 steps:
@@ -876,7 +1262,11 @@ steps:
 output_policy: only_when_condition_matches
 ```
 
-创建后在 Control Center 中作为普通工作流出现，可删、改、停、立即运行。
+完整 Reasoning Trace 保存到对话/工作流详情；Registry commit + runtime read-back 成功后只给 Qwen 极短 payload：
+
+> 已帮你设置好查询余额的工作流，你可以试试。
+
+创建后在 Control Center 中作为普通工作流出现，可删、改、停、立即运行；两次语音反馈都在 Voice Event Journal 有记录。
 
 ### 19.3 多实体协调
 
@@ -894,6 +1284,46 @@ IR 应能表达：
 - 失败时按 policy 主动播报。
 
 不要求用户手工创建 HA Script。
+
+### 19.4 多候选修改不能让模型猜
+
+用户：
+
+> 把余额提醒改成 5 元。
+
+Registry 返回两个候选时，后端先保存 pending selection，Qwen 只复述：
+
+> 找到两个余额提醒：每天晚上 9 点的“千问余额提醒”，以及每周一的“备用余额检查”。你要修改哪一个？
+
+用户选择后，后端把该选择映射到稳定 `workflow_id@revision`，Deep Reasoner 才进入 `workflow_revise`。任何模型都不能因为第一个候选相关度更高就自行修改它。
+
+### 19.5 语音删除
+
+用户：
+
+> 删除每天晚上查余额的工作流。
+
+找到唯一对象也先复述权威内容并确认：
+
+> 找到了“千问余额不足提醒”，每天晚上 9 点检查，低于 10 元时提醒你。要删除它吗？
+
+用户确认后 revision revalidate → delete → Registry/runtime read-back，最后才播报：
+
+> 已经删除了。
+
+如果确认期间 revision 变化，旧确认失效并重新复述确认。
+
+### 19.6 查询最近执行情况不经过深度模型
+
+用户：
+
+> 我刚刚交代你的工作流完成了吗？
+
+Orchestrator 通过 Interaction Link Index 找到对应 workflow/run，再从 Run Journal 读取真实终态。唯一匹配时直接把结构化事实给 Qwen；Qwen 使用现有人格回答，例如：
+
+> 完成了，刚才的余额提醒工作流已经创建并开始生效。
+
+如果实际只是 `accepted_unverified`、失败或仍在运行，必须按真实状态表达，不能统一说“完成了”。如果 Link Index 对应多个候选，先让用户选择。
 
 ## 20. 重启与恢复
 
@@ -915,6 +1345,14 @@ Registry 读取失败时：
 
 Run Journal 单个坏行应像当前 conversation JSONL 一样局部容错，不能毒死整个历史。
 
+Draft/Trace/Voice 状态恢复规则：
+
+- 未 commit 的 active draft 在重启后变为 `paused`，绝不自动提交；用户明确继续时再恢复。
+- pending selection/confirmation 默认失效，恢复后必须重新查询权威对象并重新确认，避免拿旧 revision 做 mutation。
+- 已落盘 Reasoning Trace 保留；正在进行但没有 terminal 的 trace 标记 `interrupted`。
+- queued/playing 但 HA 重启时没有完成事实的 Voice Event 标记 `interrupted/failed`，不能伪装成已播报。
+- Interaction Link Index 若采用派生索引，必须能从 mutation metadata、draft 和 run links 重建；不能成为第二份工作流状态权威。
+
 ## 21. 性能与 S3 边界
 
 ### 21.1 S3
@@ -931,7 +1369,7 @@ Run Journal 单个坏行应像当前 conversation JSONL 一样局部容错，不
 - trigger 使用事件/定时回调，不做秒级轮询。
 - Registry 是小型内存 snapshot + 低频 durable save。
 - Run Journal 只在 workflow 生命周期/step 终态写低频记录。
-- Capability discovery 做按需查询和短 TTL/cache，不把整个 HA schema 每轮塞给 Qwen。
+- Capability discovery 做按需查询和短 TTL/cache，不把整个 HA schema 每轮塞给 Deep Reasoner；WORKFLOW_READ 只读取必要 Registry/Journal 字段。
 - 不在 audio delta、PCM、STT chunk 热路径写工作流日志。
 - Control Center 工作流列表通过订阅更新，重连时做全量小 snapshot 校准。
 
@@ -941,8 +1379,9 @@ Run Journal 单个坏行应像当前 conversation JSONL 一样局部容错，不
 
 - Registry/runner 初始化失败：工作流功能 unavailable，普通 Tivoo 语音继续。
 - Run Journal 写失败：当前 run 可以继续，但 Control Center 显示 audit degraded，并写技术日志；不能假装历史完整。
-- Qwen Planner 不可用：已有工作流继续本地运行；只影响自然语言创建/修改与 Qwen announcement。
-- Qwen announcement 失败：run 的业务动作结果不因此改写为“设备动作失败”；announcement_status 单独记录。
+- Deep Reasoning provider 不可用：已有工作流继续本地运行；WORKFLOW_READ 和普通 Qwen FAST 对话继续，工作流创建/复杂修改进入明确失败/稍后重试状态。
+- Qwen voice/announcement 不可用：workflow create/commit/run 的业务结果不因此改写为失败；Voice Event Journal 记录 `failed`，Control Center 仍显示真实结果。
+- User Context Bridge 不可用：不阻塞不依赖用户记忆的工作流；需要记忆事实时向用户询问，不让深度模型猜测。
 - connector 不可用：对应 step/workflow 明确失败或 degraded。
 - Control Center 断开：后台工作流继续；重新连接后从权威后端重建 UI。
 
@@ -974,6 +1413,8 @@ Workflow schema 必须有 `schema_version`，每个工作流有 `revision`。
 
 这些边界直接决定“Control Center 删改是否真的权威”，不能省略。
 
+Draft Store、Reasoning Trace Store、Voice Event Journal、Interaction Link Index 都是逻辑边界，可以复用现有 HA Store/JSONL 与内存索引；不要因为它们名字不同就各部署一个数据库或服务。
+
 不需要：
 
 - Kafka。
@@ -1002,13 +1443,28 @@ control_center/
   workflows/
     models.py
     registry.py
+    read_service.py
     commands.py
+    drafts.py
     validator.py
     scheduler.py
     runner.py
     journal.py
+    reasoning_trace.py
     capabilities.py
     announcements.py
+    voice_events.py
+
+conversation/
+  orchestrator.py
+  router.py
+  interaction_links.py
+  context_bridge.py
+
+reasoning/
+  gateway.py
+  tool_broker.py
+  skill_loader.py
 ```
 
 具体文件拆分可在实施计划中根据代码量调整，不把本文目录视为强制合同。
@@ -1025,63 +1481,81 @@ control_center/
 - delete/disable/edit 对 active run 的精确语义。
 - stale callback guard。
 - scheduler registration 与 next_run 的真实来源。
-- Run Journal event/schema/恢复规则。
-- verified vs accepted_unverified 的判定边界。
-- Capability Catalog 与 connector schema。
-- secret_ref 数据边界。
-- Qwen planner 的 create/update 查询流程。
-- system announcement owner、排队、取消与 tool-disable 合同。
-- Control Center WebSocket read/write schema。
-- 手机工作流列表、详情、运行记录的数据字段。
-- HA 重启恢复顺序。
-- schema migration。
-- 性能门禁。
+- Run Journal event/schema/恢复规则，以及 verified vs accepted_unverified 判定边界。
+- Conversation Router 的 LOCAL / WORKFLOW_READ / FAST / WORKFLOW_REASONING / COMPLEX_REASONING 路由合同、硬规则与 complexity score 字段。
+- Qwen `WorkflowReadService` read-only 工具 schema，以及 `handoff_workflow_request/delegate_reasoning` 的权限边界。
+- Workflow Draft Session schema、active task 绑定、TTL/resume、pending selection/confirmation 状态机。
+- Interaction Link Index 的持久化/重建和“刚刚/最近”解析边界。
+- Deep Reasoning Gateway provider 抽象、mode、ReasoningRequest、Tool Broker allowlist 和结构化输出 schema。
+- `skill_refs` 发现/加载、编程模式必须遵循的 skill 合同及验证结果记录。
+- Reasoning Trace schema、secret redaction、保留期限和 Control Center 展示字段。
+- Capability Catalog、connector/code asset schema 与 secret_ref 数据边界。
+- User Context Bridge 能读取的 Qwen 容器用户信息范围、只读约束和失败降级。
+- 候选搜索 0/1/N 结果、用户选择、删除二次确认、revision revalidate、read-back 的精确协议。
+- AnnouncementService owner、排队、顺序、follow-up、tool-disable 合同。
+- Voice Event Journal schema，以及 progress/confirmation/completion/failure 的播放事实定义。
+- Control Center WebSocket read/write/trace/voice-event schema。
+- 手机工作流列表、详情、运行记录、深度处理与主动语音审计的数据字段。
+- HA 重启对 Registry/Run/Draft/Trace/VoiceEvent/pending confirmation 的恢复顺序。
+- schema migration 与性能门禁。
 
 ## 27. 设计验收标准
 
 只有满足以下条件，才算本设计被正确实现：
 
 1. Control Center 删除一个工作流后，没有任何旧 trigger 能再次启动它。
-2. Control Center 修改后立即显示 committed revision；语音/Qwen 后续查询得到同一个 revision。
-3. Voice/Qwen 创建的工作流无需额外同步即可出现在 Control Center。
-4. 工作流列表来自 Registry，而不是从 HA/日志猜测。
-5. 运行记录来自真实 runner events；未验证动作不会显示成 verified success。
-6. 修改工作流不会篡改旧 run 的 revision/步骤历史。
-7. HA 重启后工作流定义恢复，未完成 run 被正确标为 interrupted，调度按当前 Registry 重建。
-8. 没有凭证时不会伪造外部查询结果；已有凭证无需每次自然语言任务重新输入。
-9. 复杂多实体工作流无需用户先手写 HA Script。
-10. Qwen 主动播报复用现有 text-input/PCM 链路，不伪造用户 MIC 输入，且不会二次执行工具。
-11. S3 不增加工作流常驻计算负担。
-12. 手机 360–430 px 下能在一屏看到多条工作流的名称、状态、触发、下次运行和最近结果，而不是被大卡片空白占满。
+2. Control Center 修改后立即显示 committed revision；语音查询随后读取到同一个 Registry revision。
+3. 语音创建/复杂修改由 Deep Reasoner 生成 draft/patch，Qwen 不生成 Workflow IR，也没有 Registry mutation 权限。
+4. 语音创建的正式工作流无需额外同步即可出现在 Control Center。
+5. “有哪些工作流/最近完成了什么/刚刚那个完成了吗”走 WORKFLOW_READ 快路径，不经过深度模型，答案来自 Registry/Run Journal。
+6. 工作流列表来自 Registry，而不是从 HA/日志/Qwen memory 猜测。
+7. 多候选检索时任一模型都不能自行选目标；用户必须先听到候选摘要并选择。
+8. 删除即使唯一候选也必须二次确认；确认后 revision revalidate，删除后 Registry/runtime read-back 才能播报成功。
+9. Workflow Draft Session 能跨 Qwen 新会话/Deep Reasoner provider session 维持同一个普通工作流的多轮完善。
+10. 深度模型每次调用遵守 mode/tool/skill/structured-output 合同；编程任务记录实际 skill_refs 和验证结果。
+11. 深度模型 API 的 provider-visible 详细输出、工具调用、工具结果和 validator 信息完整进入 Reasoning Trace，不因语音简短而丢失。
+12. 运行记录来自真实 runner events；未验证动作不会显示成 verified success。
+13. 修改工作流不会篡改旧 run 的 revision/步骤历史。
+14. 创建/复杂修改先立即语音反馈“正在处理”，完成/失败后再主动通知；详细推理不交给 Qwen，只给极短 voice_payload。
+15. 所有主动/system 语音都有 Voice Event Journal 记录，包含 queued/playing/completed/failed 等真实播放状态。
+16. HA 重启后工作流定义恢复，未完成 run/trace/voice event 正确标记 interrupted，未 commit draft 不自动提交，旧 pending confirmation 失效。
+17. 没有凭证时不会伪造外部查询结果；已有凭证无需每次自然语言任务重新输入。
+18. 复杂多实体工作流无需用户先手写 HA Script；确需代码时由受 skill 约束的 capability_build 生成并验证。
+19. Qwen 主动播报复用现有 text-input/PCM 链路，不伪造用户 MIC 输入，且不会二次执行工具。
+20. S3 不增加工作流常驻计算负担，普通 FAST/WORKFLOW_READ 不额外调用深度模型。
+21. 手机 360–430 px 下能在一屏看到多条工作流的名称、状态、触发、下次运行和最近结果，并可在详情展开 Reasoning Trace 与 Voice Event。
 
 ## 28. 后续开发顺序建议
 
 设计批准后再进入合同矩阵和实施计划。建议依赖顺序：
 
-1. Registry + model + revision/mutation。
-2. Run Journal + runner 基础。
-3. manual/once/daily trigger + scheduler。
-4. Control Center 权威工作流列表/详情/CRUD/run history。
-5. Capability discovery + Qwen create/update。
-6. HA 复杂 IR（condition/wait/repeat/parallel/subworkflow）。
-7. Qwen system announcement。
-8. connectors/credential refs。
-9. code_task runner。
-10. 更复杂 trigger 与 UI 增强。
+1. Registry + WorkflowReadService + revision/mutation。
+2. Run Journal + runner 基础 + Interaction Link Index。
+3. Conversation Orchestrator/Router + WORKFLOW_READ 快路径。
+4. Workflow Draft Session + pending selection/confirmation 状态机。
+5. Deep Reasoning Gateway + provider abstraction + Tool Broker + structured output + Reasoning Trace。
+6. Control Center 权威工作流列表/详情/CRUD/run history/trace 展示。
+7. Capability discovery + HA 复杂 IR（condition/wait/repeat/parallel/subworkflow）。
+8. AnnouncementService + Qwen minimal voice_payload + Voice Event Journal + 全局进度/完成反馈。
+9. User Context Bridge + connectors/credential refs。
+10. skill loader + capability_build/code_task runner。
+11. 更复杂 trigger 与 UI 增强。
 
 这里的顺序不是实施分批合同，后续仍需根据真实代码依赖重新拆分。
 
 ## 29. 设计结论
 
-Tivoo 的“自动化”不应实现成一个只能保存定时开关灯的任务表，也不应让 Qwen 在 HA 里到处生成不可追踪的 YAML。
+Tivoo 的“自动化”不应实现成一个只能保存定时开关灯的任务表，也不应让任何聊天模型在 HA 中直接生成不可追踪的 YAML/脚本并成为事实源。
 
 正确边界是：
 
-- **Registry 管定义。**
-- **Control Center 管人工权威操作。**
-- **Planner 把自然语言变成可验证工作流。**
-- **Runner 执行固定 revision。**
-- **Run Journal 管真实运行事实。**
-- **Qwen 主动播报只负责表达真实结果。**
+- **Python Orchestrator 管请求路由与当前任务状态。**
+- **Qwen 管人格、用户记忆、快速对话、权威只读工作流问答和语音表达；不创建 Workflow IR。**
+- **Deep Reasoner 按 mode/tool/skill/structured-output 合同生成 draft/patch/capability，并留下完整 Reasoning Trace。**
+- **Workflow Draft Session 管普通工作流的多轮完善，不依赖任一模型 session。**
+- **Registry 管工作流定义，Control Center 管人工权威操作。**
+- **任何歧义候选由用户消歧，删除固定二次确认；模型没有自动选择权。**
+- **Runner 执行固定 revision，Run Journal 管真实运行事实。**
+- **AnnouncementService 只把极短权威结果交给 Qwen 播报，所有主动语音进入 Voice Event Journal。**
 
-这样既能从“七点关灯”扩展到余额查询、多实体协调、条件/等待/循环和未来的生成代码任务，又能确保用户在手机 Control Center 看到并操作的，正是后台真正会执行的工作流系统。
+这样既能让普通查询保持低延迟，又能把需要编程/深度推理的工作流交给更强模型；同时模型上下文丢失、模型更换、语音会话结束都不会破坏 Registry、Draft、Reasoning Trace、Run Journal 和 Control Center 的真实权威链路。
