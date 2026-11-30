@@ -21,6 +21,11 @@ from custom_components.mpd_server.llm import (
     SearchMusicTool,
 )
 from custom_components.mpd_server.media_player import MPDServerMediaPlayer
+from custom_components.mpd_server.receiver import (
+    DENON_ENTITY_ID,
+    DENON_MUSIC_SOUND_MODE,
+    DENON_MUSIC_SOURCE,
+)
 from custom_components.tivoo.assist_satellite import AudioSessionCoordinator
 from homeassistant.components import conversation, media_player
 from homeassistant.core import Context
@@ -471,6 +476,7 @@ async def test_seek_conflict_does_not_apply_old_seek_to_new_occurrence(
         entity = MPDServerMediaPlayer(
             runtime["coordinator"],
             runtime["client"],
+            runtime["receiver_guard"],
             entry_id=entry.entry_id,
             name="Acceptance Player",
         )
@@ -651,6 +657,14 @@ async def test_tivoo_exact_next_uses_standard_media_player_and_returns_local_ack
     async with _loaded_runtime(hass) as (wire, _server, _entry, _runtime):
         entity_id = _entity_id(hass)
         await _eventually(lambda: hass.states.get(entity_id) is not None)
+        hass.states.async_set(
+            DENON_ENTITY_ID,
+            "on",
+            {
+                "source": DENON_MUSIC_SOURCE,
+                "sound_mode": DENON_MUSIC_SOUND_MODE,
+            },
+        )
         pipeline = Mock(side_effect=AssertionError("Qwen/local pipeline must not run"))
         monkeypatch.setattr(
             "custom_components.tivoo.assist_satellite.async_get_pipeline",
