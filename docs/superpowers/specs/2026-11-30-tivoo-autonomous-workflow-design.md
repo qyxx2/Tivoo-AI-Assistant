@@ -450,6 +450,269 @@ Reasoning Gateway 必须保存 provider **实际返回且可见**的内容：文
 
 这些内容进入 Reasoning Trace Store，并关联 `turn_id / draft_id / workflow_id / revision`，在 Control Center 对话详情或工作流变更详情中可展开查看。它们不是 Run Journal 的运行事实，也不会整段送给 Qwen 语音模型。
 
+### 9.5 Builder / Runtime 环境与能力资格验证门
+
+本设计现在只规定目标边界和候选能力，**不把任何具体工具、skill、HA service、connector、代码运行方式或容器能力直接视为“已经可用”**。在真正允许 Deep Reasoner 创建工作流之前，必须有一个独立的资格验证阶段，针对真实 NAS、真实 HA 版本、真实 Builder Container、实际模型 provider 以及当前安装的 skill/tool 环境做探测和最小实测。
+
+这个阶段不是每次创建工作流都重复执行，而是环境初始化、版本升级、工具/skill/capability 变更后重新运行并更新资格结果。具体实施步骤留给后续设计落地阶段；本文只冻结其产物和使用规则。
+
+资格验证必须形成至少两份独立、版本化的权威清单：
+
+#### A. Builder Capability Manifest
+
+描述“Deep Reasoner 在创建/修改工作流时，实际能够使用什么”。
+
+至少覆盖：
+
+- Builder Container 的实际镜像/版本与工作目录能力。
+- 可用 shell、Python、git、依赖管理、测试工具、网络访问等构建能力。
+- Reasoning provider 实际支持的 tool calling / structured output / context 能力。
+- 实际安装、能够成功读取并执行约束的 skill。
+- Workflow/Capability/文档查询类 Builder Tools。
+- 每项能力的 schema、版本、验证时间、验证证据、状态。
+
+状态至少区分：
+
+```text
+verified        已在真实 Builder 环境完成最小实测，可提供给 Deep Reasoner
+unverified      已发现但尚未实测，不得默认发给模型使用
+unavailable     当前环境不可用
+degraded        可用但存在已知限制
+```
+
+Deep Reasoner 的 Tool Broker 和 Skill Resolver **只允许从该 Manifest 中选择 verified/degraded 且符合当前 mode 的项目**。文档中的 Python、git、pytest、Superpowers 等名称在资格验证完成前只是候选，不是运行事实。
+
+#### B. Runtime Capability Manifest
+
+描述“最终保存的 Workflow IR 在真实 Runner 中，实际能够调用什么”。
+
+它与 Builder Capability Manifest 完全分开，至少覆盖：
+
+- 真实 HA entity/state/service 及其 schema。
+- MPD/Tivoo 等现有集成真正暴露的服务与实体。
+- 已配置 connector 的真实 operation、输入/输出和 credential availability。
+- 已发布 code asset 的 runtime executor 与依赖。
+- announce、subworkflow、template、condition、wait、repeat、parallel 等运行语义是否实际支持。
+- 每项能力的副作用类别、真实最小测试结果、postcondition/verification 方法。
+- 当前 revision、验证时间、证据和状态。
+
+只有 Runtime Capability Manifest 中 verified/degraded 且满足当前 workflow policy 的 capability，才能进入 Capability Catalog 并被写入正式 Workflow IR。
+
+#### C. Skill Qualification 作为 Builder Manifest 的独立分区
+
+Skill 不能因为“名字存在”就视为可用。资格验证至少要确认：
+
+- 当前环境真实安装了该 skill。
+- Skill 内容可以被 Skill Loader 正确读取。
+- Deep Reasoner 能按 skill 约束完成一次最小模拟任务。
+- skill 与当前工具模型、用户确认协议、结构化输出合同不冲突。
+- 版本/URI 可以记录并在 Reasoning Trace 中追溯。
+
+Superpowers 是本设计的**首选基础 skill 体系**，但具体哪些 Superpowers skill 在当前 Builder 环境实际可用，仍以 Skill Qualification 结果为准；其它 domain skill 同样先验证再加入可选集合。
+
+#### D. 资格结果的权威性
+
+- Builder Capability Manifest 是 Deep Reasoner 构建阶段的可用能力权威。
+- Runtime Capability Manifest 是 Workflow Runner 执行阶段的可用能力权威。
+- Capability Catalog 只能从 Runtime Capability Manifest 派生，不能反过来靠模型猜测。
+- Reasoning Tool Broker / Skill Resolver 只能从 Builder Capability Manifest 派生 allowlist。
+- 环境升级、HA 升级、skill/tool 更新后，受影响条目必须重新验证；旧验证不能自动沿用。
+- 如果资格结果与设计候选不一致，以真实资格结果为准，设计实现应收缩到已验证能力，而不是为了符合文档伪造工具。
+
+这样后续在“深度模型到底能用哪些工具/skill”和“工作流本身到底能调用哪些能力”上，都先经过真实环境资格验证，而不是靠设计阶段猜测。
+
+### 9.6 Workflow Builder Container 与任务工作区
+
+深度模型本身可以运行在云端或外部 provider；真正用于“编写工作流、生成 code asset、运行测试和保存中间产物”的环境必须是 Tivoo 侧受控的 **Workflow Builder Container**。它与 Workflow Runner 分离，不能把构建环境直接当成生产执行环境。
+
+第一版采用 **一个常驻低开销 Builder Container + 每个 task/draft 独立工作目录**，而不是每一轮语音都启动一个新容器，避免额外启动延迟。
+
+建议逻辑结构：
+
+    tivoo-workflow-builder
+      /workspace/
+        <task_session_id>/
+          request.json
+          current-draft.json
+          plan/
+          src/
+          tests/
+          artifacts/
+          logs/
+      /skills/                 # 只读 skill bundle
+      /templates/              # 只读 capability/workflow 模板
+
+工作区生命周期：
+
+1. Router 第一次进入 WORKFLOW_REASONING 时创建 task_session_id；需要深度处理时为它分配 workspace。
+2. 普通 Workflow IR 创建也使用同一个 workspace 保存当前 draft、计划和验证产物；不要求一定生成代码。
+3. 如果过程中进入 capability_build，继续复用同一个 task workspace，避免下一轮重新丢上下文。
+4. 用户续聊修改时，Orchestrator 重新装载同一个 draft_id + workspace_id，再调用 Deep Reasoner。
+5. 成功 commit 后，把需要长期保存的 Workflow IR、manifest、code asset、测试结果和 trace 引用发布到正式 Registry/Capability Store。
+6. workspace 本身不是正式事实源；完成/取消后按 TTL 清理。需要审计的内容已经进入 Registry / Reasoning Trace / code asset revision。
+7. HA/Builder 重启后可以重新 materialize current draft 和已发布 code asset；正确性不能依赖容器里尚未发布的临时文件。
+
+Builder Container 的**候选基础能力**包括以下内容；只有通过 9.5 资格验证并进入 Builder Capability Manifest 后才算真实可用：
+
+- Python、bash、git、curl/jq 等基础工具。
+- 独立 task 目录和可选 per-task Python venv。
+- 项目所需的测试工具，例如 pytest。
+- Skill Loader 读取的 /skills 只读目录。
+- 通过 Tool Broker 暴露的 capability/workflow/doc 查询接口。
+
+资格验证发现某项缺失时，不为了满足本文强行伪造；应调整 Builder 镜像/工具接入后重新验证，或把对应能力标记 unavailable/degraded。
+
+明确禁止：
+
+- 挂载宿主 Docker socket。
+- 直接挂载整个 NAS/HA /config 为可写。
+- 把真实 API secret 作为普通环境变量暴露给模型或生成代码。
+- 把 Builder shell 直接暴露成永久工作流 runtime step。
+
+如果生成的新 capability 需要依赖包，依赖声明写入 manifest，并安装到该 code asset 自己的环境/构建产物；不污染 Builder Container 的全局 Python 环境。具体镜像、资源上限、网络访问和依赖缓存由合同矩阵按 NAS 实际环境冻结。
+
+### 9.7 三层工具模型：Builder Tools、Runtime Capabilities、Control Plane
+
+“深度模型能调用什么工具”和“最终工作流能调用什么工具”必须是两套独立目录，不能混为一个 MCP/tool list。
+
+#### A. Builder Tools：只给 Deep Reasoner 构建阶段使用
+
+由 Reasoning Tool Broker 按 mode 从 **Builder Capability Manifest** 动态发放 allowlist。以下只是待验证候选 Builder Tools：
+
+    skill_list / skill_read
+    workspace_read / workspace_write / workspace_patch
+    workspace_exec / workspace_test
+    workspace_git_status / diff / commit（仅需要 git 时）
+    workflow_search / workflow_get / workflow_runs
+    capability_search / capability_get_schema
+    ha_entity_search / ha_service_schema
+    connector_schema / credential_availability
+    docs_search / docs_read
+    validation_run
+
+这些工具帮助模型理解现状、写代码、测试、读取权威对象；**它们本身不是可保存到 Workflow IR 的执行能力**。
+
+不同 mode 使用不同 allowlist：
+
+- workflow_create：read-only discovery + workspace + validation；没有 Registry mutation。
+- workflow_revise：额外读取指定 workflow_id@revision；仍没有 mutation。
+- capability_build：增加 workspace exec/test/git、依赖安装和 code asset build 工具。
+- complex_analysis：只开放分析所需的 read-only tools，不开放 workflow/code mutation。
+- systematic_debugging 子流程：开放目标 code asset workspace、测试和日志读取，不默认扩大其它权限。
+
+#### B. Runtime Capabilities：正式工作流运行时可以调用的能力
+
+工作流只能引用由 **Runtime Capability Manifest** 验证后进入 Capability Catalog、且具有稳定 schema 的 runtime capability。以下只是候选类别示例：
+
+    ha_service:<domain.service>
+    ha_state:<entity/attribute>
+    connector:<connector_id.operation>
+    code_asset:<capability_id@revision>
+    subworkflow:<workflow_id@revision-policy>
+    announce:qwen
+    template / condition / wait / repeat / parallel
+
+每个 capability 至少具有：
+
+    capability_id
+    revision
+    kind
+    input_schema
+    output_schema
+    side_effect_class
+    credential_refs
+    verification/postcondition
+    runtime_executor
+    status
+
+Deep Reasoner 创建 Workflow IR 时必须：
+
+1. 先 capability_search。
+2. 对候选能力读取 capability_get_schema。
+3. 只有 schema 满足任务要求后才能把 capability ref 写入 draft。
+4. 找不到现成 runtime capability 时，**不能把 Builder shell/tool 直接塞进工作流**；必须切换到 capability_build，生成并验证新的 code asset，注册成正式 capability 后再引用。
+5. 运行时 Runner 只根据保存的 capability ID/revision 执行，不重新让模型搜索“差不多的工具”。
+
+#### C. Control Plane：最终写入权威状态
+
+WorkflowCommandService、Capability publish/registration、delete/enable 等属于 Control Plane。
+
+- Qwen 没有 Control Plane mutation 权限。
+- Deep Reasoner 没有 Control Plane mutation 权限。
+- Builder Container shell 没有 Control Plane mutation 权限。
+- 它们只能产生 candidate/patch/build artifact。
+- Orchestrator/Control Center 在 validation、用户确认和 revision check 之后调用 Control Plane。
+
+因此“模型构建时能做什么”“工作流以后能做什么”“谁有权正式写入系统”三者不会混淆。
+
+### 9.8 深度模型 Skill Resolver 与必选 Superpowers
+
+深度模型每次进入 Reasoning Gateway 前先运行 Skill Resolver。Skill 是**工作方法约束**，Tool 是**实际能力**，二者不能混为一物。Skill Resolver 的可选集合只能来自 Builder Capability Manifest 中已经通过 Skill Qualification 的 skill。
+
+#### 基础必选
+
+Superpowers 是本项目要求的基础工作方法体系。上线 Deep Reasoner 工作流创建能力前，至少必须先在真实 Builder 环境验证 `superpowers/using-superpowers` 能被正确加载和执行约束；如果该基础 skill 未通过资格验证，Deep Reasoner Builder 不应标记 ready。
+
+验证通过后，所有 Deep Reasoner 任务首先加载：
+
+- superpowers/using-superpowers
+
+它负责要求模型检查本轮**已验证可用**的 skill，再按任务选择后续 skill。
+
+#### Workflow 创建/修改
+
+对于 workflow_create / workflow_revise，当前设计的首选候选 skill 是：
+
+- superpowers/brainstorming：理解用户目标、约束、边界，避免直接生成第一个想到的方案。
+- superpowers/verification-before-completion：在 draft 宣称 ready/可提交前检查权威 capability、validator 和测试证据。
+
+它们必须先通过 Skill Qualification；没有通过验证的 skill 不会因为文档写了名字就发给模型。
+
+如果只是一个非常简单、完全结构化的修改，例如“唯一匹配工作流 10 元改为 5 元”，Skill Resolver 可以把 brainstorming 作为简化流程使用，不应为了 skill 机械增加无意义的多轮提问；用户已有明确要求时直接基于现有 draft/revision 工作。
+
+#### Capability / 编程任务
+
+对于 capability_build、新脚本、新 connector 或需要写代码的 workflow step，当前设计的**候选 Superpowers 流程**如下；实际启用集合以 Skill Qualification 的实测结果为准：
+
+1. superpowers/using-superpowers
+2. superpowers/brainstorming
+3. superpowers/writing-plans —— 非微小代码变更先形成可执行计划。
+4. superpowers/test-driven-development —— 新行为/bugfix 先定义验证，再实现。
+5. superpowers/executing-plans —— 在当前 Builder Workspace 执行已确定的计划。
+6. superpowers/verification-before-completion —— 只有新鲜测试/验证证据才能标记 capability ready。
+7. superpowers/requesting-code-review —— 对明显非微小、会长期复用的 capability 在 publish 前做一次独立复核。
+
+按场景追加：
+
+- superpowers/systematic-debugging：测试失败、现有 code asset 行为异常、未知错误。
+- superpowers/using-git-worktrees：只有当任务确实要修改一个现有 Git 仓库且需要隔离时使用；普通独立 code asset 不强制制造 worktree。
+- superpowers/receiving-code-review：处理 reviewer 的技术反馈。
+- superpowers/finishing-a-development-branch：只有实际存在分支且要结束该分支工作时使用。
+- superpowers/dispatching-parallel-agents / subagent-driven-development：仅当 provider/runtime 真正支持独立子代理且任务有多个互不依赖子问题时使用，不作为首版强依赖。
+- superpowers/writing-skills：只有任务本身是在创建/修改 skill 时使用。
+
+#### 其它合适 skill
+
+Skill Resolver 每轮还可以从**已经完成资格验证的 skill catalog** 中选择与任务精确匹配的其它 skill；**不得写死一个虚构的 skill 名称，也不得把“已安装但未实测”当成可用**。发现新的合适 domain skill 时，应先进入独立 Skill Qualification，再加入 Builder Capability Manifest；普通用户工作流创建过程中不临时猜测其可用性。
+
+实际加载结果写入：
+
+    skill_refs
+    skill_versions/uris
+    selection_reason
+
+并进入 Reasoning Trace。这样以后安装新的 API、数据库、Home Assistant 或其它专业 skill 后，不需要修改 Deep Reasoner 主 prompt 就能按任务采用。
+
+#### Skill 与用户确认的关系
+
+Skill 不能越过本设计的交互协议：
+
+- brainstorming 不能替模型自动选择多个候选 workflow。
+- writing-plans 不能替用户确认删除。
+- executing-plans 不能绕过 WorkflowCommandService。
+- verification-before-completion 只能验证 candidate/capability，不代表已经成功 commit。
+- 需要用户选择/确认的节点永远回到 Orchestrator → Qwen voice → 用户。
+
 ## 10. Capability Discovery、路由与自然语言编排
 
 ### 10.1 Capability Catalog
@@ -1523,7 +1786,9 @@ reasoning/
 18. 复杂多实体工作流无需用户先手写 HA Script；确需代码时由受 skill 约束的 capability_build 生成并验证。
 19. Qwen 主动播报复用现有 text-input/PCM 链路，不伪造用户 MIC 输入，且不会二次执行工具。
 20. S3 不增加工作流常驻计算负担，普通 FAST/WORKFLOW_READ 不额外调用深度模型。
-21. 手机 360–430 px 下能在一屏看到多条工作流的名称、状态、触发、下次运行和最近结果，并可在详情展开 Reasoning Trace 与 Voice Event。
+21. Deep Reasoner Builder 上线前必须存在基于真实环境实测产生的 Builder Capability Manifest；未验证的工具/skill 不得进入 Tool Broker / Skill Resolver allowlist，且 `superpowers/using-superpowers` 未通过资格验证时 Builder 不得标记 ready。
+22. Workflow Runner 只能执行 Runtime Capability Manifest 已验证的 capability；设计文档里的 HA service、connector、announce、code asset 等候选项不能因为“理论支持”直接进入正式 Workflow IR。
+23. 手机 360–430 px 下能在一屏看到多条工作流的名称、状态、触发、下次运行和最近结果，并可在详情展开 Reasoning Trace 与 Voice Event。
 
 ## 28. 后续开发顺序建议
 
