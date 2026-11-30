@@ -225,6 +225,12 @@ def _simple_handler(runtime: dict, service: str):
 def register_services(hass: HomeAssistant, runtime: dict) -> None:
     """Register Tivoo services for the lifetime of a loaded config entry."""
 
+    async def async_set_volume(call: ServiceCall) -> None:
+        volume = call.data[ATTR_VOLUME]
+        command = TivooCommand(name=SERVICE_SET_VOLUME, data={ATTR_VOLUME: volume})
+        await runtime["command_adapter"].async_execute(command)
+        runtime["last_tivoo_volume_percent"] = volume
+
     async def async_set_mood(call: ServiceCall) -> None:
         await runtime["display_coordinator"].async_set_mood(
             call.data[ATTR_NAME], context_id=call.context.id, parent_id=call.context.parent_id
@@ -302,14 +308,6 @@ def register_services(hass: HomeAssistant, runtime: dict) -> None:
 
     simple_schemas = {
         SERVICE_STOP_COUNTDOWN: vol.Schema({}, extra=vol.PREVENT_EXTRA),
-        SERVICE_SET_VOLUME: vol.Schema(
-            {
-                vol.Required(ATTR_VOLUME): lambda value: _integer_between(
-                    value, ATTR_VOLUME, 0, 100
-                )
-            },
-            extra=vol.PREVENT_EXTRA,
-        ),
         SERVICE_START_COUNTDOWN: vol.Schema(
             {vol.Required(ATTR_COUNTDOWN): _validate_countdown},
             extra=vol.PREVENT_EXTRA,
@@ -481,6 +479,19 @@ def register_services(hass: HomeAssistant, runtime: dict) -> None:
             schema=schema,
         )
 
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_VOLUME,
+        async_set_volume,
+        schema=vol.Schema(
+            {
+                vol.Required(ATTR_VOLUME): lambda value: _integer_between(
+                    value, ATTR_VOLUME, 0, 100
+                )
+            },
+            extra=vol.PREVENT_EXTRA,
+        ),
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_MOOD,

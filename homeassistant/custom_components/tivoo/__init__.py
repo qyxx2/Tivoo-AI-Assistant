@@ -75,6 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     runtime = {
         "command_adapter": adapter,
+        "last_tivoo_volume_percent": None,
         "connection_adapter": adapter,
         "audio_session_manager": audio_session_manager,
         "target_speaker_guard": target_speaker_guard,

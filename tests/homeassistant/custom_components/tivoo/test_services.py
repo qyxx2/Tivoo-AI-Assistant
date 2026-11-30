@@ -72,6 +72,7 @@ async def test_set_volume_preserves_integer_boundaries(
     assert len(adapter.commands) == 1
     assert adapter.commands[0].name == "set_volume"
     assert adapter.commands[0].data == {"volume": volume}
+    assert runtime["last_tivoo_volume_percent"] == volume
 
 
 @pytest.mark.parametrize("volume", [-1, 101, 1.5, "25", True])
@@ -95,6 +96,34 @@ async def test_set_volume_requires_volume(hass, enable_custom_integrations):
 
     with pytest.raises(MultipleInvalid):
         await hass.services.async_call(DOMAIN, "set_volume", {}, blocking=True)
+
+
+async def test_b4_runtime_initializes_last_tivoo_volume_as_unknown(
+    hass, enable_custom_integrations
+):
+    _, runtime = await _loaded_entry(hass)
+
+    assert runtime["last_tivoo_volume_percent"] is None
+
+
+async def test_b4_set_volume_failure_keeps_previous_cache(
+    hass, enable_custom_integrations
+):
+    _, runtime = await _loaded_entry(hass)
+    runtime["last_tivoo_volume_percent"] = 35
+
+    class FailingCommandAdapter:
+        async def async_execute(self, command):
+            raise HomeAssistantError("transport failed")
+
+    runtime["command_adapter"] = FailingCommandAdapter()
+
+    with pytest.raises(HomeAssistantError, match="transport failed"):
+        await hass.services.async_call(
+            DOMAIN, "set_volume", {"volume": 70}, blocking=True
+        )
+
+    assert runtime["last_tivoo_volume_percent"] == 35
 
 
 @pytest.mark.parametrize(
