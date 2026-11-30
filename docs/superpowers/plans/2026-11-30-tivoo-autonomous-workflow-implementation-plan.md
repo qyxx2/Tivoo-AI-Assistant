@@ -138,19 +138,21 @@ Code Asset Runner：
 - qualification_invalidated(record, current_fingerprint) -> bool
 
 **Steps:**
-- [ ] Step 1: RED manifest/fingerprint tests: status serialization、fingerprint change 只失效相关 record、unverified 不等于可用。
-- [ ] Step 2: 实现最小 model/qualification loader；不写运行逻辑。
-- [ ] Step 3: 在真实 HA/NAS 运行无业务副作用 probe，记录 HA version、Tivoo integration revision、Script 构造/async_run/async_stop/variables/template/condition/delay-wait/repeat/parallel/service error/terminal 的 HA-SCRIPT-01..10 证据。任何需要真实设备动作的项目用测试实体或标 unverified，不碰用户真实设备。
-- [ ] Step 4: 真实核对 HA admin WebSocket 判定 API；记录调用方式，不从文档猜。
-- [ ] Step 5: 真实核对当前 Qwen async_run_text、single-owner；tool-disable/verbatim/owner arbitration/user-context 没有证据则保持 unverified，不为过 B0 强行播放或改配置。
-- [ ] Step 6: 记录当前 Builder Container 不存在/未资格的真实状态；不得写 fabricated image/tool/skill version。
-- [ ] Step 7: GREEN: ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_workflow_qualification.py -q
-- [ ] Step 8: diff/evidence review：报告中的 verified 项必须每项有 evidence_ref；git diff --check。
-- [ ] Step 9: Commit: git commit -m "test(workflows): establish qualification baseline"
+- [x] Step 1: RED manifest/fingerprint tests: status serialization、fingerprint change 只失效相关 record、unverified 不等于可用。
+- [x] Step 2: 实现最小 model/qualification loader；不写运行逻辑。
+- [x] Step 3: 在真实 HA/NAS 运行无业务副作用 probe，记录 HA version、Tivoo integration revision、Script 构造/async_run/async_stop/variables/template/condition/delay-wait/repeat/parallel/service error/terminal 的 HA-SCRIPT-01..10 证据。任何需要真实设备动作的项目用测试实体或标 unverified，不碰用户真实设备。
+- [x] Step 4: 真实核对 HA admin WebSocket 判定 API；记录调用方式，不从文档猜。
+- [x] Step 5: 真实核对当前 Qwen async_run_text、single-owner；tool-disable/verbatim/owner arbitration/user-context 没有证据则保持 unverified，不为过 B0 强行播放或改配置。
+- [x] Step 6: 记录当前 Builder Container 不存在/未资格的真实状态；不得写 fabricated image/tool/skill version。
+- [x] Step 7: GREEN: ./scripts/test-ha.sh tests/homeassistant/custom_components/tivoo/test_workflow_qualification.py -q
+- [x] Step 8: diff/evidence review：报告中的 verified 项必须每项有 evidence_ref；git diff --check。
+- [x] Step 9: Commit: git commit -m "test(workflows): establish qualification baseline"
 
 **Stop after this commit.**
 
 ### Post-B0 外部前置能力冻结（2026-11-30）
+
+**当前进度：B0 已完成并提交；Post-B0 外部资格与 canonical authority 已在 `b1d4bd4` 冻结。下一实现批次是 B1。**
 
 后续 Batch 开始前统一引用 `docs/superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md`；运行时资格单一权威为 `docs/superpowers/reports/evidence/autonomous-workflow-qualification.json`，部署时原样放入 HA 默认 `/config/tivoo_autonomous_workflow_qualification.json`。B0/Post-B0 原始 evidence 只作为证据来源，不再分别作为 loader 输入。该补充资格已在真实 NAS/HA 环境确认：B1 `/config` 同目录 `os.replace` 可用；B8 使用 HA `async_track_time_change` + `find_next_time_expression_time` 的本地时区/DST 语义；Deep Reasoner 已有可用 DashScope OpenAI-compatible `/chat/completions` 入口，`qwen3.8-flash` 的 function tool calling 与 strict `json_schema` 均实测通过；Qwen Gateway `GET /api/memory` 可作为只读 User Context Bridge；当前 Qwen bridge 不提供单次 tool-disable/verbatim 保证且是 single-owner，因此精确信息冻结为 deterministic TTS fallback。Builder 容器仍由 B11 创建，不把“当前不存在”解释成外部能力不可实现。
 

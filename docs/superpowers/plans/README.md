@@ -2,11 +2,11 @@
 
 ## 当前活动计划
 
-当前无活动计划。
+- [2026-11-30-tivoo-autonomous-workflow-implementation-plan.md](2026-11-30-tivoo-autonomous-workflow-implementation-plan.md)：`feature/tivoo-autonomous-workflows` 当前 B0–B21 主计划。继续该分支的新会话应先读取 [自主工作流设计](../specs/2026-11-30-tivoo-autonomous-workflow-design.md)、[合同矩阵](../specs/2026-11-30-tivoo-autonomous-workflow-contract-matrix.md)、本计划，以及 [Qualification 权威清单](../reports/evidence/autonomous-workflow-qualification.json)。外部接口的真实探测与 fallback 依据见 [外部前置资格报告](../reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md)。
 
 ## 历史计划归档
 
-> 本目录已完成计划和旧架构计划均归档；验收 GAP 仍保留在对应报告中，不因归档自动变为通过。
+> 除上方明确列出的当前活动计划外，本目录已完成计划和旧架构计划均归档；验收 GAP 仍保留在对应报告中，不因归档自动变为通过。
 
 阅读规则：
 

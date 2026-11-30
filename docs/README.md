@@ -23,6 +23,10 @@
 - [Tivoo Control Center 高层设计](superpowers/specs/2026-11-26-tivoo-control-center-design.md)：项目健康状态、对话/工具流水账、每轮与分链路耗时、Tivoo 基础控制及低开销观测边界。
 - [Tivoo Control Center 合同矩阵](superpowers/specs/2026-11-26-tivoo-control-center-contract-matrix.md)：冻结 turn 身份、总耗时/分段耗时、本地与 Qwen 工具事实来源、健康状态、持久化、筛选、前端与性能边界。
 - [Tivoo Autonomous Workflow 自主工作流设计](superpowers/specs/2026-11-30-tivoo-autonomous-workflow-design.md)：定义 Control Center 权威工作流管理、Registry/Run Journal 真实数据源、自然语言编排、复杂 HA/连接器/生成代码扩展以及 Qwen 主动播报边界。
+- [Tivoo Autonomous Workflow 合同矩阵](superpowers/specs/2026-11-30-tivoo-autonomous-workflow-contract-matrix.md)：冻结当前自主工作流实现必须遵守的 Registry、Runner、Builder、Reasoner、Connector、Announcement 与 Control Center 合同。
+- [Tivoo Autonomous Workflow 活动实施计划](superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md)：当前 `feature/tivoo-autonomous-workflows` 的 B0–B21 主计划；新会话继续本分支时以此确定当前批次和边界。
+- [Autonomous Workflow 外部前置资格报告](superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md)：记录真实 NAS/HA/provider/Qwen/TTS 外部能力、真实接口与已冻结 fallback。
+- [Autonomous Workflow Qualification 权威清单](superpowers/reports/evidence/autonomous-workflow-qualification.json)：**运行时资格状态的单一权威 manifest**。B0/Post-B0 详细 probe JSON 仅是证据来源；不得从旧 probe 单独推导当前资格状态。新会话若涉及 Builder/Reasoner/Connector/Announcement/HA Script 能力是否可用，应读取此文件并结合主计划。
 - [Tivoo Control Center 实施计划](superpowers/plans/2026-11-26-tivoo-control-center-implementation-plan.md)：B1–B10 已收尾并归档；每批独立测试、复核和提交。
 - [Tivoo Control Center B10 验收](superpowers/reports/2026-11-26-tivoo-control-center-acceptance.md)：195 项专项通过，103 条合同映射、同环境基线回归对照、性能边界及浏览器/全量测试 GAP。
 - [Wake-Anchored Target Activity Guard V1 设计](superpowers/specs/2026-11-27-target-speaker-guard-v1-design.md)：以本次唤醒为临时 speaker anchor，在电视/多人声干扰下做 target activity 判定；不引入永久声纹身份。
@@ -39,9 +43,9 @@ services/sherpa_wyoming/ 的 **device-endpoint STT** 仍是当前 B8.8 路径的
 
 homeassistant/custom_components/astrbot/ 与相关 P3/P4 资料保留用于历史追溯；当前主要语音链不以 AstrBot 作为 AI 主体。
 
-## 计划归档
+## 活动计划与计划归档
 
-[superpowers/plans/](superpowers/plans/) 下截至 2026-11-26 的所有计划统一归档。归档策略：
+当前活动计划是 [Tivoo Autonomous Workflow 实施计划](superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md)。除明确列在 `plans/README.md`“当前活动计划”中的文件外，[superpowers/plans/](superpowers/plans/) 下截至 2026-11-26 的旧计划统一归档。归档策略：
 
 - [x]：后来能够由实现提交、测试、验收报告或生产证据确认完成。
 - [ ]：历史上没有执行/没有完整验收，或已被后续架构替代。
@@ -115,4 +119,4 @@ superpowers/specs/ 同时包含当前仍有价值的合同和历史架构合同�
 - 普通小修复：提交 + 测试 + 必要的简短 report 即可，不要求建立长期计划。
 - 可复现 bug：建立专用修复分支，以故障证据和最小复现为入口。
 - 大功能/跨模块迁移：需要时再创建新的活动 plan。
-- 新 plan 必须明确基于哪个当前提交；完成后同样归档，不让历史计划长期充当 backlog。
+- 新 plan 必须明确基于哪个当前提交；创建后先加入 `plans/README.md` 的“当前活动计划”，完成后再移入归档语义，不让历史计划长期充当 backlog。

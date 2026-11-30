@@ -618,7 +618,7 @@ user_context_readonly_bridge
 
 只有验证通过的部分才能被 AnnouncementService / User Context Bridge 使用。未通过不阻塞 Registry/Runner：播报按 §14 降级，用户记忆按 §10.3 降级为“没有事实就询问用户”。
 
-**2026-11-30 Post-B0 真实资格补充已冻结以下事实：** DashScope OpenAI-compatible `/chat/completions` + `qwen3.8-flash` 已实测支持 function tool calling 与 strict `json_schema`；Qwen Gateway authenticated `GET /api/memory` 已实测返回 `user`/`memory` 文档及 revision；现有 Qwen text→PCM→物理 playback completion 底层链已有真实运行事实；当前 HA Qwen bridge 是 single-owner，且 `create_turn/async_run_text` 不提供单次 tool-disable/verbatim 参数，因此并发公告、禁工具保证和严格逐字保证不能靠模型行为猜测。精确金额/名称/时间固定准备 deterministic TTS fallback，待 B19 对当前 `tts.sherpa_onnx_matcha_baker` 做一次真实 arbitrary-text playback completion 资格后才能标 ready。完整证据见 `docs/superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md`。
+**2026-11-30 Post-B0 真实资格补充已冻结以下事实：** DashScope OpenAI-compatible `/chat/completions` + `qwen3.8-flash` 已实测支持 function tool calling 与 strict `json_schema`；Qwen Gateway authenticated `GET /api/memory` 已实测返回 `user`/`memory` 文档及 revision；现有 Qwen text→PCM→物理 playback completion 底层链已有真实运行事实；当前 HA Qwen bridge 是 single-owner，且 `create_turn/async_run_text` 不提供单次 tool-disable/verbatim 参数，因此并发公告、禁工具保证和严格逐字保证不能靠模型行为猜测。精确金额/名称/时间固定准备 deterministic TTS fallback，待 B19 对当前 `tts.sherpa_onnx_matcha_baker` 做一次真实 arbitrary-text playback completion 资格后才能标 ready。完整探测证据见 `docs/superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md`；运行时资格状态的单一权威是 `docs/superpowers/reports/evidence/autonomous-workflow-qualification.json`。后续实现不得从 B0/Post-B0 原始 probe JSON 单独推导当前资格状态。
 
 这样后续在“深度模型到底能用哪些工具/skill”“工作流到底能调用哪些能力”“Qwen 哪些播报/记忆接口是真实存在的”上，都先经过真实环境资格验证，而不是靠设计阶段猜测。
 

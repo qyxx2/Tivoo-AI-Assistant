@@ -5,6 +5,8 @@ Tivoo AI Assistant 是基于 Divoom Tivoo、ESP32-S3、经典 ESP32、Home Assis
 > **当前基线（2026-11-26）**：P6.8 双板架构已经进入稳定迭代阶段。S3 本地 WakeNet、双麦 AFE、Sherpa device-endpoint STT、HA local-first、Qwen 文本回退、Qwen 流式音频播放以及 Classic ESP32 SPP 屏幕控制均已在真实环境运行。历史 P3–P7A/P6.x/P6.8 分批计划全部归档，不再作为活动 backlog 或发布门禁。后续发现实际问题时，针对问题建立专用分支和计划处理。
 >
 > 当前最有代表性的运行证据见 [P6.8 构建与 HA 决策](docs/superpowers/reports/2026-11-25-p68-build-summary-and-ha-decisions.md) 和 [B8.8 验收记录](docs/superpowers/reports/2026-11-25-p6-8-b8-8-acceptance.md)。完整文档入口见 [文档地图](docs/README.md)。
+>
+> **当前活动开发（2026-11-30）**：`feature/tivoo-autonomous-workflows` 正按 [Autonomous Workflow 主实施计划](docs/superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md) 推进。继续该分支的新会话应从 [文档地图](docs/README.md) 的 Autonomous Workflow 条目进入；能力资格状态以 [canonical Qualification manifest](docs/superpowers/reports/evidence/autonomous-workflow-qualification.json) 为单一权威，不从 B0/Post-B0 原始 probe JSON 单独推导。
 
 ## 当前架构
 
@@ -115,7 +117,7 @@ tests/
 docs/
   README.md                    当前文档地图
   superpowers/
-    plans/                     全部为历史归档计划
+    plans/                     活动计划 + 历史归档计划；活动项见 plans/README.md
     specs/                     规格/合同；含当前与历史设计
     reports/                   验收、故障调查和运行证据
 
@@ -140,7 +142,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q tests/esp32
 
 从 2026-11-26 起：
 
-- docs/superpowers/plans/ 下现有计划全部视为**历史轨迹**，不会自动恢复执行。
+- docs/superpowers/plans/ 中只有 `plans/README.md` 明确列在“当前活动计划”的文件驱动当前开发；其余旧计划视为**历史轨迹**，不会自动恢复执行。
 - 归档计划中的 [x] 表示已经有实现/验证证据。
 - 未勾选项只表示历史上没有执行或完整核销，不代表当前待办。
 - AstrBot、旧 NAS KWS、旧单板、旧 P7/P8/P10 等计划不会因为还有未勾选项而重新进入开发。
