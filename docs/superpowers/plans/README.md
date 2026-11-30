@@ -2,7 +2,7 @@
 
 ## 当前活动计划
 
-当前无活动计划。
+- [2026-12-01-denon-avr-mpd-output-integration-implementation-plan.md](2026-12-01-denon-avr-mpd-output-integration-implementation-plan.md)：`feature/denon-avr-integration` 的 B0–B9 分批实施计划；依据 2026-11-30 设计与 2026-12-01 合同矩阵，尚未开始实施。
 
 ## 历史计划归档
 
