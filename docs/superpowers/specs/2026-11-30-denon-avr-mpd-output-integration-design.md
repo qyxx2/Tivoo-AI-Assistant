@@ -14,12 +14,13 @@
 
 1. 用户发起点歌、切歌或恢复播放时，HA 只在这次显式音乐动作开始时读取一次 Denon 状态。
 2. 如果 Denon 已经是 `on + CBL/SAT + DIRECT`，不做任何功放操作，直接执行 MPD 动作。
-3. 否则只补齐缺失条件：必要时开机、切到 `CBL/SAT`、切到 `DIRECT`，然后才执行 MPD mutation。
+3. 否则用最小必要动作准备功放：必要时开机；若 source 已是 `CBL/SAT` 只补缺失的 `DIRECT`，若需要切到 `CBL/SAT` 则切换后显式再设一次 `DIRECT`；完成后才执行 MPD mutation。
 4. 不做周期轮询、不在每个 AutoPlay 自然换曲时检查、不在正常服务调用后反复读状态；只有新显式音乐动作或异常路径才允许重新读取。
 5. 普通“音量调大/调小”在 Denon 已开机时控制 Denon；Denon 明确关闭时控制 Tivoo 本体。
 6. 明确说“功放/天龙/音响音量”时只控制 Denon；明确说“Tivoo/本体音量”时只控制 Tivoo。
 7. Denon 相对音量使用 Denon/HA 原生 `volume_up` / `volume_down` 步进。
 8. HA 本地识别和 Qwen/MCP 必须进入同一套确定性音量路由，不能分别猜目标设备。
+9. 播放、功放准备或音量动作失败时，不能只写日志；必须给用户短而明确的语音反馈，并让 Tivoo 显示现有 `error` 警告动画。
 
 ## 2. 已确认的真实基线
 
@@ -292,21 +293,25 @@ sound_mode == DIRECT
 
 若 `state == on`，但 source 或 sound mode 不匹配：
 
-- source 不匹配 -> 只调用 `media_player.select_source(CBL/SAT)`；
-- sound mode 不匹配 -> 只调用 `media_player.select_sound_mode(DIRECT)`；
-- 两者都不匹配 -> 各调用一次；
+- `source == CBL/SAT` 且 `sound_mode != DIRECT` -> 只调用一次 `media_player.select_sound_mode(DIRECT)`；
+- `source != CBL/SAT` -> 先调用一次 `media_player.select_source(CBL/SAT)`，随后**无条件**再调用一次 `media_player.select_sound_mode(DIRECT)`；
 - 成功返回后不再次读取确认。
+
+不能在 source 切换前根据旧输入源的 `sound_mode` 决定是否省略第二步。X1200W 会按输入源记忆 sound mode，切到 `CBL/SAT` 后可能恢复该输入源上一次使用的模式。因此，只要发生 source 切换，就必须在其后显式设一次 `DIRECT`。这样仍然满足“正常路径只读一次状态”，只是避免把切换前的 mode 当成切换后的事实。
 
 ### 6.4 功放关闭时
 
 如果状态明确是 `off`：
 
-1. 调用 `media_player.turn_on`；
-2. 不轮询；
-3. 临时等待 Denon 实体的 `state_changed -> on`；
-4. 到达 `on` 后直接设置 `CBL/SAT` 和 `DIRECT`；
-5. 不再做正常状态 readback；
-6. 执行 MPD mutation。
+1. **先注册**一次性 Denon `state_changed -> on` waiter；
+2. 再调用 `media_player.turn_on`；
+3. 不轮询，等待前一步已经注册好的 waiter；
+4. 到达 `on` 后直接设置 `CBL/SAT`；
+5. 随后直接设置 `DIRECT`；
+6. 不再做正常状态 readback；
+7. 清理 waiter，然后执行 MPD mutation。
+
+waiter 必须先于 `turn_on` 注册，避免 HA service 返回前实体已经变成 `on`，导致后注册 listener 错过事件并产生假超时。超时、service 异常和任务取消时也必须清理 listener，但不增加轮询或重试。
 
 因为关机前的 source/mode 属性不能作为开机后的可靠状态依据，所以从 off 唤醒后直接设置两个目标值，比再次读取并分支更简单、更确定。
 
@@ -375,13 +380,26 @@ homeassistant/custom_components/mpd_server/receiver.py
 
 ### 7.1 standard media_player
 
-在下列实体方法执行 MPD 客户端 mutation 前调用 Guard：
+在下列实体方法处理显式播放动作时调用 Guard：
 
 ```text
 MPDServerMediaPlayer.async_media_play
 MPDServerMediaPlayer.async_media_next_track
 MPDServerMediaPlayer.async_media_previous_track
 ```
+
+其中 `async_media_play` 有一个特殊顺序要求：Guard 必须位于当前“已经是 PLAYING 就直接 return”的 early-return **之前**。用户明确说“继续播放/恢复播放”时，即使 MPD 当前仍显示 PLAYING，也可能已经有人手动关掉 Denon 或切走输入源；此时仍要先恢复功放链路，再决定 MPD 是否真的需要发送 resume mutation。
+
+因此：
+
+```text
+async_media_play
+ -> prepare Denon
+ -> MPD already PLAYING ? return success
+ -> otherwise existing resume logic
+```
+
+`next` / `previous` 则保持“prepare Denon -> MPD mutation”。
 
 不在：
 
@@ -545,6 +563,8 @@ tivoo.set_volume(volume=0..100)
 ```text
 last_tivoo_volume_percent
 ```
+
+这个缓存的写入点必须放在现有 `tivoo.set_volume` **真实 service 成功边界**，而不是只由 Listening Volume Router 自己维护。这样 Control Center、HA 自动化、直接 service 调用以及新的 Router 只要最终走同一个 `tivoo.set_volume`，都会更新同一份 last-successful value，不会出现外部已经把 Tivoo 调到 20%，Router 仍拿旧缓存 50% 做相对步进的问题。
 
 ### 8.8 Tivoo 相对音量
 
@@ -825,6 +845,80 @@ Denon 已准备后 MPD 失败：
 - 返回 MPD 原始业务错误；
 - 不做功放回滚。
 
+### 14.4 用户可感知的故障反馈
+
+首版必须把业务失败反馈给用户，不能只落日志或 Control Center。HA 内部统一使用稳定的业务失败事实，例如 `code + user_message`；本地路径可直接消费这个结构，跨 MCP 边界时则转换成稳定、安全的错误文本，不假设 Frontend MCP 会原样保留自定义 JSON error schema。
+
+#### 语音反馈
+
+Guard / Listening Volume Router 内部应产生稳定错误码与短 `user_message`。用户语音只说对当前动作有用的原因，不朗读异常栈、entity id、HTTP 状态或内部错误文本。首版固定语义建议：
+
+```text
+receiver_unavailable      -> “功放暂时无法连接”
+receiver_power_on_timeout -> “功放没有成功开机”
+receiver_source_failed    -> “功放输入切换失败”
+receiver_sound_mode_failed-> “功放模式切换失败”
+receiver_off              -> “功放现在是关闭的”
+tivoo_volume_unknown      -> “我不知道当前本体音量，请直接说调到多少”
+MPD no_match              -> “没有找到可播放的内容”
+MPD mutation failed       -> “播放失败，请稍后再试”
+```
+
+具体内部 MPD 错误仍保留在日志/Control Center；只有确实能形成稳定用户语义的错误才映射成更具体的播报。
+
+本地 quick route 不再把这些失败统一降级为一个无信息的 `failure` 提示音：它直接读取内部业务失败的 `user_message`，调用现有 `_async_run_local_tts(turn, speech)`，复用当前 HA TTS-only Pipeline -> `TTS_PLAY` -> S3 HTTP 拉取/播放链路。
+
+Qwen/MCP 路径不要求 MCP 透传结构化 `code + user_message`。HA Tool 在 MCP 边界把已知业务失败格式化为稳定、安全、可供模型理解的文本，例如：
+
+```text
+receiver_unavailable: 功放暂时无法连接
+receiver_power_on_timeout: 功放没有成功开机
+```
+
+Frontend MCP 可以继续按现有机制把远端 Tool error 包装成 `tool.call status=failed`；只要求其 `result` 中保留这段安全业务语义供 Qwen 生成最终回复。Qwen 应忠实表达该失败，不自行编造“已经恢复”“正在重试”等不存在的动作。内部异常栈和原始 service exception 不进入这个文本。
+
+这个边界是刻意设计的：当前 Frontend MCP 对远端 Tool error 有自己的错误包装，不能把“自定义 JSON error schema 原样穿透”当作合同。
+
+#### 已确认的现有播放接口
+
+本设计不新增错误语音播放器，复用两条已经存在的链路：
+
+```text
+HA 本地命中失败
+ -> _async_run_local_tts(turn, user_message)
+ -> PipelineStage.TTS only
+ -> TtsResourceManager
+ -> Esp32ConnectionAdapter.async_send_tts_play(...)
+ -> S3 HTTP 拉取并播放
+
+Qwen/MCP Tool 失败
+ -> tool.call status=failed + result
+ -> Gateway 保持本轮继续生成最终回复
+ -> 现有 Qwen PCM 输出 / TTS_PLAY
+ -> S3 播放
+```
+
+当前代码已有对应自动化测试：本地 TTS-only 路径验证指定 `tts_input` 进入现有 Tivoo TTS owner；Qwen realtime 路径验证普通 MCP Tool 失败后不会当成 transport failure 提前终止，而会继续产生最终错误总结音频。后续本分支只需要新增 Denon/MPD 错误分类与接线，不重新设计音频传输协议。
+
+#### Tivoo 显示反馈
+
+复用现有 `error` 16×16 警告动画，不新画一套 Denon 专用动画。业务失败一旦确认：
+
+```text
+clear TOOLUSE / THINKING
+ -> show error preset for the current voice generation
+ -> speak the short failure message
+ -> speech terminal 后结束该 failure display
+```
+
+显示失败必须由真实业务失败事件触发，而不是从 Qwen 最终说了什么文字来猜，也不依赖解析 MCP `result` 的具体文本格式。Qwen 路径只需观察“本分支相关的 MPD 播放工具或 listening-volume 工具出现 `tool.call status=failed`”即可触发 error display；不把所有其它 MCP 工具故障都纳入本分支。本地路径直接从 guarded action 的结构化失败触发。实现时可以在现有 display state arbiter 中增加一个会话级 `ERROR`/等价高优先级 intent，优先级至少高于 `SPEAKING`/`TOOLUSE`，从而保证播放失败语音期间不会又被普通 `music` speaking 动画覆盖。
+
+如果失败语音本身无法合成或播放，仍保留 `error` 动画一个短固定时长后回到 idle，使“无声失败”至少有可见反馈。这里不增加复杂重试。
+
+### 14.5 成功路径不增加多余反馈
+
+正常点歌、next/previous、恢复播放和音量调整继续沿用现有成功反馈策略；本分支不为了和失败对称而强制增加“功放已打开”“输入已切换”等逐步播报。只有最终动作失败才给明确故障反馈，避免正常播放被额外语音打断。
+
 ## 15. 权威边界
 
 ### 15.1 MPD-Server
@@ -859,7 +953,8 @@ HA 不自己推演 Denon 最终属性，只消费 entity state 和 service resul
 - 本地语音严格 matcher；
 - Listening Volume Router；
 - Tivoo last successful volume runtime cache；
-- listening-volume LLM tools。
+- listening-volume LLM tools；
+- 将稳定业务失败码映射为短语音反馈，并驱动当前会话的 Tivoo `error` 显示。
 
 ### 15.4 Qwen
 
@@ -891,9 +986,10 @@ homeassistant/custom_components/mpd_server/
 
 homeassistant/custom_components/tivoo/
 ├─ local_volume.py             # 新增 matcher + Listening Volume Router
-├─ assist_satellite.py         # 在 generic local intents 前接 volume quick route
+├─ assist_satellite.py         # volume quick route + 业务失败语音/显示反馈
+├─ display_state.py            # 复用 error preset，加入会话级失败显示优先级
 ├─ llm.py                      # 新增两个 listening-volume Tool
-├─ services.py / runtime       # 保存 last successful Tivoo volume（按现有结构最小接入）
+├─ services.py / runtime       # 在 tivoo.set_volume 成功边界保存 last volume
 └─ const.py                    # 必要常量
 
 Qwen frontend MCP configuration
@@ -924,26 +1020,37 @@ on + CBL/SAT + DIRECT
 
 ### 17.2 Denon on 但 source/mode 错
 
-- 只调用缺失的 Denon service；
+- `source == CBL/SAT` 时只补缺失的 `DIRECT`；
+- `source != CBL/SAT` 时先切 source，再无条件设置一次 `DIRECT`；
 - 不 turn_on；
 - 正常路径不二次 readback；
 - 准备成功后才执行 MPD mutation。
 
 ### 17.3 Denon off
 
+- 先注册一次性 `state_changed -> on` waiter，再 turn_on；
 - turn_on 一次；
-- 通过 state_changed 等待 on，不轮询；
+- 通过已注册 waiter 等待 on，不轮询且不能漏掉快速 on 事件；
 - 设置 CBL/SAT；
 - 设置 DIRECT；
+- 成功/失败/取消路径都清理 listener；
 - 然后执行 MPD mutation。
 
-### 17.4 Denon unavailable
+### 17.4 显式恢复但 MPD 已是 PLAYING
+
+给定 MPD authoritative state 已是 `PLAYING`，但 Denon 为 off 或 source/mode 不正确：
+
+- 用户显式调用 `media_play` / “继续播放”时仍先执行 Guard；
+- Guard 成功后，MPD 侧可以因为已经 `PLAYING` 而不发送 resume mutation；
+- 不能因为 `async_media_play` 的 early-return 跳过 Denon 准备。
+
+### 17.5 Denon unavailable
 
 - 不执行 MPD mutation；
 - 不控制 Tivoo 代替；
 - 返回 receiver error。
 
-### 17.5 no-match 点歌
+### 17.6 no-match 点歌
 
 collection/search preflight 无结果：
 
@@ -951,14 +1058,14 @@ collection/search preflight 无结果：
 - 不切 source/mode；
 - 返回 no_match。
 
-### 17.6 AutoPlay
+### 17.7 AutoPlay
 
 MPD-Server 自动从当前歌曲进入下一首：
 
 - 不因为 passive state update 触发 Denon check；
 - 不产生额外 receiver service。
 
-### 17.7 generic volume
+### 17.8 generic volume
 
 Denon on：
 
@@ -976,7 +1083,7 @@ Denon off：
  -> Denon untouched
 ```
 
-### 17.8 explicit target
+### 17.9 explicit target
 
 ```text
 “Tivoo 音量调小一点”
@@ -987,7 +1094,7 @@ Denon off：
  -> Denon off 时不自动开机
 ```
 
-### 17.9 Qwen tools
+### 17.10 Qwen tools
 
 Qwen frontend 的有效工具列表：
 
@@ -998,7 +1105,21 @@ Qwen frontend 的有效工具列表：
 
 并验证复杂口语最终仍只调用一个专用 volume tool。
 
-### 17.10 非回归
+### 17.11 故障反馈
+
+至少验证：
+
+- Denon unavailable / power-on timeout / source failure / sound-mode failure 都有对应短语音；
+- MPD mutation 失败有播放失败语音，且不误报成功；
+- `tivoo_volume_unknown` 会要求用户直接指定绝对音量；
+- 本地 quick route 的业务失败不再只有笼统 failure 提示音；
+- Qwen tool failure 在 MCP 边界使用稳定安全文本，不依赖自定义 JSON error schema 原样透传；
+- Frontend MCP 包装为 `tool.call status=failed` 后，Qwen 仍能继续产生最终失败语音，不编造重试/恢复；
+- 上述失败期间 Tivoo 显示现有 `error` 动画，且不会被普通 `music`/`tooluse` 动画立即覆盖；
+- 若失败 TTS 本身不可用，仍有短时 `error` 可见反馈；
+- 成功路径不新增逐步“功放已打开/已切输入”播报。
+
+### 17.12 非回归
 
 必须证明：
 
@@ -1007,7 +1128,7 @@ Qwen frontend 的有效工具列表：
 - MPD hardware volume 仍可通过原有 HA 实体/内部路径使用；
 - Tivoo TTS/提示音音量服务仍存在；
 - Control Center 仍以真实 HA service facts 记录工具调用；
-- Guard/续聊/TTS/显示状态机不受影响；
+- Guard/续聊/TTS 主生命周期不受影响；新增 failure display 只在真实业务失败时短暂取得显示优先级；
 - `feature/tivoo-autonomous-workflows` 分支内容不被本分支修改或依赖。
 
 ## 18. 实施前必须做的真实验证
@@ -1051,4 +1172,5 @@ Qwen frontend 的有效工具列表：
 - 正常播放动作只做一次 Denon state read，不引入周期检查；
 - AutoPlay 自然换曲不触发功放检查；
 - 异常时才允许额外状态读取；
+- 业务失败必须有短语音 + Tivoo `error` 可见反馈；本地语音消费内部稳定错误事实，Qwen 语音消费 MCP 边界的安全错误文本，显示只依赖真实失败事件而不解析模型回复或 MCP 错误文本；
 - 不修改、不依赖当前活动的 `feature/tivoo-autonomous-workflows` 分支。
