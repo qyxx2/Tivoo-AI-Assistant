@@ -8,11 +8,12 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import Context, HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 
 from .client import MPDServerClient, MPDServerError
 from .const import DOMAIN
+from .receiver import DenonPlaybackGuard
 
 SERVICE_SEARCH = "search"
 SERVICE_PLAY_SONG = "play_song"
@@ -236,13 +237,17 @@ async def async_search_music(
 
 async def async_play_song(
     client: MPDServerClient,
+    guard: DenonPlaybackGuard,
     song_id: str,
+    *,
+    context: Context | None = None,
 ) -> dict[str, Any]:
     """Start one selected song using the normal queue-preserving path."""
     normalized_song_id = song_id.strip() if isinstance(song_id, str) else ""
     if not normalized_song_id:
         raise ValueError("song_id must be a non-empty string")
 
+    await guard.async_prepare(context=context)
     result = await client.async_play_song(normalized_song_id)
     response: dict[str, Any] = {
         "status": "accepted",
@@ -276,11 +281,13 @@ def _collection_response_base(
 
 async def async_play_collection(
     client: MPDServerClient,
+    guard: DenonPlaybackGuard,
     source_type: str,
     *,
     source_id: str | None = None,
     query: str | None = None,
     randomize: bool = False,
+    context: Context | None = None,
 ) -> dict[str, Any]:
     """Preflight one scoped collection and play it as a single mutation."""
     source_type, source_id, query = _normalize_collection_args(
@@ -303,6 +310,7 @@ async def async_play_collection(
     if not _has_collection_members(preflight):
         return {"status": "no_match", **response}
 
+    await guard.async_prepare(context=context)
     result = await client.async_play_collection(
         source_type,
         source_id=source_id,
@@ -325,8 +333,10 @@ async def async_play_collection(
 
 async def async_random_library_play(
     client: MPDServerClient,
+    guard: DenonPlaybackGuard,
     *,
     chooser: Callable[[Sequence[str]], str] | None = None,
+    context: Context | None = None,
 ) -> dict[str, Any]:
     """Choose one available library song and start a new TRACK context."""
     payload = await client.async_list_songs()
@@ -352,6 +362,7 @@ async def async_random_library_play(
     if song_id not in candidates:
         raise ValueError("chooser returned a song outside the available library")
 
+    await guard.async_prepare(context=context)
     result = await client.async_start_track(song_id)
     response: dict[str, Any] = {"status": "accepted", "song_id": song_id}
     context_id = result.get("context_id")
@@ -360,7 +371,7 @@ async def async_random_library_play(
     return response
 
 
-def _single_runtime_client(hass: HomeAssistant) -> MPDServerClient:
+def _single_runtime(hass: HomeAssistant) -> Mapping[str, Any]:
     domain_data = hass.data.get(DOMAIN)
     if not isinstance(domain_data, dict) or len(domain_data) != 1:
         count = len(domain_data) if isinstance(domain_data, dict) else 0
@@ -368,10 +379,29 @@ def _single_runtime_client(hass: HomeAssistant) -> MPDServerClient:
             f"{DOMAIN} service requires exactly one loaded config entry; found {count}"
         )
     runtime = next(iter(domain_data.values()))
-    client = runtime.get("client") if isinstance(runtime, Mapping) else None
+    if not isinstance(runtime, Mapping):
+        raise HomeAssistantError("MPD-Server runtime is unavailable")
+    return runtime
+
+
+def _single_runtime_client(hass: HomeAssistant) -> MPDServerClient:
+    client = _single_runtime(hass).get("client")
     if client is None:
         raise HomeAssistantError("MPD-Server runtime client is unavailable")
     return client
+
+
+def _single_runtime_playback(
+    hass: HomeAssistant,
+) -> tuple[MPDServerClient, DenonPlaybackGuard]:
+    runtime = _single_runtime(hass)
+    client = runtime.get("client")
+    guard = runtime.get("receiver_guard")
+    if client is None:
+        raise HomeAssistantError("MPD-Server runtime client is unavailable")
+    if guard is None:
+        raise HomeAssistantError("MPD-Server receiver guard is unavailable")
+    return client, guard
 
 
 def _service_error(err: MPDServerError) -> HomeAssistantError:
@@ -393,21 +423,27 @@ def register_services(hass: HomeAssistant) -> None:
 
     async def async_handle_play_song(call: ServiceCall) -> dict[str, Any]:
         try:
+            client, guard = _single_runtime_playback(hass)
             return await async_play_song(
-                _single_runtime_client(hass),
+                client,
+                guard,
                 call.data["song_id"],
+                context=call.context,
             )
         except MPDServerError as err:
             raise _service_error(err) from err
 
     async def async_handle_play_collection(call: ServiceCall) -> dict[str, Any]:
         try:
+            client, guard = _single_runtime_playback(hass)
             return await async_play_collection(
-                _single_runtime_client(hass),
+                client,
+                guard,
                 call.data["source_type"],
                 source_id=call.data.get("source_id"),
                 query=call.data.get("query"),
                 randomize=call.data["randomize"],
+                context=call.context,
             )
         except MPDServerError as err:
             raise _service_error(err) from err

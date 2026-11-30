@@ -381,6 +381,14 @@ async def _loaded_runtime(hass):
         )
         entry.add_to_hass(hass)
         assert await hass.config_entries.async_setup(entry.entry_id)
+        hass.states.async_set(
+            DENON_ENTITY_ID,
+            "on",
+            {
+                "source": DENON_MUSIC_SOURCE,
+                "sound_mode": DENON_MUSIC_SOUND_MODE,
+            },
+        )
         try:
             yield wire, server, entry, hass.data[DOMAIN][entry.entry_id]
         finally:
@@ -538,7 +546,7 @@ async def test_point_play_tool_uses_song_path_and_never_collection_path(
         result = await tool.async_call(
             hass,
             _tool_input(tool, song_id="search-7"),
-            SimpleNamespace(),
+            SimpleNamespace(context=Context()),
         )
 
         assert result.data["status"] == "accepted"
@@ -563,7 +571,7 @@ async def test_random_library_from_artist_pending_uses_track_start_and_replaces_
         result = await tool.async_call(
             hass,
             _tool_input(tool),
-            SimpleNamespace(),
+            SimpleNamespace(context=Context()),
         )
 
         assert result.data == {
@@ -593,7 +601,7 @@ async def test_scoped_artist_random_stays_one_collection_mutation_and_never_uses
                 source_id="artist-1",
                 randomize=True,
             ),
-            SimpleNamespace(),
+            SimpleNamespace(context=Context()),
         )
 
         assert result.data["status"] == "accepted"

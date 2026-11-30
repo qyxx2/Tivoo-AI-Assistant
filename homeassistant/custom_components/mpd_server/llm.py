@@ -21,6 +21,7 @@ from homeassistant.helpers.llm import (
 from .client import MPDServerClient, MPDServerError
 from .const import DOMAIN
 from .coordinator import MPDServerCoordinator
+from .receiver import DenonPlaybackGuard, ReceiverFailure
 from .services import (
     V1_COLLECTION_TYPES,
     async_play_collection,
@@ -49,9 +50,7 @@ def _annotations(*, read_only: bool) -> ToolAnnotations:
     )
 
 
-def _runtime(
-    hass: HomeAssistant,
-) -> tuple[MPDServerClient, MPDServerCoordinator]:
+def _single_runtime(hass: HomeAssistant) -> Mapping[str, Any]:
     domain_data = hass.data.get(DOMAIN)
     if not isinstance(domain_data, dict) or len(domain_data) != 1:
         count = len(domain_data) if isinstance(domain_data, dict) else 0
@@ -61,6 +60,13 @@ def _runtime(
     runtime = next(iter(domain_data.values()))
     if not isinstance(runtime, Mapping):
         raise HomeAssistantError("MPD-Server runtime is unavailable")
+    return runtime
+
+
+def _runtime(
+    hass: HomeAssistant,
+) -> tuple[MPDServerClient, MPDServerCoordinator]:
+    runtime = _single_runtime(hass)
     client = runtime.get("client")
     coordinator = runtime.get("coordinator")
     if client is None:
@@ -70,8 +76,25 @@ def _runtime(
     return client, coordinator
 
 
+def _playback_runtime(
+    hass: HomeAssistant,
+) -> tuple[MPDServerClient, DenonPlaybackGuard]:
+    runtime = _single_runtime(hass)
+    client = runtime.get("client")
+    guard = runtime.get("receiver_guard")
+    if client is None:
+        raise HomeAssistantError("MPD-Server runtime client is unavailable")
+    if guard is None:
+        raise HomeAssistantError("MPD-Server receiver guard is unavailable")
+    return client, guard
+
+
 def _tool_error(err: MPDServerError) -> HomeAssistantError:
     return HomeAssistantError(f"{err.code}: {err.message}")
+
+
+def _receiver_tool_error(err: ReceiverFailure) -> HomeAssistantError:
+    return HomeAssistantError(f"{err.code}: {err.user_message}")
 
 
 def _song_summary(
@@ -271,9 +294,16 @@ class PlaySongTool(Tool):
         tool_input: ToolInput,
         llm_context: LLMContext,
     ) -> ToolResult:
-        client, _ = _runtime(hass)
+        client, guard = _playback_runtime(hass)
         try:
-            result = await async_play_song(client, tool_input.tool_args["song_id"])
+            result = await async_play_song(
+                client,
+                guard,
+                tool_input.tool_args["song_id"],
+                context=llm_context.context,
+            )
+        except ReceiverFailure as err:
+            raise _receiver_tool_error(err) from err
         except MPDServerError as err:
             raise _tool_error(err) from err
         except ValueError as err:
@@ -312,15 +342,19 @@ class PlayCollectionTool(Tool):
         tool_input: ToolInput,
         llm_context: LLMContext,
     ) -> ToolResult:
-        client, _ = _runtime(hass)
+        client, guard = _playback_runtime(hass)
         try:
             result = await async_play_collection(
                 client,
+                guard,
                 tool_input.tool_args["source_type"],
                 source_id=tool_input.tool_args.get("source_id"),
                 query=tool_input.tool_args.get("query"),
                 randomize=tool_input.tool_args.get("randomize", False),
+                context=llm_context.context,
             )
+        except ReceiverFailure as err:
+            raise _receiver_tool_error(err) from err
         except MPDServerError as err:
             raise _tool_error(err) from err
         except ValueError as err:
@@ -348,9 +382,13 @@ class RandomLibraryPlayTool(Tool):
         tool_input: ToolInput,
         llm_context: LLMContext,
     ) -> ToolResult:
-        client, _ = _runtime(hass)
+        client, guard = _playback_runtime(hass)
         try:
-            result = await async_random_library_play(client)
+            result = await async_random_library_play(
+                client, guard, context=llm_context.context
+            )
+        except ReceiverFailure as err:
+            raise _receiver_tool_error(err) from err
         except MPDServerError as err:
             raise _tool_error(err) from err
         except ValueError as err:

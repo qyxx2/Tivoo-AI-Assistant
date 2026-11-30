@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import voluptuous as vol
 from custom_components.mpd_server.const import DOMAIN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -136,6 +136,17 @@ class FakeClient:
         return payload
 
 
+class FakeGuard:
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.calls: list[Context | None] = []
+        self.error = error
+
+    async def async_prepare(self, *, context: Context | None = None) -> None:
+        self.calls.append(context)
+        if self.error is not None:
+            raise self.error
+
+
 async def test_search_uses_canonical_total_bounded_preview_and_real_groups() -> None:
     from custom_components.mpd_server.services import async_search_music
 
@@ -186,13 +197,36 @@ async def test_search_rejects_invalid_query_or_preview_limit(
         await async_search_music(FakeClient(), query, preview_limit)
 
 
-async def test_play_song_uses_normal_song_play_and_returns_bounded_fact() -> None:
+async def test_play_song_validates_before_guard_and_blocks_mutation_on_guard_failure() -> (
+    None
+):
     from custom_components.mpd_server.services import async_play_song
 
     client = FakeClient()
+    guard = FakeGuard(error=HomeAssistantError("prepare failed"))
 
-    result = await async_play_song(client, "song-2")
+    with pytest.raises(ValueError, match="song_id must be a non-empty string"):
+        await async_play_song(client, guard, "   ")
+    assert guard.calls == []
+    assert client.calls == []
 
+    context = Context()
+    with pytest.raises(HomeAssistantError, match="prepare failed"):
+        await async_play_song(client, guard, "song-2", context=context)
+    assert guard.calls == [context]
+    assert client.calls == []
+
+
+async def test_play_song_guards_then_uses_normal_song_play() -> None:
+    from custom_components.mpd_server.services import async_play_song
+
+    client = FakeClient()
+    guard = FakeGuard()
+    context = Context()
+
+    result = await async_play_song(client, guard, "song-2", context=context)
+
+    assert guard.calls == [context]
     assert client.calls == [("play_song", "song-2")]
     assert result == {
         "status": "accepted",
@@ -223,6 +257,7 @@ async def test_play_collection_rejects_non_v1_or_invalid_argument_shapes(
     with pytest.raises(ValueError):
         await async_play_collection(
             FakeClient(),
+            FakeGuard(),
             source_type,
             source_id=source_id,
             query=query,
@@ -249,14 +284,19 @@ async def test_play_collection_accepts_each_v1_argument_shape(
     from custom_components.mpd_server.services import async_play_collection
 
     client = FakeClient()
+    guard = FakeGuard()
+    context = Context()
 
     result = await async_play_collection(
         client,
+        guard,
         source_type,
         source_id=source_id,
         query=query,
+        context=context,
     )
 
+    assert guard.calls == [context]
     assert client.calls == [
         ("build_collection", (source_type, source_id, query)),
         ("play_collection", (source_type, source_id, query, False)),
@@ -273,9 +313,10 @@ async def test_empty_collection_preflight_returns_no_match_without_mutation() ->
     from custom_components.mpd_server.services import async_play_collection
 
     client = FakeClient()
+    guard = FakeGuard()
     client.collection_payload["song_ids"] = []
 
-    result = await async_play_collection(client, "ARTIST", source_id="artist-1")
+    result = await async_play_collection(client, guard, "ARTIST", source_id="artist-1")
 
     assert result == {
         "status": "no_match",
@@ -283,6 +324,7 @@ async def test_empty_collection_preflight_returns_no_match_without_mutation() ->
         "source_id": "artist-1",
         "randomize": False,
     }
+    assert guard.calls == []
     assert client.calls == [
         ("build_collection", ("ARTIST", "artist-1", None)),
     ]
@@ -292,14 +334,19 @@ async def test_nonempty_collection_is_played_once_with_scope_and_randomize() -> 
     from custom_components.mpd_server.services import async_play_collection
 
     client = FakeClient()
+    guard = FakeGuard()
+    context = Context()
 
     result = await async_play_collection(
         client,
+        guard,
         "ARTIST",
         source_id="artist-1",
         randomize=True,
+        context=context,
     )
 
+    assert guard.calls == [context]
     assert client.calls == [
         ("build_collection", ("ARTIST", "artist-1", None)),
         ("play_collection", ("ARTIST", "artist-1", None, True)),
@@ -319,6 +366,8 @@ async def test_random_library_filters_available_and_starts_new_track_context() -
     from custom_components.mpd_server.services import async_random_library_play
 
     client = FakeClient()
+    guard = FakeGuard()
+    context = Context()
     client.list_songs_payload = {
         "items": [
             {"song_id": "song-a", "availability_status": "MISSING"},
@@ -331,11 +380,14 @@ async def test_random_library_filters_available_and_starts_new_track_context() -
 
     result = await async_random_library_play(
         client,
+        guard,
         chooser=lambda candidates: (
             "song-b" if list(candidates) == ["song-b", "song-d"] else "wrong"
         ),
+        context=context,
     )
 
+    assert guard.calls == [context]
     assert client.calls == [
         ("list_songs", None),
         ("start_track", "song-b"),
@@ -351,6 +403,7 @@ async def test_random_library_empty_available_set_has_no_mutation() -> None:
     from custom_components.mpd_server.services import async_random_library_play
 
     client = FakeClient()
+    guard = FakeGuard()
     client.list_songs_payload = {
         "items": [
             {"song_id": "song-a", "availability_status": "MISSING"},
@@ -359,9 +412,10 @@ async def test_random_library_empty_available_set_has_no_mutation() -> None:
         "count": 2,
     }
 
-    result = await async_random_library_play(client)
+    result = await async_random_library_play(client, guard)
 
     assert result == {"status": "no_match"}
+    assert guard.calls == []
     assert client.calls == [("list_songs", None)]
 
 
@@ -385,6 +439,32 @@ async def test_public_services_use_only_runtime_and_return_bounded_responses(
     assert result is not None
     assert result["total"] == 50
     assert len(result["preview"]) == 3
+
+
+async def test_play_song_service_uses_runtime_guard_and_preserves_context(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.mpd_server.services import register_services
+
+    client = FakeClient()
+    guard = FakeGuard()
+    hass.data[DOMAIN] = {"entry-1": {"client": client, "receiver_guard": guard}}
+    register_services(hass)
+    context = Context()
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        "play_song",
+        {"song_id": "song-2"},
+        blocking=True,
+        return_response=True,
+        context=context,
+    )
+
+    assert result is not None
+    assert result["song_id"] == "song-2"
+    assert guard.calls == [context]
+    assert client.calls == [("play_song", "song-2")]
 
 
 async def test_public_service_refuses_when_no_entry_is_loaded(
