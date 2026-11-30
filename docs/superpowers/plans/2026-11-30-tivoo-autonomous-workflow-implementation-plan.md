@@ -152,7 +152,7 @@ Code Asset Runner：
 
 ### Post-B0 外部前置能力冻结（2026-11-30）
 
-**当前进度：B0 已完成并提交；Post-B0 外部资格与 canonical authority 已在 `b1d4bd4` 冻结。下一实现批次是 B1。**
+**当前进度：B0 已完成并提交；Post-B0 外部资格与 canonical authority 已在 `b1d4bd4` 冻结；B1 已完成本批实现与验证。下一实现批次是 B2。**
 
 后续 Batch 开始前统一引用 `docs/superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md`；运行时资格单一权威为 `docs/superpowers/reports/evidence/autonomous-workflow-qualification.json`，部署时原样放入 HA 默认 `/config/tivoo_autonomous_workflow_qualification.json`。B0/Post-B0 原始 evidence 只作为证据来源，不再分别作为 loader 输入。该补充资格已在真实 NAS/HA 环境确认：B1 `/config` 同目录 `os.replace` 可用；B8 使用 HA `async_track_time_change` + `find_next_time_expression_time` 的本地时区/DST 语义；Deep Reasoner 已有可用 DashScope OpenAI-compatible `/chat/completions` 入口，`qwen3.8-flash` 的 function tool calling 与 strict `json_schema` 均实测通过；Qwen Gateway `GET /api/memory` 可作为只读 User Context Bridge；当前 Qwen bridge 不提供单次 tool-disable/verbatim 保证且是 single-owner，因此精确信息冻结为 deterministic TTS fallback。Builder 容器仍由 B11 创建，不把“当前不存在”解释成外部能力不可实现。
 
@@ -176,14 +176,14 @@ Code Asset Runner：
 - RegistryPersistenceAdapter.path = hass.config.path("tivoo/control-center/workflows/registry.json")
 
 **Steps:**
-- [ ] Step 1: RED schema limits：trigger enum、step enum、repeat bound、static node <=256、nesting <=16、reserved vars、UUID/timezone/timestamps。
-- [ ] Step 2: RED atomic persistence：temp same dir、close before os.replace、load round-trip、malformed JSON fail closed。
-- [ ] Step 3: RED failure injection：encode/write/close/replace 任一失败向上抛且旧文件仍可 load。
-- [ ] Step 4: 最小实现 value model + serializer；不引入 Pydantic 若现有标准 dataclass/typing 足够。
-- [ ] Step 5: 最小实现 async file boundary；文件 IO 通过 hass.async_add_executor_job 或等价 verified boundary。
-- [ ] Step 6: GREEN focused tests + compileall。
-- [ ] Step 7: review：registry JSON 不含 secret/raw ConfigEntry/runtime object；git diff --check。
-- [ ] Step 8: Commit: git commit -m "feat(workflows): add v1 schema and atomic registry persistence"
+- [x] Step 1: RED schema limits：trigger enum、step enum、repeat bound、static node <=256、nesting <=16、reserved vars、UUID/timezone/timestamps。
+- [x] Step 2: RED atomic persistence：temp same dir、close before os.replace、load round-trip、malformed JSON fail closed。
+- [x] Step 3: RED failure injection：encode/write/close/replace 任一失败向上抛且旧文件仍可 load。
+- [x] Step 4: 最小实现 value model + serializer；不引入 Pydantic 若现有标准 dataclass/typing 足够。
+- [x] Step 5: 最小实现 async file boundary；文件 IO 通过 hass.async_add_executor_job 或等价 verified boundary。
+- [x] Step 6: GREEN focused tests + compileall。
+- [x] Step 7: review：registry JSON 不含 secret/raw ConfigEntry/runtime object；git diff --check。
+- [x] Step 8: Commit: git commit -m "feat(workflows): add v1 schema and atomic registry persistence"
 
 **Stop after this commit.**
 
