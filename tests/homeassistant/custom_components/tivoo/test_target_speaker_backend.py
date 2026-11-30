@@ -405,13 +405,20 @@ async def test_scheduler_keeps_one_inflight_and_only_latest_pending_window() -> 
         await scheduler.async_close()
 
 
-async def test_scheduler_stale_inference_degrades_instead_of_delivering_result() -> (
-    None
-):
+async def test_scheduler_stale_inference_degrades_instead_of_delivering_result(
+    monkeypatch,
+) -> None:
+    now = 0.0
+    monkeypatch.setattr(
+        "custom_components.tivoo.target_speaker.window.time",
+        SimpleNamespace(monotonic=lambda: now),
+    )
+
     class SlowClient(_RecordingClient):
         async def async_analyze(self, session_id, start_offset, end_offset, pcm):
+            nonlocal now
             self.calls.append((session_id, start_offset, end_offset, pcm))
-            await asyncio.sleep(0.02)
+            now = 0.02
             return _analysis(session_id, start_offset, end_offset)
 
     client = SlowClient()
@@ -421,14 +428,14 @@ async def test_scheduler_stale_inference_degrades_instead_of_delivering_result()
         client,
         on_analysis=lambda _session_id, analysis: analyses.append(analysis),
         on_degraded=lambda _session_id, reason: degraded.append(reason),
-        freshness_ms=1,
+        freshness_ms=10,
     )
     try:
         _feed_20ms_frames(scheduler, count=50)
         for _ in range(10):
             if degraded:
                 break
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
         assert analyses == []
         assert degraded == ["stale_result"]
     finally:

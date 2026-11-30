@@ -37,6 +37,7 @@ from .const import DOMAIN
 from .control_center.observer import ControlCenterObserver
 from .diagnostics import TYPE_FOLLOWUP_OPEN, TYPE_STT_READY
 from .display_state import DisplayState, ExpressionCoordinator, build_expression_command
+from .local_music import async_handle_music_quick_command
 from .local_pipeline import validate_tivoo_local_pipeline
 from .prompt_audio import PromptSoundPlayer
 from .target_speaker.runtime import TargetSpeakerGuardRuntime
@@ -479,6 +480,14 @@ class AudioSessionCoordinator:
         text = turn.transcript
         if not isinstance(text, str) or not (text := text.strip()):
             return LocalRouteResult(False, "", False)
+
+        music_result = await async_handle_music_quick_command(
+            self.entity.hass, text, context=turn.context
+        )
+        if music_result == "success":
+            return LocalRouteResult(True, "", False, "action_done")
+        if music_result == "error":
+            return LocalRouteResult(True, "", False, "error")
 
         pipeline = async_get_pipeline(self.entity.hass, turn.local_pipeline_id)
         language = (

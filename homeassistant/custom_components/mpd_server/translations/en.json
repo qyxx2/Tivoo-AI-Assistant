@@ -1,0 +1,67 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure MPD Server",
+        "description": "Connect Home Assistant to the authoritative MPD-Server HTTP API.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "name": "Name"
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "Host is required",
+      "invalid_port": "Port must be between 1 and 65535"
+    }
+  },
+  "services": {
+    "search": {
+      "name": "Search music",
+      "description": "Search the authoritative MPD-Server library without changing playback.",
+      "fields": {
+        "query": {
+          "name": "Query",
+          "description": "Non-empty library search text."
+        },
+        "preview_limit": {
+          "name": "Preview limit",
+          "description": "Number of song previews to return, from 1 to 5."
+        }
+      }
+    },
+    "play_song": {
+      "name": "Play song",
+      "description": "Immediately play one known song ID while preserving normal queue context.",
+      "fields": {
+        "song_id": {
+          "name": "Song ID",
+          "description": "Exact song ID returned by MPD-Server."
+        }
+      }
+    },
+    "play_collection": {
+      "name": "Play collection",
+      "description": "Play one scoped MPD-Server collection after an authoritative non-empty preflight.",
+      "fields": {
+        "source_type": {
+          "name": "Source type",
+          "description": "Collection type exposed by the V1 integration."
+        },
+        "source_id": {
+          "name": "Source ID",
+          "description": "Required for artist, album, playlist, genre, and tag collections."
+        },
+        "query": {
+          "name": "Query",
+          "description": "Required only for search collections."
+        },
+        "randomize": {
+          "name": "Randomize",
+          "description": "Randomize only this collection without changing AutoPlay."
+        }
+      }
+    }
+  }
+}

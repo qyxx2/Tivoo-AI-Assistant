@@ -1,0 +1,65 @@
+search:
+  name: Search music
+  description: Search the authoritative MPD-Server library without changing playback.
+  fields:
+    query:
+      name: Query
+      description: Non-empty library search text.
+      required: true
+      example: "Artist One"
+      selector:
+        text: {}
+    preview_limit:
+      name: Preview limit
+      description: Number of song previews to return, from 1 to 5.
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box
+
+play_song:
+  name: Play song
+  description: Immediately play one known song ID while preserving normal queue context.
+  fields:
+    song_id:
+      name: Song ID
+      description: Exact song ID returned by MPD-Server.
+      required: true
+      selector:
+        text: {}
+
+play_collection:
+  name: Play collection
+  description: Play one scoped MPD-Server collection after an authoritative non-empty preflight.
+  fields:
+    source_type:
+      name: Source type
+      required: true
+      selector:
+        select:
+          options:
+            - ARTIST
+            - ALBUM
+            - PLAYLIST
+            - FAVORITES
+            - GENRE
+            - TAG
+            - SEARCH
+    source_id:
+      name: Source ID
+      description: Required for ARTIST, ALBUM, PLAYLIST, GENRE, and TAG.
+      selector:
+        text: {}
+    query:
+      name: Query
+      description: Required only for SEARCH.
+      selector:
+        text: {}
+    randomize:
+      name: Randomize
+      description: Randomize only this collection; does not change AutoPlay.
+      default: false
+      selector:
+        boolean: {}
