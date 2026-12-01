@@ -808,3 +808,79 @@ async def test_local_tts_prepares_real_ha_processor(qwen_satellite, monkeypatch)
         Event.RUN_START, Event.TTS_START, Event.TTS_END, Event.RUN_END,
     ]
     assert not entity.hass.data[KEY_ASSIST_PIPELINE].pipeline_runs._pipeline_runs[pipeline.id]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "创建每天七点开灯的工作流",
+        "把早安工作流改成等十分钟再开灯",
+        "深入分析这个系统的架构取舍",
+        "有哪些工作流",
+    ],
+)
+async def test_b10_workflow_and_deep_routes_never_submit_raw_text_to_qwen(
+    qwen_satellite, text
+):
+    entity, manager, _stop, bridge = qwen_satellite
+    bridge.stt_text = text
+    speech = AsyncMock()
+    entity.coordinator._async_run_local_tts = speech
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+    assert bridge.text_calls == []
+    assert bridge.create_calls == []
+    assert speech.await_count == 1
+    assert turn.workflow_route.route in {
+        "WORKFLOW_REASONING",
+        "WORKFLOW_READ",
+        "COMPLEX_REASONING",
+    }
+    assert turn.workflow_route.duration_ms >= 0
+
+
+async def test_b10_pending_interaction_precedes_side_effecting_local_intent(
+    qwen_satellite,
+):
+    from custom_components.tivoo.const import WORKFLOW_RUNTIME_DATA
+
+    entity, manager, _stop, bridge = qwen_satellite
+    # B9 state access is a local authority seam, no remote provider involved.
+    entity.hass.data[WORKFLOW_RUNTIME_DATA] = SimpleNamespace(
+        status="loaded",
+        read_service=None,
+        drafts=SimpleNamespace(
+            async_foreground=AsyncMock(
+                return_value=SimpleNamespace(
+                    status="awaiting_user",
+                    pending_confirmation=object(),
+                    pending_selection=None,
+                )
+            )
+        ),
+    )
+    entity.coordinator._async_run_local_tts = AsyncMock()
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+    entity.coordinator._async_route_local_transcript.assert_not_awaited()
+    assert not bridge.text_calls
+    assert turn.workflow_route.reason == "pending_interaction"
+
+
+async def test_b10_route_features_reach_real_control_center_log(qwen_satellite):
+    import json
+
+    from custom_components.tivoo.control_center.technical_log import TechnicalLogBuffer
+
+    entity, manager, _stop, bridge = qwen_satellite
+    bridge.stt_text = "你好"
+    buffer = TechnicalLogBuffer()
+    entity.control_center = Mock(technical_log=buffer)
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+    rows = buffer.query(turn_id=turn.context.id, search="Workflow route ")
+    assert len(rows) == 1
+    record = json.loads(rows[0].message.removeprefix("Workflow route "))
+    assert record["route"] == "FAST"
+    assert record["duration_ms"] >= 0
+    assert record["features"]["action_count"] == 0

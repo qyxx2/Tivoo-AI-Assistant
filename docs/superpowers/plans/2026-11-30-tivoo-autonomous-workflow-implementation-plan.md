@@ -488,14 +488,16 @@ Code Asset Runner：
 - handoff_workflow_request / delegate_reasoning 只创建 Orchestrator request，不携带 IR/mutation。
 
 **Steps:**
-- [ ] Step 1: RED precedence：pending interaction > existing local intent > WORKFLOW_READ > workflow create/revise > complex analysis > FAST。
-- [ ] Step 2: RED natural-language create/revise 从不先让 Qwen 生成 IR。
-- [ ] Step 3: RED WORKFLOW_READ 只调 ReadService，不调 Deep Reasoner；unknown facts 保持 unknown。
-- [ ] Step 4: RED read-only LLM tool schema 不存在 expected_revision/create/delete/update/enable。
-- [ ] Step 5: RED tools bounded/paged；多候选只返回 presentation data，不授权 Qwen 自选。
-- [ ] Step 6: 接入 assist_satellite，在保持现有 local path 和 Qwen owner lifecycle 下替换单一 else 分支。
-- [ ] Step 7: GREEN local/Qwen regressions + route duration feature record。
-- [ ] Step 8: Commit: git commit -m "feat(workflows): route authoritative workflow reads locally"
+- [x] Step 1: RED precedence：pending interaction > existing local intent > WORKFLOW_READ > workflow create/revise > complex analysis > FAST。
+- [x] Step 2: RED natural-language create/revise 从不先让 Qwen 生成 IR。
+- [x] Step 3: RED WORKFLOW_READ 只调 ReadService，不调 Deep Reasoner；unknown facts 保持 unknown。
+- [x] Step 4: RED read-only LLM tool schema 不存在 expected_revision/create/delete/update/enable。
+- [x] Step 5: RED tools bounded/paged；多候选只返回 presentation data，不授权 Qwen 自选。
+- [x] Step 6: 接入 assist_satellite，在保持现有 local path 和 Qwen owner lifecycle 下替换单一 else 分支。
+- [x] Step 7: GREEN local/Qwen regressions + route duration feature record。
+- [x] Step 8: Commit: git commit -m "feat(workflows): route authoritative workflow reads locally"
+
+**B10 记录：** [Router / 权威查询 / Qwen 只读工具实现与验证](../reports/2026-12-01-autonomous-workflow-b10-router-read-tools.md)。仅完成本批，后续从 B11 开始。
 
 **Stop after this commit.**
 

@@ -239,3 +239,36 @@ Bridge 返回 `QwenResult`，保留精确最终文本和 turn/response identity�
 保留最多 5 秒；接收者必须传匹配 `parent_session_id`，禁止连接缺失时重连冒充续聊。
 只有未来 B8.6 的授权调用者可以设置该标志；当前 Satellite 不解析问号，不发 0x27。
 旧 owner 的重复 close 不关闭已保留的连接；超时、异常及 unload 均关闭。
+
+## Autonomous Workflow B10（代码交付，未部署）
+
+B10 在现有 HA Assist 工具面增加以下原始工具名候选，继续使用同一 MCP server：
+
+- `tivoo__workflow_search` / `tivoo__workflow_get` / `tivoo__workflow_list`
+- `tivoo__workflow_recent_runs` / `tivoo__workflow_run_get`
+- `tivoo__workflow_recent_voice_links`
+- `tivoo__handoff_workflow_request` / `tivoo__delegate_reasoning`
+
+前六个工具只读取当前 HA 全局 WorkflowRuntime 的 Registry/Run Journal 或同 endpoint 的
+Interaction Link 权威回读，不读取某个 ConfigEntry 的 first-entry 缓存。查询不调用 Deep
+Reasoner，也不返回完整 IR、动作参数、Journal、输出大对象或其他 endpoint 的 pending。
+缺少 runtime/Journal/Link/endpoint identity 时返回 `unavailable`；事实缺失保留 null/unknown。
+search/list/recent_runs/voice_links 的 limit 分别为 10/50/20/10；run history 支持
+`before`（前页最后一个 run/event ID）。结果按 UTF-8 序列化限制 32 KiB，裁剪显式标记
+`truncated`，分页游标跟随最后实际返回的行。list/search 受现有 ReadService 上限约束，
+不声称可翻阅完整 Registry。多候选只提供 presentation，不授权模型自行选择，后续选择
+交互由后端负责。B9 Link 尚未装配时，recent_voice_links 明确不可用，不虚构记录。
+
+handoff/delegate 只接受 original_user_text、reason、source_turn_id，不接受 IR、candidate、
+expected_revision 或 mutation；B10 仅返回带 request_id 的明确不可用占位，尚未受理云端任务、
+创建正式 Draft 或提交工作流。完整状态机与 Reasoner 装配属于后续 owning batches。
+
+STT 后 pending 交互优先，其次现有确定性 local intent、WORKFLOW_READ、工作流创建/修改、
+深度分析，剩余走原 Qwen FAST。route/features/duration_ms 附着当前 turn，并进入既有
+Control Center technical log，不进入 PCM 热路径。WORKFLOW_READ 由 Python 直接读权威数据；
+由于冻结资格仍未证明 Qwen 单轮禁工具/verbatim，使用确定性文本和现有 HA 本地 TTS owner，
+不将权威 facts 交给有工具权限的 Qwen 重新规划；不把生成文本视为播放完成。
+
+生产仍需后续批次按实际 NAS `tools/list` 核对 exact names、现有总工具数及 64-policy 上限，
+然后更新明确 allowlist。保留 32 KiB result、每工具每轮 2 次等既有限制，不能用通配绕过。
+本批没有修改 NAS allowlist、Prompt、Token、环境变量，未部署或重启服务，未进行有声测试。

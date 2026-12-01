@@ -4,6 +4,7 @@ import probatio
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.llm import (
     LLM_API_ASSIST,
     LLMContext,
@@ -76,6 +77,7 @@ from .const import (
     SERVICE_SHOW_VISUALIZATION,
     SERVICE_START_COUNTDOWN,
     SERVICE_STOP_COUNTDOWN,
+    WORKFLOW_RUNTIME_DATA,
 )
 from .device_commands import AUDIO_SOURCES, GAME_CONTROLS, WEATHER_CODES
 from .rendering import FONT_NAMES
@@ -507,6 +509,147 @@ def _tools() -> list[Tool]:
     ]
 
 
+class _WorkflowTool(Tool):
+    """Validated, bounded reads or an explicitly unavailable reasoning request."""
+
+    integration = DOMAIN
+
+    def __init__(self, operation: str, fields: dict, *, request: bool = False):
+        self.operation = operation
+        self.name = f"tivoo__{operation}"
+        self.title = operation.replace("_", " ")
+        self.description = (
+            "Create only a reasoning request placeholder, never IR or a mutation."
+            if request
+            else "Read current local workflow facts. Missing facts are unknown; never "
+            "fill status, result or next run from memory. Multiple candidates are "
+            "presentation only: ask the user and use the backend selection flow; "
+            "never choose a target yourself. No write authority."
+        )
+        self.description += f" {DEVICE_ALIAS_DESCRIPTION}"
+        self.parameters = _schema(fields)
+        self.annotations = ToolAnnotations(
+            read_only=not request,
+            destructive=False,
+            idempotent=not request,
+            open_world=False,
+        )
+        self.request = request
+
+    async def async_call(self, hass, tool_input, llm_context) -> ToolResult:
+        from .workflows.orchestrator import WorkflowOrchestrator, bounded_result
+
+        try:
+            args = self.parameters(dict(tool_input.tool_args))
+        except probatio.Invalid:
+            return ToolResult(data={"status": "invalid_request"}, error=True)
+        # MCP may omit device identity. Never infer a default/first endpoint or
+        # accept a model-supplied endpoint_id to access private interaction state.
+        endpoint_id = None
+        if llm_context.device_id:
+            device = dr.async_get(hass).async_get(llm_context.device_id)
+            if device:
+                runtime = hass.data.get(WORKFLOW_RUNTIME_DATA)
+                endpoints = getattr(runtime, "endpoint_registry", None)
+                entries = {
+                    entry
+                    for entry in device.config_entries
+                    if endpoints and endpoints.get(entry)
+                }
+                if len(entries) == 1:
+                    endpoint_id = entries.pop()
+        orchestrator = WorkflowOrchestrator(hass)
+        try:
+            if self.request:
+                result = bounded_result(
+                    orchestrator.create_request(
+                        args["original_user_text"],
+                        endpoint_id=endpoint_id,
+                        source_turn_id=args["source_turn_id"],
+                        reason=args["reason"],
+                        route="WORKFLOW_REASONING"
+                        if self.operation == "handoff_workflow_request"
+                        else "COMPLEX_REASONING",
+                    )
+                )
+            else:
+                result = await orchestrator.async_read(
+                    self.operation, args, endpoint_id=endpoint_id
+                )
+        except (ValueError, TypeError):
+            return ToolResult(data={"status": "invalid_request"}, error=True)
+        except Exception:  # noqa: BLE001 - isolate authority IO from other Assist tools
+            return ToolResult(data={"status": "unavailable"}, error=True)
+        return ToolResult(
+            data=result, error=result.get("status") not in {"ok", "not_found"}
+        )
+
+
+def workflow_tools() -> list[Tool]:
+    """Candidate Assist tool names; NAS allowlist still needs real discovery."""
+    text = probatio.All(str, probatio.Length(min=1, max=300))
+    identity = probatio.All(str, probatio.Length(min=1, max=128))
+    return [
+        _WorkflowTool(
+            "workflow_search",
+            {
+                probatio.Required("query"): text,
+                probatio.Optional("limit"): _integer_range(1, 10),
+            },
+        ),
+        _WorkflowTool("workflow_get", {probatio.Required("workflow_id"): identity}),
+        _WorkflowTool(
+            "workflow_list",
+            {
+                probatio.Optional("enabled"): bool,
+                probatio.Optional("runtime_status"): probatio.In(
+                    ("ready", "degraded", "unavailable", "running")
+                ),
+                probatio.Optional("limit"): _integer_range(1, 50),
+            },
+        ),
+        _WorkflowTool(
+            "workflow_recent_runs",
+            {
+                probatio.Optional("workflow_id"): identity,
+                probatio.Optional("status"): probatio.In(
+                    (
+                        "running",
+                        "verified_success",
+                        "accepted_unverified",
+                        "partial",
+                        "failed",
+                        "cancelled",
+                        "interrupted",
+                        "missed",
+                    )
+                ),
+                probatio.Optional("limit"): _integer_range(1, 20),
+                probatio.Optional("before"): identity,
+            },
+        ),
+        _WorkflowTool("workflow_run_get", {probatio.Required("run_id"): identity}),
+        _WorkflowTool(
+            "workflow_recent_voice_links",
+            {probatio.Optional("limit"): _integer_range(1, 10)},
+        ),
+        *[
+            _WorkflowTool(
+                name,
+                {
+                    probatio.Required("original_user_text"): probatio.All(
+                        str, probatio.Length(min=1, max=4000)
+                    ),
+                    probatio.Required("reason"): text,
+                    probatio.Required("source_turn_id"): identity,
+                },
+                request=True,
+            )
+            for name in ("handoff_workflow_request", "delegate_reasoning")
+        ],
+    ]
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -516,4 +659,4 @@ def async_get_tools(
         return None
     if not hass.config_entries.async_loaded_entries(DOMAIN):
         return None
-    return LLMTools(tools=_tools())
+    return LLMTools(tools=_tools() + workflow_tools())

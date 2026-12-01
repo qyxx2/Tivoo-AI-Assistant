@@ -138,6 +138,14 @@ async def test_tivoo_assist_api_registers_all_current_tools(
         "tivoo__ShowVisualization",
         "tivoo__StartCountdown",
         "tivoo__StopCountdown",
+        "tivoo__workflow_search",
+        "tivoo__workflow_get",
+        "tivoo__workflow_list",
+        "tivoo__workflow_recent_runs",
+        "tivoo__workflow_run_get",
+        "tivoo__workflow_recent_voice_links",
+        "tivoo__handoff_workflow_request",
+        "tivoo__delegate_reasoning",
     }
 
 
@@ -161,7 +169,7 @@ async def test_all_tivoo_mcp_tools_describe_wali_alias(hass, enable_custom_integ
     await _loaded_entry(hass)
     api = await _assist_api(hass)
     tools = [tool for tool in api.tools if tool.integration == DOMAIN]
-    assert len(tools) == 28
+    assert len(tools) == 36
     for tool in tools:
         assert tool.name.startswith("tivoo__")
         assert "瓦力" in tool.description, tool.name

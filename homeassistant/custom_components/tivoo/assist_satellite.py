@@ -8,7 +8,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 from homeassistant.components import conversation, wake_word
@@ -42,6 +42,8 @@ from .local_pipeline import validate_tivoo_local_pipeline
 from .prompt_audio import PromptSoundPlayer
 from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
+from .workflows.orchestrator import WorkflowOrchestrator
+from .workflows.router import ConversationRouter, RouteDecision
 
 if TYPE_CHECKING:
     from .qwen_realtime import QwenRealtimeBridge, QwenResult, QwenTurnOwner
@@ -123,6 +125,8 @@ class _Turn:
     transcript: str | None = None
     local_ack_playback_id: str | None = None
     qwen_parent_session_id: str | None = None
+    workflow_route: RouteDecision | None = None
+    workflow_request: dict | None = None
 
 
 class AudioSessionCoordinator:
@@ -544,6 +548,47 @@ class AudioSessionCoordinator:
 
         return LocalRouteResult(False, "", False)
 
+    async def _async_route_transcript(self, turn: _Turn) -> LocalRouteResult:
+        """Pending state precedes local actions; a local miss gets hard routing."""
+        orchestrator = WorkflowOrchestrator(self.entity.hass)
+        state = await orchestrator.endpoint_state(self.entity.unique_id)
+        if self._turn is not turn or turn.error:
+            return LocalRouteResult(True, "", False)
+        local = LocalRouteResult(False, "", False)
+        if not state.get("pending_interaction"):
+            local = await self._async_route_local_transcript(turn)
+        if self._turn is not turn or turn.error:
+            return LocalRouteResult(True, "", False)
+        state["local_intent_matched"] = local.handled
+        decision = ConversationRouter().route(turn.transcript or "", state)
+        turn.workflow_route = decision
+        # Only bounded route/features/timing; no transcript or PCM in diagnostics.
+        self._technical(
+            "tivoo", "INFO", "Workflow route " + json.dumps(asdict(decision)), turn
+        )
+        if decision.route == "LOCAL":
+            return local
+        if decision.route == "FAST":
+            return local
+        if decision.route == "WORKFLOW_READ":
+            facts = await orchestrator.async_handle_read(
+                turn.transcript,
+                endpoint_id=self.entity.unique_id,
+            )
+            speech = facts.speech
+        else:
+            turn.workflow_request = orchestrator.create_request(
+                turn.transcript,
+                endpoint_id=self.entity.unique_id,
+                source_turn_id=turn.context.id,
+                route=decision.route,
+                reason=decision.reason,
+            )
+            speech = "当前深度处理尚未接入，这次请求没有提交或执行。"
+        if self._turn is not turn or turn.error:
+            return LocalRouteResult(True, "", False)
+        return LocalRouteResult(True, speech, False)
+
     async def _async_run_local_ack(self, turn: _Turn, result: str) -> None:
         """Start one S3-resident local action acknowledgement."""
         playback_id = str(uuid.uuid4())
@@ -747,9 +792,7 @@ class AudioSessionCoordinator:
                             and turn.valid_stt
                             and turn.transcript
                         ):
-                            local_route = await self._async_route_local_transcript(
-                                turn
-                            )
+                            local_route = await self._async_route_transcript(turn)
                             # The route may have awaited while its turn was retired.
                             if self._turn is turn and not turn.error:
                                 self._observe(
@@ -758,6 +801,8 @@ class AudioSessionCoordinator:
                                     response_kind=local_route.response_type or "sentence",
                                     speech=local_route.speech,
                                 )
+                            if self._turn is not turn or turn.error:
+                                return
                             if local_route.handled:
                                 if (
                                     turn.qwen_parent_session_id

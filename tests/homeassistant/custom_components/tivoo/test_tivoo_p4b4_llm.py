@@ -123,6 +123,14 @@ async def test_p4b4_media_tools_are_registered_for_assist(
         "tivoo__ShowVisualization",
         "tivoo__StartCountdown",
         "tivoo__StopCountdown",
+        "tivoo__workflow_search",
+        "tivoo__workflow_get",
+        "tivoo__workflow_list",
+        "tivoo__workflow_recent_runs",
+        "tivoo__workflow_run_get",
+        "tivoo__workflow_recent_voice_links",
+        "tivoo__handoff_workflow_request",
+        "tivoo__delegate_reasoning",
     }
     for name in MEDIA_TOOLS:
         tool = media_tools[name]
