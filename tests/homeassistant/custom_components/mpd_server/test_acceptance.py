@@ -736,6 +736,7 @@ async def test_tivoo_complex_conditional_next_is_unhandled_for_qwen_path(
         coordinator = SimpleNamespace(
             entity=SimpleNamespace(
                 hass=hass,
+                runtime=_runtime,
                 registry_entry=None,
                 entity_id="assist_satellite.tivoo",
             )
