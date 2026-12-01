@@ -46,10 +46,10 @@ V1 固定：
 DENON_ENTITY_ID        = media_player.ke_ting_denon_avr_x1200w
 DENON_MUSIC_SOURCE     = CBL/SAT
 DENON_MUSIC_SOUND_MODE = DIRECT
-TIVOO_RELATIVE_STEP_PERCENT = 5
+LISTENING_RELATIVE_DEFAULT_PERCENT = 5
 ~~~
 
-前三项必须集中定义，不在多个调用点散落硬编码。TIVOO_RELATIVE_STEP_PERCENT 仅影响 Tivoo 相对音量，不改变 Denon 原生步进。
+前三项必须集中定义，不在多个调用点散落硬编码。Listening Volume relative 的默认幅度统一为 5%；显式 `amount_percent` 覆盖默认值，receiver/Tivoo 共享同一百分比语义。
 
 ## 2. 合同状态标记
 
@@ -74,7 +74,7 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 | DAVR-C005 | 不修改 MPD-Server 后端 | 本分支不改 MPD-Server Queue/Playback/AutoPlay/API 核心。 | HARD BOUNDARY |
 | DAVR-C006 | 不直连 MPD 6600 | Denon 接入不得新增 MPD protocol client 或绕过现有 mpd_server HA integration。 | HARD BOUNDARY |
 | DAVR-C007 | Denon 只经 HA 标准服务控制 | 不直接调用 denonavr 私有协议、Telnet、HTTP 或 Python 库。 | HARD BOUNDARY |
-| DAVR-C008 | 不自动关功放 | 播放失败、队列结束、暂停、会话结束均不自动 turn_off。 | HARD BOUNDARY |
+| DAVR-C008 | 仅 explicit stop 可自动关功放 | 播放失败、队列结束、普通 pause、会话结束均不自动 turn_off；明确 stop 在 MPD pause 成功后可按当前 Denon state 最多 turn_off 一次。 | HARD BOUNDARY |
 | DAVR-C009 | 不做周期 Denon 健康轮询 | 只在显式播放动作或音量 auto 判定时读取必要状态。 | HARD PERFORMANCE |
 | DAVR-C010 | 不抢回用户手动状态 | 非显式音乐动作发生 source/mode 改变时，不自动切回 CBL/SAT/DIRECT。 | HARD BOUNDARY |
 | DAVR-C011 | 不在 AutoPlay 自然换曲时检查 Denon | passive state update / AutoPlay progression 不触发 Guard。 | HARD BOUNDARY |
@@ -173,8 +173,8 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
-| DAVR-C063 | Denon relative 使用原生步进 | up→media_player.volume_up；down→volume_down。 | HARD BOUNDARY |
-| DAVR-C064 | 不用 volume_level 自算相对百分点 | relative receiver 不先读 volume_level 再 +/- 固定百分比。 | HARD BOUNDARY |
+| DAVR-C063 | Denon relative 使用百分比目标值 | 使用本次已读取 state 的 volume_level +/- amount_percent/100，clamp 0.0..1.0 后 exactly one media_player.volume_set。 | HARD BOUNDARY |
+| DAVR-C064 | Denon relative 不重复 state read | target resolution 与相对计算复用同一个 State；volume_level 缺失/非法→receiver_volume_unknown，不猜值、不 fallback Tivoo。 | HARD PERFORMANCE |
 | DAVR-C065 | Denon absolute 映射 0..100→0.0..1.0 | 明确百分比调用 media_player.volume_set。 | DECIDED |
 | DAVR-C066 | receiver volume service error 不 fallback Tivoo | 目标已经选定后失败即失败。 | HARD BOUNDARY |
 
@@ -185,7 +185,7 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 | DAVR-C067 | Tivoo absolute 复用现有 tivoo.set_volume | 不新增第二个硬件音量协议。 | REUSED |
 | DAVR-C068 | last volume 在真实 service 成功边界更新 | 所有成功 tivoo.set_volume 调用均更新 last_tivoo_volume_percent，包括 Router、Control Center、HA 自动化/直接 service。 | HARD BOUNDARY |
 | DAVR-C069 | service 失败不得更新 cache | cache 表示 last successful set，不表示期望值。 | HARD BOUNDARY |
-| DAVR-C070 | Tivoo relative 使用 last successful value | current cache +/- 5，clamp 0..100，再调用 tivoo.set_volume。 | DECIDED |
+| DAVR-C070 | Tivoo relative 使用 last successful value 与 amount | current cache +/- amount_percent，默认 5，clamp 0..100，再调用 tivoo.set_volume。 | DECIDED |
 | DAVR-C071 | HA 重启后不猜默认音量 | cache 未知时 relative→tivoo_volume_unknown；不默认 50%。 | HARD BOUNDARY |
 | DAVR-C072 | absolute 可建立新基线 | 重启后绝对 set_volume 成功即可恢复 relative 所需 cache。 | DECIDED |
 | DAVR-C073 | Tivoo cache 不冒充硬件权威 | 不把 cache 暴露成真实设备读回或用于断言硬件当前状态。 | HARD BOUNDARY |
@@ -198,7 +198,7 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 | DAVR-C075 | volume quick route 插在 music quick route 后 | 顺序：music quick route→volume quick route→sentence triggers→HA local intents→Qwen fallback。 | DECIDED |
 | DAVR-C076 | music/volume matcher 不重叠 | 下一首等音乐动作不能误判成音量，音量短句不能进入音乐 matcher。 | HARD BOUNDARY |
 | DAVR-C077 | V1 只匹配高确定性短句 | 只做简单空白、末尾标点、百分号规范化；复杂语义交 Qwen。 | V1 SCOPE |
-| DAVR-C078 | matcher 只输出语义结构 | operation=relative_up/relative_down/absolute；target=auto/receiver/tivoo；absolute 才带 value。 | HARD BOUNDARY |
+| DAVR-C078 | matcher 只输出语义结构 | operation=relative_up/relative_down/absolute；target=auto/receiver/tivoo；absolute 带 value，relative 可带 optional amount_percent。 | HARD BOUNDARY |
 | DAVR-C079 | matcher 不直接控制设备 | 不调用 Denon/Tivoo service，不读取 Denon state。 | HARD BOUNDARY |
 | DAVR-C080 | 本地命中只执行一次动作 | local hit 后不得再创建 Qwen turn 重复执行。 | REUSED |
 | DAVR-C081 | 复杂表达保留 Qwen fallback | matcher 未命中不做模糊猜测。 | REUSED |
@@ -209,7 +209,7 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 
 | ID | 合同 | 必须满足 | 状态 |
 |---|---|---|---|
-| DAVR-C082 | 新增 AdjustListeningVolume | direction=up/down；target=auto/receiver/tivoo。 | V1 SCOPE |
+| DAVR-C082 | AdjustListeningVolume 支持百分比幅度 | direction=up/down；target=auto/receiver/tivoo；amount_percent optional integer 1..100，default=5。 | V1 SCOPE |
 | DAVR-C083 | 新增 SetListeningVolume | volume=0..100；target=auto/receiver/tivoo。 | V1 SCOPE |
 | DAVR-C084 | Qwen 不决定 auto 最终设备 | 未点名设备只传 target=auto，由 Router 读 Denon state。 | HARD BOUNDARY |
 | DAVR-C085 | Qwen 不先 GetLiveContext 查功放 | Tool description 不要求/不鼓励额外状态查询。 | HARD BOUNDARY |
@@ -234,6 +234,17 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 | DAVR-C094 | Qwen 不编排 Denon state machine | 禁止 GetLiveContext→turn_on→select_source→select_sound_mode→MPD play 的模型侧流程。 | HARD BOUNDARY |
 | DAVR-C095 | 标准 next/previous/unpause 复用实体 Guard | 目标为 media_player.mpd_server 时，HassMediaNext/Previous/Unpause 通过实体方法进入同一 Guard。 | REUSED |
 
+
+### 8.4 B9.1 explicit stop 与 route deconflict
+
+| ID | 合同 | 必须满足 | 状态 |
+|---|---|---|---|
+| DAVR-C147 | explicit stop 与 pause 分离 | “暂停/暂停播放”只 pause；明确“停止播放音乐/停止音乐/停止播放/别放了/别播了”进入 stop；“停一下”保持 fallback。 | HARD BOUNDARY |
+| DAVR-C148 | stop 顺序固定 | 同一 Context 下先 media_pause(MPD)；成功后读 Denon state 一次；on→turn_off once，off→no-op。 | HARD BOUNDARY |
+| DAVR-C149 | stop 不扩大音乐语义 | 不清 Queue、不改变 AutoPlay、不 turn_on、不 source/mode、不 retry/rollback；pause 失败不得触碰 Denon power。 | HARD BOUNDARY |
+| DAVR-C150 | 新增 StopListeningMusic Tool | Qwen exact raw name `tivoo__StopListeningMusic`，无参数，调用共享 stop helper；temporary pause 不使用。 | V1 SCOPE |
+| DAVR-C151 | generic Tivoo volume sentence 禁止 | `TivooSetVolume` 剩余 sentence 必须显式包含 Tivoo device qualifier；未点名设备的复杂音量表达 strict matcher miss 后进入 Qwen/Listening Volume Router。 | HARD BOUNDARY |
+
 ## 9. 错误语义、语音与 Tivoo 显示合同
 
 ### 9.1 稳定业务错误
@@ -246,6 +257,8 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 | DAVR-C099 | sound mode service 失败 | receiver_sound_mode_failed | 功放模式切换失败 |
 | DAVR-C100 | 明确 receiver 音量但功放 off | receiver_off | 功放现在是关闭的 |
 | DAVR-C101 | Tivoo relative 无 cache | tivoo_volume_unknown | 我不知道当前本体音量，请直接说调到多少 |
+| DAVR-C152 | Denon relative 无合法 volume_level | receiver_volume_unknown | 功放当前音量无法读取 |
+| DAVR-C153 | explicit stop 关闭功放失败 | receiver_power_off_failed | 功放关闭失败 |
 | DAVR-C102 | MPD preflight no-match | MPD no_match/既有等价错误 | 没有找到可播放的内容 |
 | DAVR-C103 | MPD mutation 最终失败 | 保留 MPD 原业务错误；用户层映射 generic playback failure | 播放失败，请稍后再试 |
 
@@ -303,7 +316,7 @@ TIVOO_RELATIVE_STEP_PERCENT = 5
 | DAVR-C131 | 刚 on 后立即 select_source(CBL/SAT) 是否稳定 | 确认无需额外固定 sleep。 | PREFLIGHT |
 | DAVR-C132 | source 后立即 select_sound_mode(DIRECT) 是否稳定 | 确认固定顺序可直接执行。 | PREFLIGHT |
 | DAVR-C133 | HA service blocking 与 state_changed 实际时序 | 验证 listener-first 设计及 timeout。 | PREFLIGHT |
-| DAVR-C134 | Denon volume_up/down 单次实际步进 | 验证听感，不改变原生步进策略。 | PREFLIGHT |
+| DAVR-C134 | Denon volume_up/down 单次实际步进 | B0 实测仅作为 B9.1 根因证据；Listening Volume relative 不再采用 native step。 | PREFLIGHT |
 | DAVR-C135 | Qwen Frontend 新 Tool 注册/逐工具 enabled | 证明能 enable 专用 Tools、disable 三个 raw volume Tools。 | PREFLIGHT |
 | DAVR-C136 | 相关 MCP timeout 实测 | 以 off→ready 最慢正常路径和普通 volume 路径分别冻结配置。 | PREFLIGHT |
 
@@ -325,15 +338,18 @@ PREFLIGHT 只允许调整 timeout、少量等待参数和必要 Tool 配置；�
 | “继续播放”，MPD 已 PLAYING，Denon off | 仍先准备 Denon | 不必重复 resume | early-return 绕 Guard |
 | AutoPlay 自然下一首 | 无 Denon 动作 | MPD-Server 自然推进 | receiver check |
 | Denon ready 后 MPD mutation 失败 | Denon 保持 ready | 返回 MPD error | rollback/turn_off |
+| “暂停播放” | 无 Denon power 动作 | media_pause 一次 | turn_off |
+| “停止播放音乐”，Denon on | pause 成功后 turn_off 一次 | media_pause 一次 | turn_on/retry/queue clear |
+| “停止播放音乐”，Denon off | 无 power service | media_pause 一次 | 重复 turn_off/turn_on |
 
 ### 12.2 音量
 
 | 用户意图 | Denon 状态 | 目标 | 必须动作 | 必须禁止 |
 |---|---|---|---|---|
-| “音量调小一点” | on | receiver | volume_down | Tivoo set_volume |
+| “音量调小一点” | on | receiver | current volume_level - 0.05→one volume_set | Tivoo set_volume / native step loop |
 | “音量调小一点” | off | tivoo | last cache - 5→set_volume | Denon volume |
 | “音量调小一点” | unavailable | error | receiver_unavailable | fallback Tivoo |
-| “功放音量调大一点” | on | receiver | volume_up | Tivoo |
+| “功放音量调大一点” | on | receiver | current volume_level + 0.05→one volume_set | Tivoo / native step loop |
 | “功放音量调大一点” | off | error | receiver_off | 自动 turn_on |
 | “Tivoo 音量调小一点” | 任意 | tivoo | cache - 5→set_volume | 读取 Denon |
 | “Tivoo 音量调到 40%” | 任意 | tivoo | set_volume(40)，成功更新 cache | 读取 Denon |
@@ -349,6 +365,8 @@ PREFLIGHT 只允许调整 timeout、少量等待参数和必要 Tool 配置；�
 | source_failed | HA TTS 播“功放输入切换失败” | 同上 | error |
 | sound_mode_failed | HA TTS 播“功放模式切换失败” | 同上 | error |
 | receiver_off（显式音量） | HA TTS 播“功放现在是关闭的” | 同上 | error |
+| receiver_volume_unknown | HA TTS 播“功放当前音量无法读取” | 同上 | error |
+| receiver_power_off_failed | HA TTS 播“功放关闭失败” | 同上 | error |
 | tivoo_volume_unknown | HA TTS 要求指定绝对音量 | 同上 | error |
 | MPD no_match | “没有找到可播放的内容” | Tool 原业务失败/安全语义 | error |
 | MPD mutation failed | “播放失败，请稍后再试”或更稳定的现有业务语义 | Tool failure→Qwen 最终失败语音 | error |
@@ -382,10 +400,11 @@ PREFLIGHT 只允许调整 timeout、少量等待参数和必要 Tool 配置；�
 | PREFLIGHT-NO-POWER | collection no_match / random no candidate 不开功放。 |
 | VOLUME-AUTO | Denon on→receiver，off→Tivoo，unknown/unavailable→error。 |
 | VOLUME-EXPLICIT | receiver off 不自动开机；explicit Tivoo 不读 Denon。 |
-| NATIVE-STEP | Denon relative 只调用 volume_up/down；不自行计算百分点。 |
+| RELATIVE-PERCENT | Denon relative 默认 5%、显式 amount 保留；复用一次 state read 并只调用一次 volume_set；非法 volume_level 安全失败。 |
 | TIVOO-CACHE | 所有成功 tivoo.set_volume 在 service 成功边界更新 cache；失败不更新；重启后 unknown 不猜。 |
-| LOCAL-ROUTE | matcher 只解析 operation/target/value，设备选择进入 Router；local hit 不重复走 Qwen。 |
-| MCP-SURFACE | 两个专用 volume Tools enabled，三个 raw volume Tools 在 Qwen frontend disabled；底层 HA service 保留。 |
+| LOCAL-ROUTE | matcher 只解析 operation/target/value/optional amount，设备选择进入 Router；local hit 不重复走 Qwen；generic `TivooSetVolume` sentence 不得抢未点名设备表达。 |
+| EXPLICIT-STOP | pause 与 stop 分离；stop 固定 pause→一次 state read→最多一次 turn_off，禁止 turn_on/retry/queue clear。 |
+| MCP-SURFACE | 两个专用 volume Tools + `tivoo__StopListeningMusic` enabled，三个 raw volume Tools 在 Qwen frontend disabled；底层 HA service 保留。 |
 | MCP-ERROR | 不依赖 JSON error passthrough；安全错误文本能经 tool.call failed 供 Qwen 生成最终失败语音。 |
 | LOCAL-ERROR-TTS | 本地业务失败复用现有 TTS-only→TTS_PLAY 链路，不只播放 generic failure ACK。 |
 | ERROR-DISPLAY | 真实失败触发 error intent；不解析模型回复/MCP result；优先级不被 SPEAKING/TOOLUSE 立即覆盖。 |
@@ -398,7 +417,7 @@ PREFLIGHT 只允许调整 timeout、少量等待参数和必要 Tool 配置；�
 
 - 修改 MPD-Server 后端；
 - Denon/MPD 6600 私有直连；
-- 自动关功放；
+- 除 explicit stop 外自动关功放；
 - AutoPlay 每曲 receiver check；
 - 周期 Denon health polling；
 - source/mode 被用户改动后自动抢回；

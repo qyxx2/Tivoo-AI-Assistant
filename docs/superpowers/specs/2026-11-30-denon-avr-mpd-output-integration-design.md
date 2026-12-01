@@ -18,7 +18,7 @@
 4. 不做周期轮询、不在每个 AutoPlay 自然换曲时检查、不在正常服务调用后反复读状态；只有新显式音乐动作或异常路径才允许重新读取。
 5. 普通“音量调大/调小”在 Denon 已开机时控制 Denon；Denon 明确关闭时控制 Tivoo 本体。
 6. 明确说“功放/天龙/音响音量”时只控制 Denon；明确说“Tivoo/本体音量”时只控制 Tivoo。
-7. Denon 相对音量使用 Denon/HA 原生 `volume_up` / `volume_down` 步进。
+7. 普通相对听音音量默认步进为 5%；用户明确说百分比时保留该幅度。Denon 基于本次已读取的 `volume_level` 计算目标值并只调用一次 `volume_set`。
 8. HA 本地识别和 Qwen/MCP 必须进入同一套确定性音量路由，不能分别猜目标设备。
 9. 播放、功放准备或音量动作失败时，不能只写日志；必须给用户短而明确的语音反馈，并让 Tivoo 显示现有 `error` 警告动画。
 
@@ -140,7 +140,7 @@ maxCallsPerTurn
 - 不修改 MPD-Server 后端；
 - 不让 Denon 成为歌曲/Queue/AutoPlay 权威；
 - 不直接连接 MPD 6600；
-- 不自动关功放；
+- 除用户明确表达“停止音乐/停止播放”等 stop 意图外，不因播放失败、队列结束、普通暂停或会话结束自动关功放；
 - 不在 MPD-Server AutoPlay 自然进入下一首时检查 Denon；
 - 不做 Denon 周期健康轮询；
 - 不因 source/mode 状态变化自动强制抢回 `CBL/SAT`；
@@ -175,6 +175,8 @@ maxCallsPerTurn
 2. Tivoo integration 内的 **Listening Volume Router**：只负责语音音量目标选择。
 
 本地识别和 Qwen/MCP 都只进入这些确定性入口，不自行判断设备。
+
+B9.1 进一步冻结：旧 `TivooSetVolume` custom sentence 只允许保留显式点名 Tivoo/本体/小电视的规则；未点名设备的复杂音量表达在 strict matcher 未命中时必须继续进入 Qwen，再由专用 Listening Volume Tool + Router 选目标。
 
 **采用方案 C。**
 
@@ -465,6 +467,24 @@ HA service 和 MPD LLM Tool 必须复用同一个带 Guard 的 mutation helper�
 
 而不是从文本猜测发生了什么。
 
+
+### 7.4 显式停止音乐
+
+普通 `pause` 仍只改变 MPD 播放状态，不触发 Playback Guard，也不关闭 Denon。只有明确 stop 语义（例如“停止播放音乐”“停止音乐”“停止播放”“别放了”“别播了”）使用共享确定性动作：
+
+```text
+media_player.media_pause(media_player.mpd_server)
+ -> success
+ -> read Denon state once
+ -> on: media_player.turn_off once
+ -> off: no-op
+ -> unknown/unavailable/missing: receiver_unavailable
+```
+
+stop 不清 Queue、不改变 AutoPlay、不调用 `turn_on`、不切 source/mode、不 retry、不 rollback。pause service 失败时立即返回，绝不继续关功放。Denon `turn_off` 失败映射为 `receiver_power_off_failed`。
+
+Qwen 使用专用 `tivoo__StopListeningMusic` Tool 调用同一 helper；模型不得自行编排 `HassMediaPause + Denon turn_off`。本地 matcher 必须把明确 stop 与“暂停/暂停播放”区分开，“停一下”保持 fallback，不做模糊 stop。
+
 ## 8. Listening Volume Router
 
 建议新增：
@@ -534,12 +554,16 @@ unknown      -> 返回状态错误
 
 ### 8.5 Denon 相对音量
 
+Listening Volume Router 的 relative receiver 使用本次目标选择时已经读取到的同一个 Denon `State`，从 `volume_level` 计算目标值：
+
 ```text
-up   -> media_player.volume_up
-down -> media_player.volume_down
+amount_percent omitted -> 5
+up   -> clamp(volume_level + amount_percent / 100, 0.0, 1.0)
+down -> clamp(volume_level - amount_percent / 100, 0.0, 1.0)
+     -> exactly one media_player.volume_set
 ```
 
-必须使用 Denon 原生步进，不先读 `volume_level` 再自行计算百分点。
+不得为了相对调整再次读取 Denon state，也不得循环调用 `volume_up/down`。`volume_level` 缺失、bool、非数字或超出 `0.0..1.0` 时返回 `receiver_volume_unknown`，不猜基线、不 fallback Tivoo。
 
 ### 8.6 Denon 绝对音量
 
@@ -574,19 +598,13 @@ Tivoo 当前没有真实可读 volume entity，因此首版不伪造硬件读回
 
 ```text
 last successful Tivoo set_volume
- -> +/- TIVOO_RELATIVE_STEP_PERCENT
+ -> +/- amount_percent（未提供时默认 5）
  -> clamp 0..100
  -> tivoo.set_volume
  -> success 后更新 cache
 ```
 
-首版建议：
-
-```text
-TIVOO_RELATIVE_STEP_PERCENT = 5
-```
-
-它只是 Tivoo 相对步进常量，不影响 Denon 原生步进。
+`amount_percent` 只允许 `1..100`。用户只说“大一点/小一点”时使用默认 5；明确说“10%”时必须保留 10，不能拆成多次工具调用。
 
 运行时缓存不假装是设备权威。HA 重启后如果没有已知 last volume：
 
@@ -859,6 +877,8 @@ receiver_power_on_timeout -> “功放没有成功开机”
 receiver_source_failed    -> “功放输入切换失败”
 receiver_sound_mode_failed-> “功放模式切换失败”
 receiver_off              -> “功放现在是关闭的”
+receiver_volume_unknown    -> “功放当前音量无法读取”
+receiver_power_off_failed  -> “功放关闭失败”
 tivoo_volume_unknown      -> “我不知道当前本体音量，请直接说调到多少”
 MPD no_match              -> “没有找到可播放的内容”
 MPD mutation failed       -> “播放失败，请稍后再试”
@@ -1071,7 +1091,8 @@ Denon on：
 
 ```text
 “音量调小一点”
- -> Denon volume_down
+ -> Denon current volume_level - 0.05
+ -> one volume_set
  -> Tivoo untouched
 ```
 
@@ -1138,7 +1159,7 @@ Qwen frontend 的有效工具列表：
 1. X1200W standby 后 `media_player.turn_on` 是否稳定唤醒；
 2. turn_on 到 entity `state=on` 的真实时间；
 3. 刚进入 on 后立即 `select_source(CBL/SAT)`、`select_sound_mode(DIRECT)` 是否稳定接受；
-4. Denon `volume_up/down` 一次实际步进是否符合听感；
+4. Denon `volume_up/down` 的历史实测步进仅作为 B9.1 根因证据；Listening Volume relative 已改为 percentage `volume_set`，不再以 native step 作为策略；
 5. HA service blocking 返回与 entity state_changed 的时序；
 6. 新 listening-volume MCP tools 出现后，Qwen frontend 配置能按现有逐工具 `enabled` 机制屏蔽三个原始音量工具。
 
