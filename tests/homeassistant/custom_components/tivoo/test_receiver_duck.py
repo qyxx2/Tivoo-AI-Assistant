@@ -16,6 +16,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
+from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 
 
@@ -27,6 +28,7 @@ def _set_denon(
     include_volume: bool = True,
     source: str = "TV AUDIO",
     sound_mode: str = "MOVIE",
+    context: Context | None = None,
 ) -> None:
     attributes = {
         ATTR_INPUT_SOURCE: source,
@@ -34,7 +36,7 @@ def _set_denon(
     }
     if include_volume:
         attributes["volume_level"] = volume
-    hass.states.async_set(DENON_ENTITY_ID, state, attributes)
+    hass.states.async_set(DENON_ENTITY_ID, state, attributes, context=context)
 
 
 def _register_volume_recorder(hass, calls: list) -> None:
@@ -150,7 +152,14 @@ async def test_delayed_on_captures_once_and_ignores_later_source_mode_events(has
     await hass.async_block_till_done()
     assert [call[0]["volume_level"] for call in calls] == [0.38]
 
-    _set_denon(hass, STATE_ON, volume=0.38, source="GAME", sound_mode="STEREO")
+    _set_denon(
+        hass,
+        STATE_ON,
+        volume=0.38,
+        source="GAME",
+        sound_mode="STEREO",
+        context=calls[0][1],
+    )
     await hass.async_block_till_done()
     await duck.async_finish("owner-a")
     await duck.async_close()
@@ -185,3 +194,233 @@ async def test_finish_without_active_owner_is_noop(hass) -> None:
     await duck.async_finish("nobody")
 
     assert calls == []
+
+async def test_own_duck_and_restore_reports_do_not_become_external_intent(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    duck_context = calls[0][1]
+    _set_denon(hass, STATE_ON, volume=0.38, context=duck_context)
+    await hass.async_block_till_done()
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38]
+
+    await duck.async_finish("owner-a")
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.50]
+
+    restore_context = calls[1][1]
+    _set_denon(hass, STATE_ON, volume=0.50, context=restore_context)
+    await hass.async_block_till_done()
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.50]
+    await duck.async_close()
+
+
+async def test_external_volume_above_cap_becomes_latest_restore_and_reducks_once(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.38, context=calls[0][1])
+    await hass.async_block_till_done()
+
+    _set_denon(hass, STATE_ON, volume=0.60, context=Context())
+    await hass.async_block_till_done()
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.38]
+
+    _set_denon(hass, STATE_ON, volume=0.38, context=calls[1][1])
+    await hass.async_block_till_done()
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.38]
+
+    await duck.async_finish("owner-a")
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.38, 0.60]
+    await duck.async_close()
+
+
+async def test_external_volume_at_or_below_cap_is_kept_and_not_restored_upward(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.38, context=calls[0][1])
+    await hass.async_block_till_done()
+
+    _set_denon(hass, STATE_ON, volume=0.20, context=Context())
+    await hass.async_block_till_done()
+    await duck.async_finish("owner-a")
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38]
+    await duck.async_close()
+
+
+async def test_service_success_without_duck_state_report_never_creates_pending_restore(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    assert [call[0]["volume_level"] for call in calls] == [0.38]
+
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.50)
+    await hass.async_block_till_done()
+    await duck.async_finish("owner-a")
+
+    _set_denon(hass, STATE_ON, volume=0.38)
+    await hass.async_block_till_done()
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38]
+    await duck.async_close()
+
+
+async def test_pending_restore_uses_quantized_observed_duck_and_epsilon_match(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.375, context=calls[0][1])
+    await hass.async_block_till_done()
+
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.375)
+    await hass.async_block_till_done()
+    await duck.async_finish("owner-a")
+
+    _set_denon(hass, STATE_ON, volume=0.37505)
+    await hass.async_block_till_done()
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.50]
+
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.37505)
+    _set_denon(hass, STATE_ON, volume=0.375)
+    await hass.async_block_till_done()
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.50]
+    await duck.async_close()
+
+
+async def test_pending_restore_cancels_on_one_native_step_difference(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.375, context=calls[0][1])
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.375)
+    await hass.async_block_till_done()
+    await duck.async_finish("owner-a")
+
+    _set_denon(hass, STATE_ON, volume=0.380)
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.380)
+    _set_denon(hass, STATE_ON, volume=0.375)
+    await hass.async_block_till_done()
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38]
+    await duck.async_close()
+
+
+async def test_pending_restore_cancels_when_receiver_reconnects_off(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.38, context=calls[0][1])
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.38)
+    await hass.async_block_till_done()
+    await duck.async_finish("owner-a")
+
+    _set_denon(hass, STATE_OFF, volume=0.38)
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_ON, volume=0.38)
+    await hass.async_block_till_done()
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38]
+    await duck.async_close()
+
+
+async def test_pending_restore_failure_is_one_shot_without_retry(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+
+    async def volume_set(call) -> None:
+        calls.append((dict(call.data), call.context))
+        if len(calls) == 2:
+            raise HomeAssistantError("restore failed")
+
+    hass.services.async_register(media_player.DOMAIN, "volume_set", volume_set)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.38, context=calls[0][1])
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.38)
+    await hass.async_block_till_done()
+    await duck.async_finish("owner-a")
+
+    _set_denon(hass, STATE_ON, volume=0.38)
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.38)
+    _set_denon(hass, STATE_ON, volume=0.38)
+    await hass.async_block_till_done()
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.50]
+    await duck.async_close()
+
+
+async def test_close_restores_once_when_online_then_unsubscribes(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.38, context=calls[0][1])
+    await hass.async_block_till_done()
+
+    await duck.async_close()
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.50]
+
+    _set_denon(hass, STATE_ON, volume=0.70, context=Context())
+    await hass.async_block_till_done()
+    assert [call[0]["volume_level"] for call in calls] == [0.38, 0.50]
+
+
+async def test_close_while_unavailable_drops_restore_without_persisting_pending(hass) -> None:
+    _set_denon(hass, STATE_ON, volume=0.50)
+    calls = []
+    _register_volume_recorder(hass, calls)
+    duck = ReceiverVolumeDuck(hass)
+    await duck.async_start()
+
+    await duck.async_begin("owner-a")
+    _set_denon(hass, STATE_ON, volume=0.38, context=calls[0][1])
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_UNAVAILABLE, volume=0.38)
+    await hass.async_block_till_done()
+
+    await duck.async_close()
+    _set_denon(hass, STATE_ON, volume=0.38)
+    await hass.async_block_till_done()
+
+    assert [call[0]["volume_level"] for call in calls] == [0.38]
