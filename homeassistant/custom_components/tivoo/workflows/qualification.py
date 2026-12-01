@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from .models import (
     BuilderCapabilityManifestV1,
@@ -72,3 +73,19 @@ def _read_payload(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("Qualification evidence must be a JSON object")
     return payload
+
+
+def qualification_records_from_builder_manifest(
+    payload: Mapping[str, Any],
+) -> tuple[QualificationRecord, ...]:
+    """Flatten Builder Manifest records without changing their qualification state."""
+    records: list[QualificationRecord] = []
+    for section in ("tool_records", "skill_records", "provider_records"):
+        values = payload.get(section, ())
+        if not isinstance(values, list):
+            continue
+        for value in values:
+            if not isinstance(value, Mapping) or not value.get("capability_id"):
+                continue
+            records.append(QualificationRecord.from_dict(value))
+    return tuple(records)

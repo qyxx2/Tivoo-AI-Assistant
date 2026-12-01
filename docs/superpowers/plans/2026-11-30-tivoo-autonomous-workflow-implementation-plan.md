@@ -528,16 +528,18 @@ Code Asset Runner：
 - BuilderCapabilityManifestV1 记录 image digest、tool versions/schema、skill qualification、provider capability、resource/network facts。
 
 **Steps:**
-- [ ] Step 1: RED path traversal/symlink escape/other task access 拒绝。
-- [ ] Step 2: RED exec allowlist + timeout/output cap；默认没有 arbitrary host path。
-- [ ] Step 3: RED 容器无 Docker socket、无 HA /config write mount、无 business secret env。
-- [ ] Step 4: RED terminal workspace TTL 24h + recreate from Draft refs。
-- [ ] Step 5: 构建并在真实 NAS 启动 Builder；记录实际 image digest/CPU/memory/pids/network，不在计划中预设数值。
-- [ ] Step 6: 真实验证 using-superpowers loader + 最小模拟；再逐项验证 brainstorming/writing-plans/TDD/executing-plans/verification/requesting-review 等候选 skill。
-- [ ] Step 7: 消费并在 Builder 目标环境复核 Post-B0 provider 资格：已知可用基线为 DashScope OpenAI-compatible `/chat/completions` + `qwen3.8-flash`，function tool calling 与 strict `json_schema` 已实测通过；若生产模型/endpoint 改变则对该精确组合重跑资格，失败时退回该已验证组合。现有 NAS `/volume1/docker/qwen-audio-agent/config/config.env`（0600）已确认包含所需 API key/base URL/model，HA 容器也已用选择性注入完成 HTTP 200 provider probe；部署使用 Compose 1.28.5 `--env-file` 做插值，只映射三个命名值到 trusted Gateway 的 `TIVOO_REASONING_PROVIDER_*`，禁止 shell `source` 该 env file，且不把整份 qwen env 或任何 provider secret 暴露给 Builder。
-- [ ] Step 8: 生成 Builder Manifest；未资格 tool/skill 不进入 verified/degraded。
-- [ ] Step 9: GREEN service/client tests + evidence review。
-- [ ] Step 10: Commit: git commit -m "feat(workflows): add qualified builder workspace"
+- [x] Step 1: RED path traversal/symlink escape/other task access 拒绝。
+- [x] Step 2: RED exec allowlist + timeout/output cap；默认没有 arbitrary host path。
+- [x] Step 3: RED 容器无 Docker socket、无 HA /config write mount、无 business secret env。
+- [x] Step 4: RED terminal workspace TTL 24h + recreate from Draft refs。
+- [x] Step 5: 构建并在真实 NAS 启动 Builder；记录实际 image digest/CPU/memory/pids/network，不在计划中预设数值。
+- [x] Step 6: 真实验证 using-superpowers loader + 最小模拟；再逐项验证 brainstorming/writing-plans/TDD/executing-plans/verification/requesting-review 等候选 skill。
+- [x] Step 7: 消费并在 Builder 目标环境复核 Post-B0 provider 资格：已知可用基线为 DashScope OpenAI-compatible `/chat/completions` + `qwen3.8-flash`，function tool calling 与 strict `json_schema` 已实测通过；若生产模型/endpoint 改变则对该精确组合重跑资格，失败时退回该已验证组合。现有 NAS `/volume1/docker/qwen-audio-agent/config/config.env`（0600）已确认包含所需 API key/base URL/model，HA 容器也已用选择性注入完成 HTTP 200 provider probe；部署使用 Compose 1.28.5 `--env-file` 做插值，只映射三个命名值到 trusted Gateway 的 `TIVOO_REASONING_PROVIDER_*`，禁止 shell `source` 该 env file，且不把整份 qwen env 或任何 provider secret 暴露给 Builder。
+- [x] Step 8: 生成 Builder Manifest；未资格 tool/skill 不进入 verified/degraded。
+- [x] Step 9: GREEN service/client tests + evidence review。
+- [x] Step 10: Commit: git commit -m "feat(workflows): add qualified builder workspace"
+
+**B11 记录：** [Builder 容器 / tool-skill-provider 真实资格 / Manifest / NAS 实测](../reports/2026-11-30-autonomous-workflow-b11-builder-qualification.md)。仅完成本批，后续从 B12 开始。
 
 **Stop after this commit.**
 

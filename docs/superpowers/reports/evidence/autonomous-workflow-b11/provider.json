@@ -1,0 +1,40 @@
+{
+  "records": [
+    {
+      "capability_id": "reasoning.provider.chat_completions",
+      "status": "verified",
+      "version": "qwen3.8-flash@dashscope-compatible-v1",
+      "limitations": [],
+      "evidence_refs": ["evidence://post-b0/reasoning.provider.chat_completions", "builder://b11/provider/exact-binding-match"],
+      "validated_at": "2026-12-01T17:38:47Z",
+      "environment_fingerprint": {"provider_model":"qwen3.8-flash","provider_endpoint":"dashscope-compatible-v1"}
+    },
+    {
+      "capability_id": "reasoning.provider.function_tools",
+      "status": "verified",
+      "version": "qwen3.8-flash@dashscope-compatible-v1",
+      "limitations": [],
+      "evidence_refs": ["evidence://post-b0/reasoning.provider.function_tools", "builder://b11/provider/exact-binding-match"],
+      "validated_at": "2026-12-01T17:38:47Z",
+      "environment_fingerprint": {"provider_model":"qwen3.8-flash","provider_endpoint":"dashscope-compatible-v1"}
+    },
+    {
+      "capability_id": "reasoning.provider.strict_json_schema",
+      "status": "verified",
+      "version": "qwen3.8-flash@dashscope-compatible-v1",
+      "limitations": [],
+      "evidence_refs": ["evidence://post-b0/reasoning.provider.strict_json_schema", "builder://b11/provider/exact-binding-match"],
+      "validated_at": "2026-12-01T17:38:47Z",
+      "environment_fingerprint": {"provider_model":"qwen3.8-flash","provider_endpoint":"dashscope-compatible-v1"}
+    },
+    {
+      "capability_id": "reasoning.provider.runtime_binding",
+      "status": "degraded",
+      "version": "qwen3.8-flash@compose-1.28.5-selective-env",
+      "limitations": ["persistent_reasoning_gateway_wiring_owned_by_b13"],
+      "evidence_refs": ["evidence://post-b0/reasoning.provider.runtime_binding", "builder://b11/provider/selective-compose-mapping", "builder://b11/provider/exact-binding-match"],
+      "validated_at": "2026-12-01T17:38:47Z",
+      "environment_fingerprint": {"provider_model":"qwen3.8-flash","provider_endpoint":"dashscope-compatible-v1","compose":"1.28.5"}
+    }
+  ]
+}
