@@ -87,6 +87,25 @@ HA `/api/mcp/assist` 的 `tools/list` 核对 exact raw name，只把真实存在
 每个新增项沿用模板当前的 `maxCallsPerTurn=2` 默认，不扩大为无界工具循环。
 B5 只记录 allowlist 候选，不修改或部署 Qwen runtime、Token、URL 或 NAS 持久配置。
 
+### Denon B6 Listening Volume Tools
+
+HA Assist MCP 现新增两个专用 listening-volume 原始 Tool 名称：
+
+- `tivoo__AdjustListeningVolume`：`direction=up|down`，`target=auto|receiver|tivoo`
+- `tivoo__SetListeningVolume`：`volume=0..100`，`target=auto|receiver|tivoo`
+
+`target=auto` 直接交给 HA 的 listening-volume Router；Qwen 不应先调用状态查询来判断功放，
+也不应为同一音量动作再调用其它音量 Tool。生产 frontend surface 在后续 B9 核对真实
+`tools/list` 后应启用上述两个 Tool，并禁用以下三个绕过 Router 的 Tool：
+
+- `media_player__HassSetVolume`
+- `media_player__HassSetVolumeRelative`
+- `tivoo__SetVolume`
+
+这是 Qwen frontend 的暴露面策略，不删除底层 HA 能力；`tivoo__SetVolume` 与通用
+`media_player` 控制仍保留给 Dashboard、HA 内部和其它已授权调用方。本 B6 不修改或部署
+运行中的 `frontend-mcp.json`、Qwen runtime、Token 或 NAS 持久配置。
+
 ### B8.7 冷启动门
 
 生产部署同时安装 `wait-ha-mcp.mjs` 与 `qwen-entrypoint.sh`。Compose 将二者只读挂载到容器，

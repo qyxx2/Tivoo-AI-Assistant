@@ -110,6 +110,7 @@ async def test_tivoo_assist_api_registers_all_current_tools(
     api = await _assist_api(hass)
     names = {tool.name for tool in api.tools if tool.integration == DOMAIN}
     assert names == {
+        "tivoo__AdjustListeningVolume",
         "tivoo__GameControl",
         "tivoo__PlayAnimation",
         "tivoo__SetAlarm",
@@ -118,6 +119,7 @@ async def test_tivoo_assist_api_registers_all_current_tools(
         "tivoo__SetDateTime",
         "tivoo__SetExpression",
         "tivoo__SetLight",
+        "tivoo__SetListeningVolume",
         "tivoo__SetMemorial",
         "tivoo__SetMood",
         "tivoo__SetNoiseMeter",
@@ -156,12 +158,14 @@ async def test_p4b3_tool_propagates_service_adapter_error(
         )
 
 
-async def test_all_tivoo_mcp_tools_describe_wali_alias(hass, enable_custom_integrations):
+async def test_all_tivoo_mcp_tools_describe_wali_alias(
+    hass, enable_custom_integrations
+):
     """Every current capability tells MCP clients that 瓦力 means Tivoo."""
     await _loaded_entry(hass)
     api = await _assist_api(hass)
     tools = [tool for tool in api.tools if tool.integration == DOMAIN]
-    assert len(tools) == 28
+    assert len(tools) == 30
     for tool in tools:
         assert tool.name.startswith("tivoo__")
         assert "瓦力" in tool.description, tool.name

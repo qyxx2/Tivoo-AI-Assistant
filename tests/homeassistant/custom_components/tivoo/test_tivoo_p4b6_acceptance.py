@@ -101,6 +101,7 @@ async def test_tivoo_actions_are_explicit_tools_and_do_not_accept_entity_targets
             tool.name: tool for tool in tools.tools if tool.name.startswith("tivoo__")
         }
         assert set(tivoo_tools) == {
+            "tivoo__AdjustListeningVolume",
             "tivoo__GameControl",
             "tivoo__PlayAnimation",
             "tivoo__SetAlarm",
@@ -109,6 +110,7 @@ async def test_tivoo_actions_are_explicit_tools_and_do_not_accept_entity_targets
             "tivoo__SetDateTime",
             "tivoo__SetExpression",
             "tivoo__SetLight",
+            "tivoo__SetListeningVolume",
             "tivoo__SetMemorial",
             "tivoo__SetMood",
             "tivoo__SetNoiseMeter",

@@ -29,6 +29,7 @@ def _restrict_enabled_mcp_test_sockets(request):
 
 
 EXPECTED_TOOLS = {
+    "tivoo__AdjustListeningVolume",
     "tivoo__GameControl",
     "tivoo__PlayAnimation",
     "tivoo__SetAlarm",
@@ -37,6 +38,7 @@ EXPECTED_TOOLS = {
     "tivoo__SetDateTime",
     "tivoo__SetExpression",
     "tivoo__SetLight",
+    "tivoo__SetListeningVolume",
     "tivoo__SetMemorial",
     "tivoo__SetMood",
     "tivoo__SetNoiseMeter",
@@ -174,7 +176,7 @@ async def test_b4_mcp_exposes_exactly_one_new_mood_tool(
         result = await session.list_tools()
         tivoo_tools = [tool for tool in result.tools if tool.name.startswith("tivoo__")]
         names = {tool.name for tool in tivoo_tools}
-        assert len(names) == 28
+        assert len(names) == 30
         assert names == EXPECTED_TOOLS
         mood = next(tool for tool in tivoo_tools if tool.name == "tivoo__SetMood")
         assert "non-language emotional value" in (mood.description or "")

@@ -78,6 +78,11 @@ from .const import (
     SERVICE_STOP_COUNTDOWN,
 )
 from .device_commands import AUDIO_SOURCES, GAME_CONTROLS, WEATHER_CODES
+from .local_volume import (
+    ListeningVolumeFailure,
+    async_adjust_listening_volume,
+    async_set_listening_volume,
+)
 from .rendering import FONT_NAMES
 from .services import COUNTDOWN_PATTERN, PLAYSTATES, VISIBLE_PRESETS, WEEKDAYS
 
@@ -176,6 +181,97 @@ def _schema(fields: dict) -> probatio.Schema:
     return probatio.Schema(fields, extra=probatio.PREVENT_EXTRA)
 
 
+def _loaded_runtime(hass: HomeAssistant) -> dict:
+    domain_data = hass.data.get(DOMAIN, {})
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        runtime = domain_data.get(entry.entry_id)
+        if runtime is not None:
+            return runtime
+    raise HomeAssistantError("Tivoo integration runtime is unavailable")
+
+
+def _listening_volume_error(err: ListeningVolumeFailure) -> HomeAssistantError:
+    return HomeAssistantError(f"{err.code}: {err.user_message}")
+
+
+class AdjustListeningVolumeTool(Tool):
+    """Adjust the actual listening target through the deterministic router."""
+
+    name = "tivoo__AdjustListeningVolume"
+    title = "Adjust listening volume"
+    description = (
+        "Adjust the user's listening volume one native step. Use target=auto when "
+        "the user did not name a device; Home Assistant selects receiver or Tivoo. "
+        "Do not query receiver state first or call another volume tool for the same request. "
+        f"{DEVICE_ALIAS_DESCRIPTION}"
+    )
+    parameters = _schema(
+        {
+            probatio.Required("direction"): probatio.In(("up", "down")),
+            probatio.Required("target"): probatio.In(("auto", "receiver", "tivoo")),
+        }
+    )
+    annotations = _annotations(idempotent=False)
+    integration = DOMAIN
+
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: ToolInput,
+        llm_context: LLMContext,
+    ) -> ToolResult:
+        try:
+            result = await async_adjust_listening_volume(
+                hass,
+                _loaded_runtime(hass),
+                direction=tool_input.tool_args["direction"],
+                target=tool_input.tool_args["target"],
+                context=llm_context.context,
+            )
+        except ListeningVolumeFailure as err:
+            raise _listening_volume_error(err) from None
+        return ToolResult(data=result)
+
+
+class SetListeningVolumeTool(Tool):
+    """Set the actual listening target through the deterministic router."""
+
+    name = "tivoo__SetListeningVolume"
+    title = "Set listening volume"
+    description = (
+        "Set the user's listening volume from 0 to 100. Use target=auto when the "
+        "user did not name a device; Home Assistant selects receiver or Tivoo. "
+        "Do not query receiver state first or call another volume tool for the same request. "
+        f"{DEVICE_ALIAS_DESCRIPTION}"
+    )
+    parameters = _schema(
+        {
+            probatio.Required("volume"): _integer_range(0, 100),
+            probatio.Required("target"): probatio.In(("auto", "receiver", "tivoo")),
+        }
+    )
+    annotations = _annotations(idempotent=True)
+    integration = DOMAIN
+
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: ToolInput,
+        llm_context: LLMContext,
+    ) -> ToolResult:
+        try:
+            result = await async_set_listening_volume(
+                hass,
+                _loaded_runtime(hass),
+                volume=tool_input.tool_args["volume"],
+                target=tool_input.tool_args["target"],
+                context=llm_context.context,
+            )
+        except ListeningVolumeFailure as err:
+            raise _listening_volume_error(err) from None
+        return ToolResult(data=result)
+
+
 def _tools() -> list[Tool]:
     """Build the Tivoo-specific SPP capability surface exposed to Assist."""
     return [
@@ -239,6 +335,8 @@ def _tools() -> list[Tool]:
             parameters=_schema({probatio.Required(ATTR_VALUE): bool}),
             idempotent=True,
         ),
+        AdjustListeningVolumeTool(),
+        SetListeningVolumeTool(),
         _ServiceTool(
             name="tivoo__SetVolume",
             title="Set Tivoo speaker volume",
