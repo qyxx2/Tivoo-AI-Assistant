@@ -965,3 +965,152 @@ async def test_receiver_volume_intent_is_cleared_on_observer_close(hass):
 
     await observer.async_close()
     assert DisplayState.RECEIVER_VOLUME not in display.intents
+
+
+async def test_music_runtime_setup_unload_and_reload(
+    hass, enable_custom_integrations, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from custom_components.tivoo.assist_satellite import TivooAssistSatellite
+    from custom_components.tivoo.receiver_duck import ReceiverVolumeDuck
+    from custom_components.tivoo.transport import Esp32ConnectionAdapter
+    from pytest_homeassistant.common import MockConfigEntry
+
+    order = []
+
+    def track(cls, method, label):
+        original = getattr(cls, method)
+
+        async def wrapped(self, *args, **kwargs):
+            order.append(label)
+            return await original(self, *args, **kwargs)
+
+        monkeypatch.setattr(cls, method, wrapped)
+
+    track(ExpressionCoordinator, "async_start", "display.start")
+    track(MusicDisplayObserver, "async_start", "observer.start")
+    track(ReceiverVolumeDuck, "async_start", "duck.start")
+    track(TivooAssistSatellite, "async_will_remove_from_hass", "assist.unload")
+    track(ReceiverVolumeDuck, "async_close", "duck.close")
+    track(MusicDisplayObserver, "async_close", "observer.close")
+    track(ExpressionCoordinator, "async_shutdown", "display.shutdown")
+    monkeypatch.setattr(Esp32ConnectionAdapter, "async_execute", AsyncMock())
+    entry = MockConfigEntry(domain="tivoo", title="Tivoo", data={}, unique_id="tivoo")
+    entry.add_to_hass(hass)
+    mpd = _add_mpd_player(hass, "runtime", attributes=_track_attrs(
+        "first", updated_at=dt_util.utcnow()
+    ))
+    _set_denon_volume(hass, 0.50)
+    volume_calls = []
+
+    async def volume_set(call):
+        volume_calls.append(call.data["volume_level"])
+        hass.states.async_set(
+            DENON_ENTITY_ID, STATE_ON,
+            {"source": DENON_MUSIC_SOURCE, "volume_level": call.data["volume_level"]},
+            context=call.context,
+        )
+
+    hass.services.async_register("media_player", "volume_set", volume_set)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = hass.data["tivoo"][entry.entry_id]
+    observer = runtime["music_display_observer"]
+    duck = runtime["receiver_volume_duck"]
+    display = runtime["display_coordinator"]
+    entity = runtime["audio_session_manager"].on_local_start.__self__.entity
+    assert isinstance(observer, MusicDisplayObserver)
+    assert isinstance(duck, ReceiverVolumeDuck)
+    assert entity.coordinator.receiver_volume_duck is duck
+    assert order == ["display.start", "observer.start", "duck.start"]
+    assert observer._started and duck._started
+    assert observer._mpd_entity_id == mpd
+    assert observer._progress_timer is not None
+    assert display.desired_state is DisplayState.MUSIC_PLAYBACK
+    assert DisplayState.TRACK_ANNOUNCEMENT not in display._intents
+    assert DisplayState.RECEIVER_VOLUME not in display._intents
+    assert not volume_calls
+
+    # An owned Duck at unload exercises the final restoration fallback.
+    await duck.async_begin("old-owner")
+    await hass.async_block_till_done()
+    assert volume_calls == [0.38]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert order[-4:] == ["assist.unload", "duck.close", "observer.close", "display.shutdown"]
+    assert volume_calls == [0.38, 0.50]
+    assert not observer._started and not observer._unsubscribes
+    assert observer._mpd_unsubscribe is None and observer._progress_timer is None
+    assert not display._intents
+    assert not duck._started and duck._unsubscribe is None
+    assert duck._owner_id is None and duck._pending_restore is None
+
+    hass.states.async_set(mpd, "playing", _track_attrs(
+        "second", updated_at=dt_util.utcnow()
+    ))
+    _set_denon_volume(hass, 0.60)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    new = hass.data["tivoo"][entry.entry_id]
+    assert new["music_display_observer"] is not observer
+    assert new["receiver_volume_duck"] is not duck
+    assert new["receiver_volume_duck"]._owner_id is None
+    assert new["receiver_volume_duck"]._pending_restore is None
+    assert new["music_display_observer"]._receiver_volume_baseline == 0.60
+    assert new["music_display_observer"]._track_identity_value[0] == "second"
+    assert new["display_coordinator"].desired_state is DisplayState.MUSIC_PLAYBACK
+    assert DisplayState.TRACK_ANNOUNCEMENT not in new["display_coordinator"]._intents
+    assert DisplayState.RECEIVER_VOLUME not in new["display_coordinator"]._intents
+    assert volume_calls == [0.38, 0.50]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("failure", ["observer", "duck"])
+async def test_music_runtime_start_failure_is_optional_and_cleans_listeners(
+    hass, enable_custom_integrations, monkeypatch, caplog, failure
+):
+    from unittest.mock import Mock
+
+    from custom_components.tivoo import music_display
+    from custom_components.tivoo.receiver_duck import ReceiverVolumeDuck
+    from pytest_homeassistant.common import MockConfigEntry
+
+    unsubscribes = []
+    original = music_display.async_track_state_change_event
+
+    def record_listener(*args, **kwargs):
+        unsubscribe = Mock(wraps=original(*args, **kwargs))
+        unsubscribes.append(unsubscribe)
+        return unsubscribe
+
+    monkeypatch.setattr(music_display, "async_track_state_change_event", record_listener)
+
+    if failure == "observer":
+        def fail_registration(*args, **kwargs):
+            raise RuntimeError("observer startup failure")
+
+        monkeypatch.setattr(music_display, "async_track_state_added_domain", fail_registration)
+    else:
+        original_start = ReceiverVolumeDuck.async_start
+
+        async def fail_duck(self):
+            await original_start(self)
+            raise RuntimeError("duck startup failure")
+
+        monkeypatch.setattr(ReceiverVolumeDuck, "async_start", fail_duck)
+
+    entry = MockConfigEntry(domain="tivoo", title="Tivoo", data={}, unique_id="tivoo")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = hass.data["tivoo"][entry.entry_id]
+    assert runtime["music_display_observer"] is None
+    assert runtime["receiver_volume_duck"] is None
+    entity = runtime["audio_session_manager"].on_local_start.__self__.entity
+    assert entity.coordinator.receiver_volume_duck is None
+    assert unsubscribes
+    for unsubscribe in unsubscribes:
+        unsubscribe.assert_called_once()
+    assert "startup failure" in caplog.text
+    assert await hass.config_entries.async_unload(entry.entry_id)

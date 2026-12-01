@@ -23,7 +23,9 @@ from .control_center.panel import async_setup_panel, async_unload_panel
 from .control_center.websocket import async_register_commands
 from .diagnostics import TYPE_MIC_CAPTURE_STOP
 from .display_state import ExpressionCoordinator
+from .music_display import MusicDisplayObserver
 from .qwen_realtime import QwenRealtimeBridge, TivooQwenPcmView
+from .receiver_duck import ReceiverVolumeDuck
 from .services import register_services, unregister_services
 from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
@@ -39,6 +41,19 @@ class _RuntimeDisplayAdapter:
 
     async def async_execute(self, command) -> None:
         await self._runtime["command_adapter"].async_execute(command)
+
+
+async def _async_close_music_runtime(runtime: dict) -> None:
+    """Close optional components independently, before display shutdown."""
+    for key in ("receiver_volume_duck", "music_display_observer"):
+        component = runtime.get(key)
+        if component is not None:
+            try:
+                await component.async_close()
+            except Exception:
+                _LOGGER.exception("Tivoo %s cleanup failed", key)
+            finally:
+                runtime[key] = None
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -114,16 +129,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     runtime["display_coordinator"] = display
     adapter.register_spp_state_handler(display.async_on_spp_state)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
-    await hass.config_entries.async_forward_entry_setups(
-        entry, [Platform.ASSIST_SATELLITE, Platform.SELECT]
-    )
-    await adapter.async_start()
     try:
         await display.async_start()
     except HomeAssistantError as err:
         # The runtime may load before 7777 becomes available. Keep desired
         # and retry it on a validated SPP reconnect or a later command.
         _LOGGER.debug("Tivoo initial idle is pending transport: %s", err)
+    # Start optional components before forwarding Assist so it receives only
+    # the shared, successfully initialized Duck (or None on failure).
+    runtime["music_display_observer"] = None
+    runtime["receiver_volume_duck"] = None
+    try:
+        runtime["music_display_observer"] = MusicDisplayObserver(hass, display)
+        runtime["receiver_volume_duck"] = ReceiverVolumeDuck(hass)
+        await runtime["music_display_observer"].async_start()
+        await runtime["receiver_volume_duck"].async_start()
+    except Exception:
+        _LOGGER.exception("Tivoo music display/receiver duck startup failure")
+        await _async_close_music_runtime(runtime)
+    await hass.config_entries.async_forward_entry_setups(
+        entry, [Platform.ASSIST_SATELLITE, Platform.SELECT]
+    )
+    await adapter.async_start()
     async_register_commands(hass)
     await async_setup_panel(hass)
     register_services(hass, runtime)
@@ -140,6 +167,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if domain_data is not None:
         runtime = domain_data.get(entry.entry_id)
         if runtime is not None:
+            await _async_close_music_runtime(runtime)
             await runtime["display_coordinator"].async_shutdown()
             runtime["audio_session_manager"].set_local_pcm_observer(None)
             await runtime["audio_session_manager"].async_shutdown()

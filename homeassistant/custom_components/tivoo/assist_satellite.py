@@ -55,6 +55,7 @@ from .transport import Esp32ConnectionAdapter
 
 if TYPE_CHECKING:
     from .qwen_realtime import QwenRealtimeBridge, QwenResult, QwenTurnOwner
+    from .receiver_duck import ReceiverVolumeDuck
 
 _LOGGER = logging.getLogger(__name__)
 _WAKE_WORD_ID = "tivoo-wake"
@@ -84,6 +85,7 @@ async def async_setup_entry(
                 control_center=runtime.get("control_center"),
                 target_speaker_guard=runtime.get("target_speaker_guard"),
                 runtime=runtime,
+                receiver_volume_duck=runtime.get("receiver_volume_duck"),
             )
         ]
     )
@@ -165,10 +167,13 @@ class AudioSessionCoordinator:
         entity: TivooAssistSatellite,
         ingress: AudioSessionManager,
         display: ExpressionCoordinator,
+        *,
+        receiver_volume_duck: ReceiverVolumeDuck | None = None,
     ) -> None:
         self.entity = entity
         self.ingress = ingress
         self.display = display
+        self.receiver_volume_duck = receiver_volume_duck
         self._session_id: str | None = None
         self._turn: _Turn | None = None
         self._timers: dict[str, Callable[[], None]] = {}
@@ -1451,6 +1456,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         control_center: ControlCenterObserver | None = None,
         target_speaker_guard: TargetSpeakerGuardRuntime | None = None,
         runtime: dict | None = None,
+        receiver_volume_duck: ReceiverVolumeDuck | None = None,
     ) -> None:
         self._attr_unique_id = entry_id
         self._attr_tts_options = {
@@ -1465,7 +1471,9 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         self.runtime = runtime if runtime is not None else {}
         self.display = display
         self.prompt_player: PromptSoundPlayer | None = None
-        self.coordinator = AudioSessionCoordinator(self, ingress, display)
+        self.coordinator = AudioSessionCoordinator(
+            self, ingress, display, receiver_volume_duck=receiver_volume_duck
+        )
         self._unsubscribe_phase: Callable[[], None] | None = None
         self._unsubscribe_stop: Callable[[], None] | None = None
 

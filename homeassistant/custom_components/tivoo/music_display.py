@@ -145,21 +145,29 @@ class MusicDisplayObserver:
         if self._started:
             return
         self._started = True
-        self._unsubscribes = [
+        # Keep each unsubscribe as soon as registration succeeds, so a
+        # later startup error can still be rolled back by async_close().
+        self._unsubscribes.append(
             async_track_state_change_event(
                 self._hass, self._denon_entity_id, self._async_denon_changed
-            ),
+            )
+        )
+        self._unsubscribes.append(
             async_track_state_added_domain(
                 self._hass, media_player.DOMAIN, self._async_mpd_lifecycle_changed
-            ),
+            )
+        )
+        self._unsubscribes.append(
             async_track_state_removed_domain(
                 self._hass, media_player.DOMAIN, self._async_mpd_lifecycle_changed
-            ),
+            )
+        )
+        self._unsubscribes.append(
             self._hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED,
                 self._async_registry_changed,
-            ),
-        ]
+            )
+        )
         self._receiver_volume_baseline = _receiver_volume_level(
             self._hass.states.get(self._denon_entity_id)
         )

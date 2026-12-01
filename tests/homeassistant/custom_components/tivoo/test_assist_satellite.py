@@ -1168,11 +1168,13 @@ async def test_satellite_platform_reuses_runtime_display(hass):
     display = ExpressionCoordinator(RecordingAdapter())
     ingress = AudioSessionManager(AsyncMock())
     adapter = SimpleNamespace()
+    duck = object()
     hass.data.setdefault(DOMAIN, {})["entry"] = {
         "display_coordinator": display,
         "audio_session_manager": ingress,
         "connection_adapter": adapter,
         "qwen_bridge": object(),
+        "receiver_volume_duck": duck,
     }
     add = Mock()
     await async_setup_entry(hass, SimpleNamespace(entry_id="entry"), add)
@@ -1180,6 +1182,7 @@ async def test_satellite_platform_reuses_runtime_display(hass):
     assert entity.display is display
     assert entity.coordinator.display is display
     assert entity.coordinator.ingress is ingress
+    assert entity.coordinator.receiver_volume_duck is duck
     hass.data[DOMAIN].pop("entry")
     if not hass.data[DOMAIN]:
         hass.data.pop(DOMAIN)
