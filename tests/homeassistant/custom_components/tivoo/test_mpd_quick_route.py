@@ -8,11 +8,12 @@ from custom_components.tivoo.assist_satellite import AudioSessionCoordinator
 from custom_components.tivoo.local_music import (
     MusicQuickResult,
     async_handle_music_quick_command,
+    async_stop_listening_music,
     match_music_quick_command,
     normalize_music_quick_text,
 )
 from homeassistant.components import media_player
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -27,6 +28,11 @@ from homeassistant.helpers import entity_registry as er
         ("上一曲", "previous"),
         ("暂停", "pause"),
         ("暂停播放", "pause"),
+        ("停止播放音乐", "stop"),
+        ("停止音乐", "stop"),
+        ("停止播放", "stop"),
+        ("别放了", "stop"),
+        ("别播了", "stop"),
         ("继续播放", "play"),
         ("恢复播放", "play"),
         ("  下一首！？  ", "next"),
@@ -46,6 +52,7 @@ def test_music_quick_matcher_accepts_only_exact_v1_phrases(text, expected):
         "下一首是什么",
         "搜索周杰伦",
         "音量调小一点",
+        "停一下",
         "",
     ],
 )
@@ -143,6 +150,114 @@ async def test_music_quick_handler_converts_service_failure_to_local_error(hass)
     assert await async_handle_music_quick_command(
         hass, "下一首", context=Context()
     ) == MusicQuickResult(True, False, "播放失败，请稍后再试")
+
+
+async def test_stop_listening_music_pauses_before_turning_receiver_off(hass):
+    from custom_components.mpd_server.receiver import DENON_ENTITY_ID
+
+    entity_id = _add_mpd_player(hass, "one")
+    hass.states.async_set(DENON_ENTITY_ID, STATE_ON)
+    context = Context()
+    calls = []
+
+    async def pause(call):
+        calls.append(("pause", call.data[ATTR_ENTITY_ID], call.context))
+
+    async def turn_off(call):
+        calls.append(("turn_off", call.data[ATTR_ENTITY_ID], call.context))
+
+    hass.services.async_register(media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE, pause)
+    hass.services.async_register(media_player.DOMAIN, "turn_off", turn_off)
+
+    result = await async_stop_listening_music(hass, context=context)
+
+    assert result == {"status": "accepted", "receiver": "off"}
+    assert calls == [
+        ("pause", entity_id, context),
+        ("turn_off", DENON_ENTITY_ID, context),
+    ]
+
+
+async def test_stop_listening_music_does_not_repeat_power_off_when_receiver_is_off(hass):
+    from custom_components.mpd_server.receiver import DENON_ENTITY_ID
+
+    entity_id = _add_mpd_player(hass, "one")
+    hass.states.async_set(DENON_ENTITY_ID, STATE_OFF)
+    calls = []
+
+    async def pause(call):
+        calls.append(("pause", call.data[ATTR_ENTITY_ID]))
+
+    async def turn_off(call):
+        calls.append(("turn_off", call.data[ATTR_ENTITY_ID]))
+
+    hass.services.async_register(media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE, pause)
+    hass.services.async_register(media_player.DOMAIN, "turn_off", turn_off)
+
+    assert await async_stop_listening_music(hass, context=Context()) == {
+        "status": "accepted",
+        "receiver": "already_off",
+    }
+    assert calls == [("pause", entity_id)]
+
+
+async def test_stop_listening_music_never_touches_receiver_if_pause_fails(hass):
+    from custom_components.mpd_server.receiver import DENON_ENTITY_ID
+
+    _add_mpd_player(hass, "one")
+    hass.states.async_set(DENON_ENTITY_ID, STATE_ON)
+    turn_off = AsyncMock()
+
+    async def fail_pause(_call):
+        raise HomeAssistantError("pause failed")
+
+    hass.services.async_register(
+        media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE, fail_pause
+    )
+    hass.services.async_register(media_player.DOMAIN, "turn_off", turn_off)
+
+    with pytest.raises(HomeAssistantError, match="pause failed"):
+        await async_stop_listening_music(hass, context=Context())
+    turn_off.assert_not_awaited()
+
+
+@pytest.mark.parametrize("receiver_state", [None, STATE_UNAVAILABLE, "unknown"])
+async def test_stop_listening_music_rejects_untrusted_receiver_state_after_pause(
+    hass, receiver_state
+):
+    from custom_components.mpd_server.receiver import DENON_ENTITY_ID, ReceiverFailure
+
+    _add_mpd_player(hass, "one")
+    if receiver_state is not None:
+        hass.states.async_set(DENON_ENTITY_ID, receiver_state)
+    pause = AsyncMock()
+    turn_off = AsyncMock()
+    hass.services.async_register(media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE, pause)
+    hass.services.async_register(media_player.DOMAIN, "turn_off", turn_off)
+
+    with pytest.raises(ReceiverFailure) as exc_info:
+        await async_stop_listening_music(hass, context=Context())
+    assert exc_info.value.code == "receiver_unavailable"
+    pause.assert_awaited_once()
+    turn_off.assert_not_awaited()
+
+
+async def test_stop_listening_music_maps_receiver_power_off_failure(hass):
+    from custom_components.mpd_server.receiver import DENON_ENTITY_ID, ReceiverFailure
+
+    _add_mpd_player(hass, "one")
+    hass.states.async_set(DENON_ENTITY_ID, STATE_ON)
+    hass.services.async_register(media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE, AsyncMock())
+
+    async def fail_turn_off(_call):
+        raise HomeAssistantError("private receiver failure")
+
+    hass.services.async_register(media_player.DOMAIN, "turn_off", fail_turn_off)
+
+    with pytest.raises(ReceiverFailure) as exc_info:
+        await async_stop_listening_music(hass, context=Context())
+    assert exc_info.value.code == "receiver_power_off_failed"
+    assert exc_info.value.user_message == "功放关闭失败"
 
 
 @pytest.mark.parametrize(

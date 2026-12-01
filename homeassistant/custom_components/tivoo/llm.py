@@ -78,6 +78,9 @@ from .const import (
     SERVICE_STOP_COUNTDOWN,
 )
 from .device_commands import AUDIO_SOURCES, GAME_CONTROLS, WEATHER_CODES
+from custom_components.mpd_server.receiver import ReceiverFailure
+
+from .local_music import async_stop_listening_music
 from .local_volume import (
     ListeningVolumeFailure,
     async_adjust_listening_volume,
@@ -192,6 +195,43 @@ def _loaded_runtime(hass: HomeAssistant) -> dict:
 
 def _listening_volume_error(err: ListeningVolumeFailure) -> HomeAssistantError:
     return HomeAssistantError(f"{err.code}: {err.user_message}")
+
+
+def _receiver_error(err: ReceiverFailure) -> HomeAssistantError:
+    return HomeAssistantError(f"{err.code}: {err.user_message}")
+
+
+class StopListeningMusicTool(Tool):
+    """Stop music without making the model orchestrate receiver power."""
+
+    name = "tivoo__StopListeningMusic"
+    title = "Stop listening music"
+    description = (
+        "Use this only when the user explicitly wants to stop/end music playback, "
+        "for example stop music or do not play anymore. Do not use it for a temporary "
+        "pause. Home Assistant pauses MPD first and then safely powers off an already-on "
+        "receiver without clearing the queue."
+    )
+    parameters = _schema({})
+    annotations = _annotations(idempotent=True)
+    integration = DOMAIN
+
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: ToolInput,
+        llm_context: LLMContext,
+    ) -> ToolResult:
+        if tool_input.tool_args:
+            raise HomeAssistantError("StopListeningMusic does not accept parameters")
+        try:
+            result = await async_stop_listening_music(
+                hass,
+                context=llm_context.context,
+            )
+        except ReceiverFailure as err:
+            raise _receiver_error(err) from None
+        return ToolResult(data=result)
 
 
 class AdjustListeningVolumeTool(Tool):
@@ -337,6 +377,7 @@ def _tools() -> list[Tool]:
         ),
         AdjustListeningVolumeTool(),
         SetListeningVolumeTool(),
+        StopListeningMusicTool(),
         _ServiceTool(
             name="tivoo__SetVolume",
             title="Set Tivoo speaker volume",

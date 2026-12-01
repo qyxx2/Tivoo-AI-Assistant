@@ -143,6 +143,7 @@ _QWEN_FAILURE_DISPLAY_TOOLS = frozenset(
         "mpd_server__random_library_play",
         "tivoo__AdjustListeningVolume",
         "tivoo__SetListeningVolume",
+        "tivoo__StopListeningMusic",
     }
 )
 

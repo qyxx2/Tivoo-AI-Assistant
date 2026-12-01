@@ -1583,6 +1583,7 @@ async def test_success_local_route_does_not_set_error(hass):
         ("gateway__mpd_server__play_collection", "failed", "different text", True),
         ("tivoo__AdjustListeningVolume", "failed", "not parsed", True),
         ("tivoo__SetListeningVolume", "failed", "also ignored", True),
+        ("tivoo__StopListeningMusic", "failed", "stop failure", True),
         ("mpd_server__random_library_play", "received", "failed-looking text", False),
         ("mpd_server__play_song", "running", "failed-looking text", False),
         ("tivoo__SetListeningVolume", "completed", "failed-looking text", False),
