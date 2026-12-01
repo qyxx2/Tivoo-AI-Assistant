@@ -416,15 +416,17 @@ Code Asset Runner：
 - callback identity = workflow_id + revision + registration_id + occurrence identity
 
 **Steps:**
-- [ ] Step 1: RED idempotent reconcile，同 workflow_id@revision 不重复 callback。
-- [ ] Step 2: RED stale callback after edit/disable/delete → no run_id/no device action。
-- [ ] Step 3: RED next_run only when enabled + registration success；state/event next_run_at=null with event_driven reason。
-- [ ] Step 4: RED once_at completion/missed consume occurrence，通过 internal CommandService durable lifecycle=completed。
-- [ ] Step 5: RED catch_up_window 0/default skip、有界补一次、busy trigger 写 trigger_missed 不写 run_started。
-- [ ] Step 6: RED registration failure → runtime degraded，不回滚 committed enabled definition。
-- [ ] Step 7: 实现时间型 trigger 使用 Post-B0 补充资格已验证的 HA `async_track_time_change` + `find_next_time_expression_time`；DST 缺失/重复小时行为直接引用补充资格证据，不自行实现时区算法。
-- [ ] Step 8: GREEN focused + command/runner regression。
-- [ ] Step 9: Commit: git commit -m "feat(workflows): schedule revision-fenced triggers"
+- [x] Step 1: RED idempotent reconcile，同 workflow_id@revision 不重复 callback。
+- [x] Step 2: RED stale callback after edit/disable/delete → no run_id/no device action。
+- [x] Step 3: RED next_run only when enabled + registration success；state/event next_run_at=null with event_driven reason。
+- [x] Step 4: RED once_at completion/missed consume occurrence，通过 internal CommandService durable lifecycle=completed。
+- [x] Step 5: RED catch_up_window 0/default skip、有界补一次、busy trigger 写 trigger_missed 不写 run_started。
+- [x] Step 6: RED registration failure → runtime degraded，不回滚 committed enabled definition。
+- [x] Step 7: 实现时间型 trigger 使用 Post-B0 补充资格已验证的 HA `async_track_time_change` + `find_next_time_expression_time`；DST 缺失/重复小时行为直接引用补充资格证据，不自行实现时区算法。
+- [x] Step 8: GREEN focused + command/runner regression。
+- [x] Step 9: Commit: git commit -m "feat(workflows): schedule revision-fenced triggers"
+
+**B8 记录：** [Scheduler / 触发器 / next_run 验证报告](../reports/2026-12-01-autonomous-workflow-b8-scheduler.md)。包含用户明确授权的 B7 automatic busy `run_id=None` 最小前置修复；不进入 B9。
 
 **Stop after this commit.**
 

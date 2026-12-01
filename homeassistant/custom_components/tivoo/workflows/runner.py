@@ -355,6 +355,7 @@ class WorkflowRunner:
                         RunJournalEventV1(
                             event_id=uuid4().hex,
                             event_type="trigger_missed",
+                            run_id=None,
                             occurred_at=dt_util.utcnow().isoformat(),
                             workflow_id=workflow_id,
                             workflow_revision=definition.revision,

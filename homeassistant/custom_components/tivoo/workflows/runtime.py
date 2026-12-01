@@ -26,6 +26,7 @@ from .qualification import async_load_qualification
 from .read_service import WorkflowReadService
 from .registry import WorkflowRegistry
 from .runner import WorkflowRunner
+from .scheduler import WorkflowScheduler
 
 _LOGGER = logging.getLogger(__name__)
 _RUNTIME_LOCK_DATA = f"{WORKFLOW_RUNTIME_DATA}_lock"
@@ -63,6 +64,7 @@ class WorkflowRuntime:
         self.persistence = _RuntimePersistenceAdapter(hass)
         self.qualification = None
         self.compiler: WorkflowScriptCompiler | None = None
+        self.scheduler: WorkflowScheduler | None = None
         self.runner: WorkflowRunner | None = None
         self.run_journal: RunJournal | None = None
         self.binding_catalog: RuntimeBindingCatalog | None = None
@@ -141,15 +143,34 @@ class WorkflowRuntime:
             await self.runner.async_validate_definition(definition)
             return definition
 
+        if self.runner and not manifest.check("ha.scheduler.local_time")[0]:
+            self.scheduler = WorkflowScheduler(self._hass, self.registry, self.runner)
+            await self.scheduler.async_start()
+            self._component_status["scheduler"] = "available"
+
         self.command_service = WorkflowCommandService(
             self.registry,
             self.persistence,
             validator=validate,
+            reconcile=self.scheduler.async_reconcile if self.scheduler else None,
             cancel_active=self.runner.async_cancel_workflow if self.runner else None,
         )
+        if self.scheduler:
+            self.scheduler.command_service = self.command_service
+            await self.scheduler.async_reconcile_all()
+
+        async def runtime_facts(definition):
+            facts = await self.runner.async_facts(definition) if self.runner else {}
+            if self.scheduler:
+                scheduling = await self.scheduler.async_facts(definition)
+                if facts.get("active_run_count"):
+                    scheduling["runtime_status"] = "running"
+                facts.update(scheduling)
+            return facts
+
         self.read_service = WorkflowReadService(
             self.registry,
-            runtime_enrichment=self.runner.async_facts if self.runner else None,
+            runtime_enrichment=runtime_facts,
         )
         for name in ("registry", "command_service", "read_service"):
             self._component_status[name] = "available"
@@ -157,6 +178,8 @@ class WorkflowRuntime:
 
     async def async_close(self) -> None:
         """Release runtime endpoint references, retaining durable files untouched."""
+        if self.scheduler is not None:
+            await self.scheduler.async_close()
         if self.registry is not None:
             # B2 keeps even shielded/caller-cancelled commits under this lock.
             # Drain them before revoking writes and reopening another snapshot.

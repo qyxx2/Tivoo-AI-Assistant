@@ -1126,3 +1126,43 @@ async def test_active_request_retry_survives_recent_index_eviction(hass, tmp_pat
     finally:
         await runner.async_close()
         bindings.async_close()
+
+
+async def test_automatic_busy_records_missed_without_start(hass, tmp_path):
+    """Automatic busy admission must emit a nullable-run missed fact."""
+    from custom_components.tivoo.workflows.command import WorkflowCommandError
+
+    runner, registry, journal, bindings = await setup_runner(
+        hass, tmp_path, steps=[{"step_id": "wait", "type": "delay", "seconds": 60}]
+    )
+    workflow = next(iter(registry.snapshot.workflows.values()))
+    try:
+        active = await runner.async_run_workflow(
+            workflow.workflow_id,
+            request_id=str(uuid4()),
+            trigger_snapshot={"type": "manual"},
+        )
+        with pytest.raises(WorkflowCommandError, match="workflow_busy"):
+            await runner.async_run_workflow(
+                workflow.workflow_id,
+                request_id=str(uuid4()),
+                trigger_snapshot={
+                    "type": "once_at",
+                    "revision": workflow.revision,
+                    "scheduled_at": "2026-12-01T12:00:00+00:00",
+                },
+            )
+        rows = await journal.async_recent_runs()
+        assert len(rows) == 2
+        assert sum(row.status == "missed" for row in rows) == 1
+        async with journal._lock:
+            events = await hass.async_add_executor_job(lambda: list(journal._events()))
+        missed = [e for e in events if e.event_type == "trigger_missed"]
+        assert len(missed) == 1
+        assert missed[0].run_id is None
+        assert missed[0].payload["reason"] == "busy"
+        assert sum(e.event_type == "run_started" for e in events) == 1
+        await runner.async_cancel(active.run_id, str(uuid4()))
+    finally:
+        await runner.async_close()
+        bindings.async_close()

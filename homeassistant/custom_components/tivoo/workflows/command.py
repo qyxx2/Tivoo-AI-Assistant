@@ -190,6 +190,28 @@ class WorkflowCommandService:
             "delete", workflow_id, expected_revision, None, request_id, origin, metadata
         )
 
+    async def async_complete_once(
+        self, workflow_id: str, expected_revision: int, scheduled_at: str
+    ) -> WorkflowMutationResult:
+        """Internal scheduler-only consumption of the pinned once occurrence."""
+        request_id = str(
+            UUID(
+                bytes=hashlib.sha256(
+                    f"tivoo:complete:{workflow_id}:{expected_revision}:{scheduled_at}".encode()
+                ).digest()[:16],
+                version=4,
+            )
+        )
+        return await self._dispatch(
+            "complete_once",
+            workflow_id,
+            expected_revision,
+            scheduled_at,
+            request_id,
+            "internal",
+            {},
+        )
+
     async def _dispatch(
         self,
         operation: str,
@@ -350,7 +372,9 @@ class WorkflowCommandService:
                     next_workflow = WorkflowDefinitionV1.from_dict(
                         next_workflow.as_dict()
                     )
-                    if operation != "set_enabled" or payload is True:
+                    if operation != "complete_once" and (
+                        operation != "set_enabled" or payload is True
+                    ):
                         next_workflow = await self._validate(
                             next_workflow, allow_degraded=allow_degraded
                         )
@@ -470,7 +494,15 @@ class WorkflowCommandService:
                 updated_at=stamp,
                 mutation=replace(mutation, previous_revision=None),
             )
-        if operation == "set_enabled":
+        if operation == "complete_once":
+            if (
+                current.trigger.type != "once_at"
+                or current.lifecycle != "active"
+                or _parse_time(current.trigger.data["at"]) != _parse_time(payload)
+            ):
+                raise WorkflowCommandError("invalid_request", "Invalid once occurrence")
+            proposed = replace(current, lifecycle="completed")
+        elif operation == "set_enabled":
             if type(payload) is not bool:
                 raise WorkflowCommandError("invalid_request", "enabled must be boolean")
             proposed = replace(current, enabled=payload)
