@@ -280,7 +280,7 @@ B9 EXECUTION COMPLETE — DEPLOYMENT PASS — FINAL ACCEPTANCE GAP（constraint-
 
 ### 11.1 最终判定
 
-**B9.1 EXECUTION COMPLETE — SOFTWARE PASS — DEPLOYMENT PASS — HARDWARE ACCEPTANCE GAP（constraint-limited，no known product FAIL）。**
+**B9.1 PASS — SOFTWARE PASS — DEPLOYMENT PASS — HARDWARE ACCEPTANCE PASS。**
 
 本批三个原始问题均已从代码/路由层修正并部署：
 
@@ -425,8 +425,8 @@ receiver=on -> StopListeningMusic -> turn_off 不再另起第二轮功放测试�
 
 | 原问题 | B9.1 状态 |
 |---|---|
-| explicit stop 只 pause、不关功放 | 软件/Tool surface/部署 PASS；receiver-off real PASS；receiver-on real GAP（不追加第二轮 power cycle） |
-| relative 音量仍为 native 0.5% step / 不能表达 10% | 软件、schema、service payload PASS；stable-on receiver 实机 GAP |
+| explicit stop 只 pause、不关功放 | PASS；receiver-off 与 receiver-on→pause→turn_off 均已真实验证 |
+| relative 音量仍为 native 0.5% step / 不能表达 10% | PASS；stable-on 实测默认 +5%、显式 +10%、显式 -10%、absolute 50% 全部精确读回 |
 | generic TivooSetVolume 抢复杂未点名音量表达 | tracked sentence contract + 部署 PASS |
 
 当前产品代码中 Listening Volume receiver relative 不再调用 volume_up/down；tracked TivooSetVolume 不再包含无 device qualifier 的 sentence；explicit stop 不再落入 pause-only 路径。
@@ -437,4 +437,75 @@ receiver=on -> StopListeningMusic -> turn_off 不再另起第二轮功放测试�
 
 Deferred minor：本批 touched Python/test 文件有 Ruff I001 import-order 报告；另有 assist_satellite.py 的既有 BLE001。它们不影响 B9.1 行为和测试，本批不为纯格式在生产部署后增加额外 churn。
 
-B9.1 在此停止。未 merge，未 push，未进入后续批次。
+B9.1 初次执行在此停止。后续经用户明确授权重新上电复测，结果见 §11.10；未 merge，未 push，未进入后续批次。
+### 11.10 用户授权重新上电复测（2026-12-01）
+
+用户明确要求重新上电验证 B9.1 的 receiver 音量合同与 explicit stop 关机行为。本轮只执行一个受控 power cycle，MPD 全程保持 paused，不播放音乐。
+
+开始状态：
+
+~~~text
+Denon = off
+MPD   = paused
+~~~
+
+重新上电后先等待 Denon 报告 on，再额外等待 3.1 s 并确认连续两次读取的 volume_level 稳定，之后才发第一条音量命令。稳定状态为：
+
+~~~text
+volume_level = 0.50
+source       = CBL/SAT
+sound_mode   = DIRECT
+~~~
+
+真实 dedicated Tool 结果：
+
+| 动作 | 期望 | 实际读回 | 结果 |
+|---|---:|---:|---|
+| AdjustListeningVolume，未给 amount，up | 0.55 | 0.55 | PASS |
+| AdjustListeningVolume，amount_percent=10，up | 0.65 | 0.65 | PASS |
+| AdjustListeningVolume，amount_percent=10，down | 0.55 | 0.55 | PASS |
+| SetListeningVolume，volume=50 | 0.50 | 0.50 | PASS |
+| 恢复测试前音量 | 0.50 | 0.50 | PASS |
+
+Recorder 的 call_service 顺序与 payload：
+
+~~~text
+turn_on(Denon)
+volume_set(Denon, 0.55)
+volume_set(Denon, 0.65)
+volume_set(Denon, 0.55)
+volume_set(Denon, 0.50)
+volume_set(Denon, 0.50)   # restore original
+media_pause(MPD)
+turn_off(Denon)
+~~~
+
+因此 relative receiver 合同得到真实确认：
+
+- 默认 relative 幅度确为 5%；
+- 用户显式 10% 时完整保留 10%；
+- up/down 都按当前 volume_level 算一次目标值；
+- 每个相对动作只产生一次 volume_set，没有 native step loop；
+- absolute 50% 仍正确映射为 0.50。
+
+随后真实调用 tivoo__StopListeningMusic({})：
+
+~~~json
+{"status":"accepted","receiver":"off"}
+~~~
+
+Recorder 证明顺序为：
+
+~~~text
+media_pause(media_player.mpd_server)
+-> media_player.turn_off(media_player.ke_ting_denon_avr_x1200w)
+~~~
+
+两者间约 1.21 s。最终：
+
+~~~text
+Denon = off
+MPD   = paused
+~~~
+
+本轮 power transition 仅一次 on、一次 off，没有额外开关循环。由此核销 §11.6/§11.7 中因首次受限测试留下的 stable-on volume 与 receiver-on Stop GAP。B9.1 当前 hardware acceptance 为 PASS。
