@@ -206,6 +206,59 @@ Duck 期间仍以 Denon 的**全局真实音量变化**为准。系统必须区�
 
 若本轮没有产生 response playback、播放失败或流程在播音前结束，turn/session 的最终清理仍必须释放 duck；如果本次确实修改过 Denon 音量且 Denon 当前仍 `on`，恢复到最新 `restore_volume`。
 
+### 2.9 Denon 掉线后的单次挂起恢复
+
+如果 `ReceiverVolumeDuck` 已经成功把 Denon 音量压低，但在最终恢复前 Denon 变为 `unavailable/unknown` 或实体暂时无法读取，则**不能直接丢弃恢复意图**。
+
+此时记录一个轻量、一次性的：
+
+```text
+pending_restore = true
+restore_volume = 最新用户目标音量
+duck_observed_volume = 系统最后一次成功 Duck 后 HA 实际回报的音量
+```
+
+这里使用 `duck_observed_volume`，而不是死写 `0.38`，因为 Denon/HA 可能按设备原生音量步进量化目标值。
+
+在 Tivoo integration 仍然加载的前提下，不做定时轮询、不循环重试；只监听 Denon 实体重新从 unavailable/unknown 变为可用。重连后：
+
+1. Denon 仍为 `on`；
+2. 当前 `volume_level` 有效；
+3. 当前音量仍等于（或仅存在设备原生步进允许的量化差异）系统最后记录的 `duck_observed_volume`；
+4. `pending_restore == true`；
+
+才调用**一次** `volume_set(restore_volume)`，成功或失败后都清除该次 pending ownership，不建立重试循环。
+
+如果重连后发现：
+
+- Denon 已经 `off`；
+- 当前音量与 `duck_observed_volume` 明显不同；
+- 用户/其它自动化已经产生新的有效音量意图；
+
+则认为原来的恢复意图已经过期，直接取消 `pending_restore`，绝不能覆盖当前真实用户状态。
+
+例如：
+
+```text
+55% -> Duck 到设备实际回报的 38%
+-> Denon HA 暂时 unavailable
+-> 会话结束，记录 pending_restore=55%
+-> Denon 重连，当前仍 38%
+-> 恢复一次到 55%
+```
+
+而：
+
+```text
+55% -> Duck 到 38%
+-> Denon 掉线
+-> 用户在设备侧把音量改为 25%
+-> Denon 重连后 HA 回报 25%
+-> 取消 pending_restore，不恢复 55%
+```
+
+该 pending 只用于回收本组件已经成功造成的临时降音，不是一般意义上的“功放命令重试队列”。
+
 ## 3. 当前真实能力与约束
 
 ### 3.1 MPD-Server HA 状态
@@ -286,6 +339,17 @@ Duck 期间仍以 Denon 的**全局真实音量变化**为准。系统必须区�
 - ready/follow-up prompt playback。
 
 因此 `ReceiverVolumeDuck` 不需要新增“Qwen 完成”和“本地 TTS 完成”两套判断，更不应使用 `TTS_END` 替代物理播完。
+
+### 3.5 连接状态来源
+
+本设计不自行探测 MPD-Server 或 Denon 网络连通性，而是使用 HA 已有实体状态作为唯一连接可用性判断：
+
+- MPD HA media_player `unavailable/unknown` -> 音乐显示 fail-closed，清除 `MUSIC_PLAYBACK`，不继续使用旧 position/state 猜测；
+- MPD 恢复可用 -> 按最新 coordinator snapshot 重新建立播放/暂停显示，不补造离线期间的切歌提示；
+- Denon `unavailable/unknown` -> 音乐显示 fail-closed，音量提示不使用旧值，`ReceiverVolumeDuck` 不发新 volume 命令；
+- Denon 恢复可用 -> 普通音量 observer 只重新建立真实 baseline；若存在合法 `pending_restore`，由 2.9 的单次恢复规则单独处理。
+
+MPD-Server 掉线不会阻塞 `ReceiverVolumeDuck`，因为 Duck 只依赖 Denon HA 实体。
 
 ## 4. 方案比较
 
@@ -580,7 +644,8 @@ observer 不直接感知 raw SPP，也不自行重发协议帧。
 必须：
 
 - 如果 `ReceiverVolumeDuck` 当前仍拥有一次有效临时降音，并且 Denon 当前仍 `on` 且音量有效，先尝试**最多一次**恢复到最新 `restore_volume`；
-- 如果 Denon 已 off/unavailable 或音量不可信，不为了 unload 开机、重试或猜测音量；
+- 如果 Denon 已 off 或音量不可信，不为了 unload 开机、重试或猜测音量；
+- 如果只是 Denon 暂时 unavailable/unknown 且当前 integration 仍处于正常运行，不清除恢复意图，转为 2.9 定义的 `pending_restore`；真正执行 integration unload 时不新增持久化恢复队列；
 - unsubscribe MPD listener；
 - unsubscribe Denon listener；
 - cancel progress timer；
@@ -668,7 +733,9 @@ Duck 生命周期内如果观察到**非本组件自己发出的** Denon 音量�
 - `volume_set(0.38)` 失败：不得假装已经 duck，也不得循环重试；如果未成功改变音量，就不需要做虚假的恢复；
 - response playback 没有产生：在 turn/session 最终清理时尝试释放 duck；
 - `failed/stopped/interrupted` 且没有 successor turn：由最终清理执行一次恢复；
-- 恢复时 Denon 已 off/unavailable 或 volume 不可信：不自动开机，不延迟排队恢复；
+- 恢复时 Denon 已 `off`：不自动开机，直接取消本次恢复；
+- 恢复时 Denon 暂时 `unavailable/unknown`：若 integration 仍正常运行，转为一次性 `pending_restore`，等待实体重新可用事件，不轮询、不定时重试；
+- Denon 重连后当前音量已明显偏离 `duck_observed_volume`：视为用户/设备侧已有新意图，取消 pending，不覆盖；
 - 恢复 `volume_set(restore_volume)` 失败：最多失败一次，不循环重试，不操作 source/power 作为补救。
 
 ## 13. 非目标
@@ -722,7 +789,11 @@ Duck 生命周期内如果观察到**非本组件自己发出的** Denon 音量�
 - Duck 期间 MPD 切歌/点歌/pause/resume 不触发任何 MPD 特殊处理；
 - 最终恢复只调用 Denon volume_set，不碰 power/source/sound_mode；
 - response playback 未产生或失败时，session 清理不会永久留下 38% 临时音量；
-- integration unload/reload 发生在有效 Duck 期间时，最多尝试一次恢复，不开机补救；
+- Denon 在 Duck 后、恢复前变 unavailable -> 建立一次性 pending，不循环重试；
+- Denon 重连且音量仍保持系统实际 Duck 值 -> 只恢复一次到最新 restore_volume；
+- Denon 重连后音量已经变化 -> 取消 pending，不覆盖用户/设备侧新值；
+- MPD-Server unavailable -> 清除音乐显示，恢复后按最新 snapshot 重建，不影响 ReceiverVolumeDuck；
+- integration unload/reload 发生在有效 Duck 期间时，最多尝试一次当前可执行的恢复，不为 reload 新增持久化恢复队列；
 - 语音结束后恢复音乐显示的最新播放进度；
 - ScreenPowerGate off 时不被音乐/音量偷偷点亮；
 - integration reload 不产生虚假的切歌提示；
