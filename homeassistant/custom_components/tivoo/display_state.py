@@ -45,16 +45,27 @@ class DisplayState(str, Enum):
     TOOLUSE = "tooluse"
     THINKING = "thinking"
     ACTIVE_LISTENING = "active_listening"
+    FOLLOWUP_WAIT = "followup_wait"
+    RECEIVER_VOLUME = "receiver_volume"
     EXPLICIT_CONTENT = "explicit_content"
     AI_MOOD = "ai_mood"
-    FOLLOWUP_WAIT = "followup_wait"
+    TRACK_ANNOUNCEMENT = "track_announcement"
+    MUSIC_PLAYBACK = "music_playback"
     IDLE = "idle"
 
 
-SESSION_STATES = frozenset(DisplayState) - {
-    DisplayState.EXPLICIT_CONTENT,
-    DisplayState.IDLE,
-}
+SESSION_STATES = frozenset(
+    {
+        DisplayState.ERROR,
+        DisplayState.WAKE_CONFIRMED,
+        DisplayState.SPEAKING,
+        DisplayState.TOOLUSE,
+        DisplayState.THINKING,
+        DisplayState.ACTIVE_LISTENING,
+        DisplayState.AI_MOOD,
+        DisplayState.FOLLOWUP_WAIT,
+    }
+)
 
 
 class CommandAdapter(Protocol):
