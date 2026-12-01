@@ -152,7 +152,7 @@ Code Asset Runner：
 
 ### Post-B0 外部前置能力冻结（2026-11-30）
 
-**当前进度：B0 已完成并提交；Post-B0 外部资格与 canonical authority 已在 `b1d4bd4` 冻结；B1 已完成本批实现与验证。下一实现批次是 B2。**
+**当前进度：B0 已完成并提交；Post-B0 外部资格与 canonical authority 已在 `b1d4bd4` 冻结；B1、B2 已完成本批实现与验证。下一实现批次是 B3。**
 
 后续 Batch 开始前统一引用 `docs/superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md`；运行时资格单一权威为 `docs/superpowers/reports/evidence/autonomous-workflow-qualification.json`，部署时原样放入 HA 默认 `/config/tivoo_autonomous_workflow_qualification.json`。B0/Post-B0 原始 evidence 只作为证据来源，不再分别作为 loader 输入。该补充资格已在真实 NAS/HA 环境确认：B1 `/config` 同目录 `os.replace` 可用；B8 使用 HA `async_track_time_change` + `find_next_time_expression_time` 的本地时区/DST 语义；Deep Reasoner 已有可用 DashScope OpenAI-compatible `/chat/completions` 入口，`qwen3.8-flash` 的 function tool calling 与 strict `json_schema` 均实测通过；Qwen Gateway `GET /api/memory` 可作为只读 User Context Bridge；当前 Qwen bridge 不提供单次 tool-disable/verbatim 保证且是 single-owner，因此精确信息冻结为 deterministic TTS fallback。Builder 容器仍由 B11 创建，不把“当前不存在”解释成外部能力不可实现。
 
@@ -213,15 +213,17 @@ Code Asset Runner：
 - WorkflowMutationResult 包含 committed_revision、committed_workflow、reconcile_status、runtime_status、warnings、request_id。
 
 **Steps:**
-- [ ] Step 1: RED create/update/enable/disable/delete/copy revision tests。
-- [ ] Step 2: RED expected_revision conflict + idempotency same payload replay + same request_id different payload conflict。
-- [ ] Step 3: RED persistence failure：内存 snapshot/generation 不前进，event/reconcile callback 不触发。
-- [ ] Step 4: RED delete tombstone/read-back/30d cleanup；delete 后 get 不返回 active definition。
-- [ ] Step 5: RED direct patch whitelist，只允许 name/description/common time trigger/output_policy；steps/bindings arbitrary JSON 拒绝。
-- [ ] Step 6: 实现单 asyncio mutation lock + durable-then-publish 顺序。
-- [ ] Step 7: GREEN focused tests；验证 create revision=1，后续成功 mutation +1。
-- [ ] Step 8: review：Deep Reasoner provenance 只能进 trace_id/mutation metadata，不能作为 origin 写主体。
-- [ ] Step 9: Commit: git commit -m "feat(workflows): add authoritative registry command path"
+- [x] Step 1: RED create/update/enable/disable/delete/copy revision tests。
+- [x] Step 2: RED expected_revision conflict + idempotency same payload replay + same request_id different payload conflict。
+- [x] Step 3: RED persistence failure：内存 snapshot/generation 不前进，event/reconcile callback 不触发。
+- [x] Step 4: RED delete tombstone/read-back/30d cleanup；delete 后 get 不返回 active definition。
+- [x] Step 5: RED direct patch whitelist，只允许 name/description/common time trigger/output_policy；steps/bindings arbitrary JSON 拒绝。
+- [x] Step 6: 实现单 asyncio mutation lock + durable-then-publish 顺序。
+- [x] Step 7: GREEN focused tests；验证 create revision=1，后续成功 mutation +1。
+- [x] Step 8: review：Deep Reasoner provenance 只能进 trace_id/mutation metadata，不能作为 origin 写主体。
+- [x] Step 9: Commit: git commit -m "feat(workflows): add authoritative registry command path"
+
+**B2 记录：** [Registry / Command / Read 验收报告](../reports/2026-12-01-autonomous-workflow-b2-registry-command.md)。mutation 返回持久化的完整提交确认以保证重试一致；实时 reconcile/runtime 状态另由 ReadService 注入源 read-back，未接线的组件不报告 ready。
 
 **Stop after this commit.**
 
