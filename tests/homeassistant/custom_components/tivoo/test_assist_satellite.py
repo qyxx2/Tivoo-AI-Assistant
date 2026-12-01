@@ -1653,3 +1653,227 @@ async def test_qwen_tool_failure_display_uses_tool_identity_and_status_only(
     else:
         assert display.desired_state is not DisplayState.ERROR
     await display.async_shutdown()
+
+async def test_receiver_duck_only_begins_after_confirmed_wake(
+    hass, satellite, monkeypatch
+):
+    entity, _manager, _stop = satellite
+    duck = SimpleNamespace(async_begin=AsyncMock(), async_finish=AsyncMock())
+    coordinator = entity.coordinator
+    coordinator.receiver_volume_duck = duck
+    monkeypatch.setattr(coordinator, "_run_turn", AsyncMock())
+
+    coordinator._session_id = SESSION_1
+    coordinator._start_turn(PipelineStage.WAKE_WORD)
+    await hass.async_block_till_done()
+    duck.async_begin.assert_not_awaited()
+
+    turn = coordinator._turn
+    assert turn is not None
+    coordinator._event_turn = turn
+    coordinator.on_pipeline_event(PipelineEvent(Event.WAKE_WORD_END, {}))
+    await hass.async_block_till_done()
+    duck.async_begin.assert_not_awaited()
+
+    coordinator.on_pipeline_event(
+        PipelineEvent(
+            Event.WAKE_WORD_END,
+            {"wake_word_output": {"wake_word_id": "tivoo-wake"}},
+        )
+    )
+    await hass.async_block_till_done()
+    duck.async_begin.assert_awaited_once_with(turn.context.id)
+
+
+async def test_receiver_duck_confirmed_start_isolated_from_begin_failure(
+    hass, satellite, monkeypatch
+):
+    entity, _manager, _stop = satellite
+    duck = SimpleNamespace(
+        async_begin=AsyncMock(side_effect=RuntimeError("duck begin failed")),
+        async_finish=AsyncMock(),
+    )
+    coordinator = entity.coordinator
+    coordinator.receiver_volume_duck = duck
+    monkeypatch.setattr(coordinator, "_run_turn", AsyncMock())
+
+    coordinator._session_id = SESSION_1
+    coordinator._start_turn(
+        PipelineStage.STT, confirmed=True, prompt_before_command=True
+    )
+    turn = coordinator._turn
+    await hass.async_block_till_done()
+
+    assert coordinator._turn is turn
+    duck.async_begin.assert_awaited_once_with(turn.context.id)
+
+
+async def test_receiver_duck_waits_for_final_cleanup_after_response_completion(
+    hass, satellite, monkeypatch
+):
+    entity, _manager, _stop = satellite
+    duck = SimpleNamespace(async_begin=AsyncMock(), async_finish=AsyncMock())
+    coordinator = entity.coordinator
+    coordinator.receiver_volume_duck = duck
+    monkeypatch.setattr(coordinator, "_run_turn", AsyncMock())
+    stop_session = AsyncMock()
+    monkeypatch.setattr(coordinator.ingress, "async_stop_session", stop_session)
+
+    coordinator._session_id = SESSION_1
+    coordinator._start_turn(PipelineStage.STT, confirmed=True)
+    turn = coordinator._turn
+    assert turn is not None
+    turn.tts._manager.playback_id = "response"
+    coordinator._event_turn = turn
+    await hass.async_block_till_done()
+
+    coordinator.on_pipeline_event(PipelineEvent(Event.TTS_END))
+    coordinator.on_playback("wrong", "completed")
+    coordinator.on_playback("response", "playing")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_not_awaited()
+
+    coordinator.on_playback("response", "completed")
+    duck.async_finish.assert_not_awaited()
+    await hass.async_block_till_done()
+    stop_session.assert_awaited_once_with(SESSION_1, "conversation_complete")
+    duck.async_finish.assert_not_awaited()
+
+    coordinator.on_end(SESSION_1, "conversation_complete")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_awaited_once_with(turn.context.id)
+
+
+async def test_receiver_duck_prompt_and_stopped_playback_do_not_finish_early(
+    hass, satellite, monkeypatch
+):
+    entity, _manager, _stop = satellite
+    duck = SimpleNamespace(async_begin=AsyncMock(), async_finish=AsyncMock())
+    coordinator = entity.coordinator
+    coordinator.receiver_volume_duck = duck
+    monkeypatch.setattr(coordinator, "_run_turn", AsyncMock())
+    monkeypatch.setattr(coordinator.ingress, "async_stop_session", AsyncMock())
+
+    coordinator._session_id = SESSION_1
+    coordinator._start_turn(PipelineStage.STT, confirmed=True)
+    turn = coordinator._turn
+    assert turn is not None
+    turn.tts._manager.playback_id = "response"
+    await hass.async_block_till_done()
+
+    monkeypatch.setattr(entity.prompt_player, "on_playback", Mock(return_value=True))
+    coordinator.on_playback("prompt", "completed")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_not_awaited()
+
+    monkeypatch.setattr(entity.prompt_player, "on_playback", Mock(return_value=False))
+    coordinator.on_playback("response", "stopped")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_not_awaited()
+
+    coordinator.on_end(SESSION_1, "playback_failed")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_awaited_once_with(turn.context.id)
+
+
+async def test_receiver_duck_followup_transfers_owner_without_restore(
+    hass, satellite, monkeypatch
+):
+    entity, _manager, _stop = satellite
+    duck = SimpleNamespace(async_begin=AsyncMock(), async_finish=AsyncMock())
+    coordinator = entity.coordinator
+    coordinator.receiver_volume_duck = duck
+    monkeypatch.setattr(coordinator, "_run_turn", AsyncMock())
+
+    coordinator._session_id = SESSION_1
+    coordinator._start_turn(PipelineStage.STT, confirmed=True)
+    first = coordinator._turn
+    assert first is not None
+    first.tts._manager.playback_id = "first-response"
+    first.continue_conversation = True
+    await hass.async_block_till_done()
+
+    coordinator.on_playback("first-response", "completed")
+    await hass.async_block_till_done()
+    assert coordinator._followup is True
+    duck.async_finish.assert_not_awaited()
+
+    coordinator._start_turn(PipelineStage.STT)
+    second = coordinator._turn
+    assert second is not None and second is not first
+    await hass.async_block_till_done()
+    assert duck.async_begin.await_args_list == [
+        ((first.context.id,), {}),
+        ((second.context.id,), {}),
+    ]
+    duck.async_finish.assert_not_awaited()
+
+    coordinator.on_end(SESSION_1, "followup_timeout")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_awaited_once_with(second.context.id)
+
+
+async def test_receiver_duck_local_successor_ignores_stale_old_session_end(
+    hass, satellite, monkeypatch
+):
+    entity, _manager, _stop = satellite
+    duck = SimpleNamespace(async_begin=AsyncMock(), async_finish=AsyncMock())
+    coordinator = entity.coordinator
+    coordinator.receiver_volume_duck = duck
+    monkeypatch.setattr(coordinator, "_run_turn", AsyncMock())
+    monkeypatch.setattr(coordinator, "_retire_local", AsyncMock(return_value=True))
+
+    coordinator._session_id = SESSION_1
+    coordinator._start_turn(
+        PipelineStage.STT, confirmed=True, local_mode=True, local_phrase="命令"
+    )
+    first = coordinator._turn
+    assert first is not None
+    await hass.async_block_till_done()
+
+    coordinator.on_end(SESSION_1, "superseded")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_not_awaited()
+
+    coordinator.on_local_start(SESSION_2, "新命令")
+    second = coordinator._turn
+    assert second is not None and second is not first
+    await hass.async_block_till_done()
+    assert duck.async_begin.await_args_list == [
+        ((first.context.id,), {}),
+        ((second.context.id,), {}),
+    ]
+
+    coordinator.on_end(SESSION_1, "conversation_complete")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_not_awaited()
+
+    coordinator.on_end(SESSION_2, "conversation_complete")
+    await hass.async_block_till_done()
+    duck.async_finish.assert_awaited_once_with(second.context.id)
+
+
+async def test_receiver_duck_no_response_cleanup_and_finish_failure_are_isolated(
+    hass, satellite, monkeypatch
+):
+    entity, _manager, _stop = satellite
+    duck = SimpleNamespace(
+        async_begin=AsyncMock(),
+        async_finish=AsyncMock(side_effect=RuntimeError("duck finish failed")),
+    )
+    coordinator = entity.coordinator
+    coordinator.receiver_volume_duck = duck
+    monkeypatch.setattr(coordinator, "_run_turn", AsyncMock())
+
+    coordinator._session_id = SESSION_1
+    coordinator._start_turn(PipelineStage.STT, confirmed=True)
+    turn = coordinator._turn
+    assert turn is not None
+    await hass.async_block_till_done()
+
+    coordinator.on_end(SESSION_1, "pipeline_failed")
+    await hass.async_block_till_done()
+
+    assert coordinator._session_id is None
+    assert coordinator._turn is None
+    duck.async_finish.assert_awaited_once_with(turn.context.id)

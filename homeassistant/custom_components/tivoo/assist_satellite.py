@@ -136,6 +136,7 @@ class _Turn:
     transcript: str | None = None
     local_ack_playback_id: str | None = None
     qwen_parent_session_id: str | None = None
+    receiver_duck_owned: bool = False
 
 
 _QWEN_FAILURE_DISPLAY_TOOLS = frozenset(
@@ -184,6 +185,36 @@ class AudioSessionCoordinator:
         self._event_turn: _Turn | None = None
         self._prompt_generation: str | None = None
         self._prompt_tasks: set[asyncio.Task] = set()
+
+    def _receiver_duck_begin(self, turn: _Turn) -> None:
+        """Acquire or transfer Duck ownership without blocking the voice lifecycle."""
+        duck = self.receiver_volume_duck
+        if duck is None or turn.receiver_duck_owned:
+            return
+        turn.receiver_duck_owned = True
+
+        async def begin() -> None:
+            try:
+                await duck.async_begin(turn.context.id)
+            except Exception:
+                _LOGGER.exception("Tivoo receiver Duck begin failed")
+
+        self.entity.hass.async_create_task(begin(), "Tivoo receiver Duck begin")
+
+    def _receiver_duck_finish(self, turn: _Turn) -> None:
+        """Release only this turn's Duck owner without blocking final cleanup."""
+        duck = self.receiver_volume_duck
+        if duck is None or not turn.receiver_duck_owned:
+            return
+        turn.receiver_duck_owned = False
+
+        async def finish() -> None:
+            try:
+                await duck.async_finish(turn.context.id)
+            except Exception:
+                _LOGGER.exception("Tivoo receiver Duck finish failed")
+
+        self.entity.hass.async_create_task(finish(), "Tivoo receiver Duck finish")
 
     def _observe(self, method: str, turn: _Turn, *args, **kwargs) -> None:
         """Keep optional observation failures outside the voice lifecycle."""
@@ -466,6 +497,8 @@ class AudioSessionCoordinator:
             "begin_turn", turn, session_id,
             parent_turn_id=parent_turn_id, is_followup=is_followup,
         )
+        if confirmed or is_followup:
+            self._receiver_duck_begin(turn)
         self.display.begin_generation(
             turn.context.id, reply_active=not local_mode, wake=local_mode and confirmed,
             mood_during_speech=local_mode,
@@ -1117,6 +1150,7 @@ class AudioSessionCoordinator:
                             prompt_before_command=True,
                         )
                         return
+                    self._receiver_duck_begin(turn)
                     self._show(
                         self.display.async_set_intent(
                             DisplayState.WAKE_CONFIRMED,
@@ -1343,6 +1377,8 @@ class AudioSessionCoordinator:
         self._followup_parent_turn_id = (
             turn.context.id if turn is not None and reason == "followup" else None
         )
+        if turn is not None and reason not in {"followup", "superseded"}:
+            self._receiver_duck_finish(turn)
         if turn is not None:
             if turn.local_mode:
                 endpoint_source = self.ingress.local_endpoint_source(session_id)
