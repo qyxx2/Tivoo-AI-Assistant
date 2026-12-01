@@ -1,6 +1,7 @@
 """LLM tools exposed by the Tivoo integration."""
 
 import probatio
+from custom_components.mpd_server.receiver import ReceiverFailure
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -78,8 +79,6 @@ from .const import (
     SERVICE_STOP_COUNTDOWN,
 )
 from .device_commands import AUDIO_SOURCES, GAME_CONTROLS, WEATHER_CODES
-from custom_components.mpd_server.receiver import ReceiverFailure
-
 from .local_music import async_stop_listening_music
 from .local_volume import (
     ListeningVolumeFailure,
@@ -207,7 +206,8 @@ class StopListeningMusicTool(Tool):
     name = "tivoo__StopListeningMusic"
     title = "Stop listening music"
     description = (
-        "Use this only when the user explicitly wants to stop/end music playback, "
+        "Use this Tivoo (also called 瓦力) tool only when the user explicitly wants "
+        "to stop/end music playback, "
         "for example stop music or do not play anymore. Do not use it for a temporary "
         "pause. Home Assistant pauses MPD first and then safely powers off an already-on "
         "receiver without clearing the queue."

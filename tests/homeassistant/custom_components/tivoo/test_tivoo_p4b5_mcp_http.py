@@ -59,6 +59,7 @@ EXPECTED_TOOLS = {
     "tivoo__ShowVisualization",
     "tivoo__StartCountdown",
     "tivoo__StopCountdown",
+    "tivoo__StopListeningMusic",
 }
 
 
@@ -176,7 +177,7 @@ async def test_b4_mcp_exposes_exactly_one_new_mood_tool(
         result = await session.list_tools()
         tivoo_tools = [tool for tool in result.tools if tool.name.startswith("tivoo__")]
         names = {tool.name for tool in tivoo_tools}
-        assert len(names) == 30
+        assert len(names) == 31
         assert names == EXPECTED_TOOLS
         mood = next(tool for tool in tivoo_tools if tool.name == "tivoo__SetMood")
         assert "non-language emotional value" in (mood.description or "")

@@ -125,6 +125,7 @@ async def test_p4b4_media_tools_are_registered_for_assist(
         "tivoo__ShowVisualization",
         "tivoo__StartCountdown",
         "tivoo__StopCountdown",
+        "tivoo__StopListeningMusic",
     }
     for name in MEDIA_TOOLS:
         tool = media_tools[name]

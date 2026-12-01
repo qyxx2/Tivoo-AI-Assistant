@@ -131,6 +131,7 @@ async def test_tivoo_actions_are_explicit_tools_and_do_not_accept_entity_targets
             "tivoo__ShowVisualization",
             "tivoo__StartCountdown",
             "tivoo__StopCountdown",
+            "tivoo__StopListeningMusic",
         }
         assert "homeassistant__call_action" not in {tool.name for tool in tools.tools}
 

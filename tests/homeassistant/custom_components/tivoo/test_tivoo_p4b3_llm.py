@@ -140,6 +140,7 @@ async def test_tivoo_assist_api_registers_all_current_tools(
         "tivoo__ShowVisualization",
         "tivoo__StartCountdown",
         "tivoo__StopCountdown",
+        "tivoo__StopListeningMusic",
     }
 
 
@@ -165,7 +166,7 @@ async def test_all_tivoo_mcp_tools_describe_wali_alias(
     await _loaded_entry(hass)
     api = await _assist_api(hass)
     tools = [tool for tool in api.tools if tool.integration == DOMAIN]
-    assert len(tools) == 30
+    assert len(tools) == 31
     for tool in tools:
         assert tool.name.startswith("tivoo__")
         assert "瓦力" in tool.description, tool.name
