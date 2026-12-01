@@ -33,11 +33,13 @@ CANDIDATE_HOLD_SECONDS = 0.7
 CANDIDATE_PROBABILITY = 0.35
 CANDIDATE_COOLDOWN_SECONDS = 10.0
 MOOD_TTL_SECONDS = 5.0
+FAILURE_DISPLAY_TTL_SECONDS = 3.0
 
 
 class DisplayState(str, Enum):
     """Descending display precedence (declaration order is meaningful)."""
 
+    ERROR = "error"
     WAKE_CONFIRMED = "wake_confirmed"
     SPEAKING = "speaking"
     TOOLUSE = "tooluse"
@@ -241,6 +243,7 @@ class ExpressionCoordinator:
         state: DisplayState | None = None,
         preset: str | None = None,
         reply_active: bool | None = None,
+        ttl: float | None = None,
     ) -> None:
         """Apply one physical voice transition before any asynchronous display I/O."""
         if self._shutdown or generation != self._active_generation:
@@ -251,10 +254,24 @@ class ExpressionCoordinator:
             self._reply_active = reply_active
             if not reply_active:
                 self._speaking_mood = None
+        if state is DisplayState.SPEAKING:
+            failure = self._intents.get(DisplayState.ERROR)
+            if failure is not None and failure.expiry is not None:
+                failure.expiry.cancel()
+                failure.expiry = None
         if state is not None:
             assert state in SESSION_STATES and preset is not None
             self._remove_intent(state)
-            self._intents[state] = _Intent(build_expression_command(preset), generation)
+            intent = _Intent(build_expression_command(preset), generation)
+            self._intents[state] = intent
+            if ttl is not None:
+                loop = asyncio.get_running_loop()
+                intent.expiry = loop.call_later(
+                    max(0.0, ttl),
+                    lambda: asyncio.create_task(
+                        self._async_expire_intent(state, intent)
+                    ),
+                )
         self._schedule_recompute()
 
     def end_generation(self, generation: str) -> None:

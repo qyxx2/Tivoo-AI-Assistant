@@ -37,7 +37,12 @@ from .audio_session import AudioSessionManager
 from .const import DOMAIN
 from .control_center.observer import ControlCenterObserver
 from .diagnostics import TYPE_FOLLOWUP_OPEN, TYPE_STT_READY
-from .display_state import DisplayState, ExpressionCoordinator, build_expression_command
+from .display_state import (
+    FAILURE_DISPLAY_TTL_SECONDS,
+    DisplayState,
+    ExpressionCoordinator,
+    build_expression_command,
+)
 from .local_music import async_handle_music_quick_command
 from .local_pipeline import validate_tivoo_local_pipeline
 from .local_volume import (
@@ -129,6 +134,26 @@ class _Turn:
     transcript: str | None = None
     local_ack_playback_id: str | None = None
     qwen_parent_session_id: str | None = None
+
+
+_QWEN_FAILURE_DISPLAY_TOOLS = frozenset(
+    {
+        "mpd_server__play_song",
+        "mpd_server__play_collection",
+        "mpd_server__random_library_play",
+        "tivoo__AdjustListeningVolume",
+        "tivoo__SetListeningVolume",
+    }
+)
+
+
+def _is_failure_display_tool(name: object) -> bool:
+    if not isinstance(name, str):
+        return False
+    return any(
+        name == expected or name.endswith(f"__{expected}")
+        for expected in _QWEN_FAILURE_DISPLAY_TOOLS
+    )
 
 
 class AudioSessionCoordinator:
@@ -567,10 +592,23 @@ class AudioSessionCoordinator:
 
         return LocalRouteResult(False, "", False)
 
+    def _show_failure_display(self, turn: _Turn) -> None:
+        """Show one bounded session failure without changing voice ownership."""
+        self.display.update_voice(
+            turn.context.id,
+            clear=(DisplayState.TOOLUSE, DisplayState.THINKING),
+            state=DisplayState.ERROR,
+            preset="error",
+            ttl=FAILURE_DISPLAY_TTL_SECONDS,
+        )
+
     async def _async_respond_local_route(
         self, turn: _Turn, result: LocalRouteResult
     ) -> None:
         """Render a handled local route without leaking unsafe errors."""
+        if result.response_type == "error":
+            self._show_failure_display(turn)
+            await self.display.async_force_recompute()
         if result.response_type == "action_done":
             await self._async_run_local_ack(turn, "success")
         elif result.response_type == "error" and result.speech:
@@ -650,6 +688,11 @@ class AudioSessionCoordinator:
             if event.get("type") != "tool.call":
                 return
             self._observe("qwen_tool_event", turn, event)
+            if (
+                event.get("status") == "failed"
+                and _is_failure_display_tool(event.get("name"))
+            ):
+                self._show_failure_display(turn)
             if any(
                 status in {"received", "running"} for _, status in owner.tools.values()
             ):

@@ -1484,39 +1484,65 @@ async def test_p68_local_ready_only_on_pull_and_tail_eof(hass, satellite, monkey
     entity.adapter.async_send_tts_play.assert_not_awaited()
 
 
-async def test_local_safe_error_speech_uses_tts_instead_of_failure_ack(hass):
+async def test_local_safe_error_sets_error_before_tts_and_keeps_ttl_on_tts_failure(hass):
     from custom_components.tivoo.assist_satellite import AudioSessionCoordinator
 
-    coordinator = SimpleNamespace(
-        _async_run_local_ack=AsyncMock(),
-        _async_run_local_tts=AsyncMock(),
-    )
-    turn = SimpleNamespace()
-    result = LocalRouteResult(
-        True,
-        "功放暂时无法连接",
-        False,
-        "error",
+    display = ExpressionCoordinator(RecordingAdapter())
+    await display.async_start()
+    display.begin_generation("turn")
+    await display.async_set_intent(
+        DisplayState.THINKING,
+        build_expression_command("thinking"),
+        generation="turn",
     )
 
-    await AudioSessionCoordinator._async_respond_local_route(
-        coordinator, turn, result
-    )
+    async def fail_tts(turn, speech):
+        assert display.desired_state is DisplayState.ERROR
+        assert display.desired_command.data["name"] == "error"
+        raise RuntimeError("synthetic tts failure")
 
-    coordinator._async_run_local_tts.assert_awaited_once_with(
-        turn, "功放暂时无法连接"
+    coordinator = AudioSessionCoordinator(
+        SimpleNamespace(), SimpleNamespace(), display
     )
+    coordinator._async_run_local_ack = AsyncMock()
+    coordinator._async_run_local_tts = AsyncMock(side_effect=fail_tts)
+    turn = SimpleNamespace(context=SimpleNamespace(id="turn"))
+    result = LocalRouteResult(True, "功放暂时无法连接", False, "error")
+
+    with pytest.raises(RuntimeError, match="synthetic tts failure"):
+        await AudioSessionCoordinator._async_respond_local_route(
+            coordinator, turn, result
+        )
+
+    assert display.desired_state is DisplayState.ERROR
+    expiry = display._intents[DisplayState.ERROR].expiry
+    assert expiry is not None
+    assert expiry.when() - asyncio.get_running_loop().time() == pytest.approx(3.0, abs=0.1)
     coordinator._async_run_local_ack.assert_not_awaited()
+    await display.async_shutdown()
 
 
-async def test_local_error_without_safe_speech_keeps_failure_ack(hass):
+async def test_local_error_without_safe_speech_sets_error_before_failure_ack(hass):
     from custom_components.tivoo.assist_satellite import AudioSessionCoordinator
 
-    coordinator = SimpleNamespace(
-        _async_run_local_ack=AsyncMock(),
-        _async_run_local_tts=AsyncMock(),
+    display = ExpressionCoordinator(RecordingAdapter())
+    await display.async_start()
+    display.begin_generation("turn")
+    await display.async_set_intent(
+        DisplayState.TOOLUSE,
+        build_expression_command("tooluse"),
+        generation="turn",
     )
-    turn = SimpleNamespace()
+
+    async def failure_ack(turn, result):
+        assert display.desired_state is DisplayState.ERROR
+
+    coordinator = AudioSessionCoordinator(
+        SimpleNamespace(), SimpleNamespace(), display
+    )
+    coordinator._async_run_local_ack = AsyncMock(side_effect=failure_ack)
+    coordinator._async_run_local_tts = AsyncMock()
+    turn = SimpleNamespace(context=SimpleNamespace(id="turn"))
     result = LocalRouteResult(True, "", False, "error")
 
     await AudioSessionCoordinator._async_respond_local_route(
@@ -1525,3 +1551,101 @@ async def test_local_error_without_safe_speech_keeps_failure_ack(hass):
 
     coordinator._async_run_local_ack.assert_awaited_once_with(turn, "failure")
     coordinator._async_run_local_tts.assert_not_awaited()
+    await display.async_shutdown()
+
+
+async def test_success_local_route_does_not_set_error(hass):
+    from custom_components.tivoo.assist_satellite import AudioSessionCoordinator
+
+    display = ExpressionCoordinator(RecordingAdapter())
+    await display.async_start()
+    display.begin_generation("turn")
+    coordinator = AudioSessionCoordinator(
+        SimpleNamespace(), SimpleNamespace(), display
+    )
+    coordinator._async_run_local_ack = AsyncMock()
+    coordinator._async_run_local_tts = AsyncMock()
+    turn = SimpleNamespace(context=SimpleNamespace(id="turn"))
+
+    await AudioSessionCoordinator._async_respond_local_route(
+        coordinator, turn, LocalRouteResult(True, "", False, "action_done")
+    )
+
+    assert DisplayState.ERROR not in display._intents
+    coordinator._async_run_local_ack.assert_awaited_once_with(turn, "success")
+    await display.async_shutdown()
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "status", "result_text", "expect_error"),
+    [
+        ("mpd_server__play_song", "failed", "anything", True),
+        ("gateway__mpd_server__play_collection", "failed", "different text", True),
+        ("tivoo__AdjustListeningVolume", "failed", "not parsed", True),
+        ("tivoo__SetListeningVolume", "failed", "also ignored", True),
+        ("mpd_server__random_library_play", "received", "failed-looking text", False),
+        ("mpd_server__play_song", "running", "failed-looking text", False),
+        ("tivoo__SetListeningVolume", "completed", "failed-looking text", False),
+        ("other__play_song", "failed", "receiver offline", False),
+    ],
+)
+async def test_qwen_tool_failure_display_uses_tool_identity_and_status_only(
+    hass, tool_name, status, result_text, expect_error
+):
+    from custom_components.tivoo.assist_satellite import AudioSessionCoordinator, _Turn
+
+    display = ExpressionCoordinator(RecordingAdapter())
+    await display.async_start()
+    display.begin_generation("turn")
+    await display.async_set_intent(
+        DisplayState.THINKING,
+        build_expression_command("thinking"),
+        generation="turn",
+    )
+
+    prior_owner = SimpleNamespace(async_close=AsyncMock())
+    owner = SimpleNamespace(tools={}, timings={}, keep_socket=False)
+
+    class Bridge:
+        def create_turn(self, *args, **kwargs):
+            return owner
+
+        async def async_run_text(self, current_owner, transcript, on_event, *, on_result):
+            event = {
+                "type": "tool.call",
+                "turnId": "turn",
+                "responseId": "response",
+                "callId": "call",
+                "name": tool_name,
+                "status": status,
+                "result": result_text,
+            }
+            current_owner.tools["call"] = ("response", status)
+            on_event(event)
+            await hass.async_block_till_done()
+
+    entity = SimpleNamespace(
+        qwen_bridge=Bridge(),
+        prompt_player=None,
+        control_center=None,
+        hass=hass,
+    )
+    coordinator = AudioSessionCoordinator(entity, SimpleNamespace(), display)
+    turn = _Turn(
+        session_id="session",
+        context=SimpleNamespace(id="turn"),
+        tts=prior_owner,
+        waiting_for_wake=False,
+        transcript="测试",
+    )
+    coordinator._turn = turn
+
+    await coordinator._async_run_qwen_text(turn)
+    await hass.async_block_till_done()
+
+    if expect_error:
+        assert display.desired_state is DisplayState.ERROR
+        assert display.desired_command.data["name"] == "error"
+    else:
+        assert display.desired_state is not DisplayState.ERROR
+    await display.async_shutdown()

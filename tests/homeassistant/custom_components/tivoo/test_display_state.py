@@ -126,6 +126,41 @@ async def test_priority_and_generic_restore_without_pairwise_fallback():
     await coordinator.async_shutdown()
 
 
+async def test_error_precedes_speaking_and_tooluse_and_generation_end_clears():
+    adapter = RecordingAdapter()
+    coordinator = ExpressionCoordinator(adapter)
+    await coordinator.async_start()
+    coordinator.begin_generation("turn")
+
+    coordinator.update_voice(
+        "turn",
+        state=DisplayState.ERROR,
+        preset="error",
+        ttl=3.0,
+    )
+    await asyncio.sleep(0)
+    assert coordinator.desired_state is DisplayState.ERROR
+    assert coordinator.desired_command.data["name"] == "error"
+    fallback = coordinator._intents[DisplayState.ERROR].expiry
+    assert fallback is not None
+
+    coordinator.update_voice(
+        "turn", state=DisplayState.TOOLUSE, preset="tooluse"
+    )
+    coordinator.update_voice(
+        "turn", state=DisplayState.SPEAKING, preset="music"
+    )
+    await asyncio.sleep(0)
+    assert coordinator.desired_state is DisplayState.ERROR
+    assert fallback.cancelled()
+    assert coordinator._intents[DisplayState.ERROR].expiry is None
+
+    coordinator.end_generation("turn")
+    await asyncio.sleep(0)
+    assert coordinator.desired_state is DisplayState.IDLE
+    await coordinator.async_shutdown()
+
+
 async def test_generation_replacement_rejects_stale_set_clear_and_end():
     adapter = RecordingAdapter()
     coordinator = ExpressionCoordinator(adapter)
