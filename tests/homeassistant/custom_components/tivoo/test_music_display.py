@@ -1,9 +1,22 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from custom_components.mpd_server.receiver import DENON_ENTITY_ID, DENON_MUSIC_SOURCE
-from custom_components.tivoo.display_state import DisplayState
+from custom_components.tivoo.commands import TivooCommand
+from custom_components.tivoo.display_state import DisplayState, ExpressionCoordinator
 from custom_components.tivoo.music_display import MusicDisplayObserver
 from homeassistant.components import media_player
-from homeassistant.components.media_player import ATTR_INPUT_SOURCE, ATTR_SOUND_MODE
+from homeassistant.components.media_player import (
+    ATTR_INPUT_SOURCE,
+    ATTR_MEDIA_ALBUM_NAME,
+    ATTR_MEDIA_ARTIST,
+    ATTR_MEDIA_DURATION,
+    ATTR_MEDIA_POSITION,
+    ATTR_MEDIA_POSITION_UPDATED_AT,
+    ATTR_MEDIA_TITLE,
+    ATTR_SOUND_MODE,
+)
 from homeassistant.const import (
     EVENT_CALL_SERVICE,
     STATE_OFF,
@@ -11,18 +24,31 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
+from homeassistant.core import State
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 
 class RecordingDisplay:
     def __init__(self) -> None:
         self.intents = {}
+        self.active_generation = None
+        self.set_calls = []
 
-    async def async_set_intent(self, state, command, **_kwargs) -> None:
+    async def async_set_intent(self, state, command, **kwargs) -> None:
         self.intents[state] = command
+        self.set_calls.append((state, command, kwargs))
 
     async def async_clear_intent(self, state, **_kwargs) -> None:
         self.intents.pop(state, None)
+
+
+class RecordingAdapter:
+    def __init__(self) -> None:
+        self.commands = []
+
+    async def async_execute(self, command) -> None:
+        self.commands.append(command)
 
 
 def _add_mpd_registry_entry(hass, unique_id: str):
@@ -31,9 +57,11 @@ def _add_mpd_registry_entry(hass, unique_id: str):
     )
 
 
-def _add_mpd_player(hass, unique_id: str, state: str = "playing") -> str:
+def _add_mpd_player(
+    hass, unique_id: str, state: str = "playing", attributes: dict | None = None
+) -> str:
     entry = _add_mpd_registry_entry(hass, unique_id)
-    hass.states.async_set(entry.entity_id, state)
+    hass.states.async_set(entry.entity_id, state, attributes or {})
     return entry.entity_id
 
 
@@ -46,6 +74,48 @@ def _set_denon(hass, state: str, source: str | None, sound_mode: str = "DIRECT")
 
 def _music_command(display: RecordingDisplay):
     return display.intents.get(DisplayState.MUSIC_PLAYBACK)
+
+
+def _track_notice_count(display: RecordingDisplay) -> int:
+    return sum(
+        1 for state, _command, _kwargs in display.set_calls
+        if state is DisplayState.TRACK_ANNOUNCEMENT
+    )
+
+
+def _progress_row(command):
+    return command.data["frames"][0][-1]
+
+
+def _progress_fill(command) -> int:
+    return sum(pixel == (222, 118, 34) for pixel in _progress_row(command))
+
+
+def _track_attrs(
+    title: str | None,
+    *,
+    artist: str | None = "artist",
+    album: str | None = "album",
+    duration=100.0,
+    position=0.0,
+    updated_at=None,
+):
+    attrs = {
+        ATTR_MEDIA_DURATION: duration,
+        ATTR_MEDIA_POSITION: position,
+        ATTR_MEDIA_POSITION_UPDATED_AT: updated_at,
+    }
+    if title is not None:
+        attrs[ATTR_MEDIA_TITLE] = title
+    if artist is not None:
+        attrs[ATTR_MEDIA_ARTIST] = artist
+    if album is not None:
+        attrs[ATTR_MEDIA_ALBUM_NAME] = album
+    return attrs
+
+
+def _set_mpd_snapshot(hass, entity_id: str, state: str, **attrs) -> None:
+    hass.states.async_set(entity_id, state, attrs)
 
 
 @pytest.mark.parametrize(
@@ -240,3 +310,425 @@ async def test_close_unsubscribes_and_clears_music_intent(hass):
     _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
     await hass.async_block_till_done()
     assert _music_command(display) is None
+
+
+@pytest.mark.parametrize(
+    ("position", "duration", "expected"),
+    [
+        (0.0, 100.0, 0),
+        (50.0, 100.0, 8),
+        (100.0, 100.0, 16),
+        (-10.0, 100.0, 0),
+        (120.0, 100.0, 16),
+    ],
+)
+def test_progress_segment_uses_sixteen_fixed_clamped_steps(position, duration, expected):
+    from custom_components.tivoo.music_display import _progress_segment
+
+    assert _progress_segment(position, duration) == expected
+
+
+def test_track_identity_uses_only_title_artist_album():
+    from custom_components.tivoo.music_display import _track_identity
+
+    base = State(
+        "media_player.mpd",
+        "playing",
+        _track_attrs(
+            "Night",
+            position=10.0,
+            duration=100.0,
+            updated_at=datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
+        ),
+    )
+    observation_only = State(
+        "media_player.mpd",
+        "playing",
+        _track_attrs(
+            "Night",
+            position=90.0,
+            duration=999.0,
+            updated_at=datetime(2026, 12, 1, 12, 5, tzinfo=UTC),
+        ),
+    )
+
+    assert _track_identity(base) == ("Night", "artist", "album")
+    assert _track_identity(observation_only) == _track_identity(base)
+    assert _track_identity(State("media_player.mpd", "playing", {})) is None
+
+
+async def test_playing_progress_interpolates_and_schedules_only_next_segment_boundary(
+    hass, monkeypatch
+):
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(dt_util, "utcnow", lambda: now)
+    entity_id = _add_mpd_player(
+        hass,
+        "one",
+        "playing",
+        _track_attrs("A", position=50.0, updated_at=now),
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+
+    await observer.async_start()
+
+    assert _progress_fill(_music_command(display)) == 8
+    assert observer._progress_timer is not None
+    delay = observer._progress_timer.when() - asyncio.get_running_loop().time()
+    assert delay == pytest.approx(6.25, abs=0.15)
+
+    old_timer = observer._progress_timer
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("A", position=25.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    assert old_timer.cancelled()
+    assert observer._progress_timer is not None
+    assert observer._progress_timer is not old_timer
+    assert _progress_fill(_music_command(display)) == 4
+    await observer.async_close()
+
+
+async def test_progress_timer_callback_uses_cached_snapshot_without_ha_reads_or_services(
+    hass, monkeypatch
+):
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(dt_util, "utcnow", lambda: now)
+    _add_mpd_player(
+        hass,
+        "one",
+        "playing",
+        _track_attrs("A", position=0.0, updated_at=now),
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    service_calls = []
+    unsubscribe = hass.bus.async_listen(EVENT_CALL_SERVICE, service_calls.append)
+    await observer.async_start()
+    revision = observer._progress_revision
+    observer._progress_timer.cancel()
+    observer._progress_timer = None
+
+    monkeypatch.setattr(dt_util, "utcnow", lambda: now + timedelta(seconds=6.3))
+    with monkeypatch.context() as context:
+        context.setattr(
+            type(hass.states),
+            "get",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("HA state read")),
+        )
+        await observer._async_progress_timer_fired(revision)
+
+    assert _progress_fill(_music_command(display)) == 1
+    assert service_calls == []
+    unsubscribe()
+    await observer.async_close()
+
+
+@pytest.mark.parametrize("state", ["playing", "paused"])
+@pytest.mark.parametrize(
+    "invalid_attrs",
+    [
+        {ATTR_MEDIA_DURATION: None},
+        {ATTR_MEDIA_DURATION: 0.0},
+        {ATTR_MEDIA_POSITION: None},
+        {ATTR_MEDIA_POSITION: "bad"},
+        {ATTR_MEDIA_POSITION_UPDATED_AT: None},
+        {ATTR_MEDIA_POSITION_UPDATED_AT: "bad"},
+    ],
+)
+async def test_missing_progress_data_keeps_body_without_fabricating_zero_progress(
+    hass, state, invalid_attrs
+):
+    now = datetime.now(UTC)
+    attrs = _track_attrs("A", position=50.0, updated_at=now)
+    attrs.update(invalid_attrs)
+    _add_mpd_player(hass, "one", state, attrs)
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+
+    await observer.async_start()
+
+    assert _music_command(display) is not None
+    assert _progress_row(_music_command(display)) == [(0, 0, 0)] * 16
+    assert observer._progress_timer is None
+    await observer.async_close()
+
+
+async def test_paused_progress_is_authoritative_and_never_interpolates(hass, monkeypatch):
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(dt_util, "utcnow", lambda: now + timedelta(seconds=40))
+    _add_mpd_player(
+        hass,
+        "one",
+        "paused",
+        _track_attrs("A", position=50.0, updated_at=now),
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+
+    await observer.async_start()
+
+    assert _progress_fill(_music_command(display)) == 8
+    assert observer._progress_timer is None
+    await observer.async_close()
+
+
+@pytest.mark.parametrize(
+    ("denon_state", "source", "mpd_state"),
+    [
+        (STATE_OFF, DENON_MUSIC_SOURCE, "playing"),
+        (STATE_ON, "TV Audio", "playing"),
+        (STATE_UNAVAILABLE, DENON_MUSIC_SOURCE, "playing"),
+        (STATE_ON, DENON_MUSIC_SOURCE, "paused"),
+        (STATE_ON, DENON_MUSIC_SOURCE, STATE_UNAVAILABLE),
+    ],
+)
+async def test_progress_timer_is_absent_when_playing_path_is_not_fully_active(
+    hass, denon_state, source, mpd_state
+):
+    now = datetime.now(UTC)
+    _add_mpd_player(
+        hass,
+        "one",
+        mpd_state,
+        _track_attrs("A", position=10.0, updated_at=now),
+    )
+    _set_denon(hass, denon_state, source)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+
+    await observer.async_start()
+
+    assert observer._progress_timer is None
+    await observer.async_close()
+
+
+async def test_track_change_announces_once_but_observation_resume_and_source_return_do_not(
+    hass
+):
+    now = datetime.now(UTC)
+    entity_id = _add_mpd_player(
+        hass, "one", "playing", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+    assert _track_notice_count(display) == 0
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    assert _track_notice_count(display) == 1
+    assert display.intents[DisplayState.TRACK_ANNOUNCEMENT].data["value"] == "正在播放：B"
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=60.0, duration=200.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    _set_mpd_snapshot(
+        hass, entity_id, "paused", **_track_attrs("B", position=60.0, duration=200.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=60.0, duration=200.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_ON, "TV Audio")
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    await hass.async_block_till_done()
+
+    assert _track_notice_count(display) == 1
+    await observer.async_close()
+
+
+async def test_paused_track_change_waits_until_same_track_starts_playing(hass):
+    now = datetime.now(UTC)
+    entity_id = _add_mpd_player(
+        hass, "one", "paused", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    _set_mpd_snapshot(
+        hass, entity_id, "paused", **_track_attrs("B", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    assert _track_notice_count(display) == 0
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    assert _track_notice_count(display) == 1
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=5.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    assert _track_notice_count(display) == 1
+    await observer.async_close()
+
+
+async def test_track_change_while_receiver_path_inactive_is_not_replayed_later(hass):
+    now = datetime.now(UTC)
+    entity_id = _add_mpd_player(
+        hass, "one", "playing", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, "TV Audio")
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    await hass.async_block_till_done()
+
+    assert _track_notice_count(display) == 0
+    await observer.async_close()
+
+
+async def test_missing_title_never_creates_empty_track_announcement(hass):
+    now = datetime.now(UTC)
+    entity_id = _add_mpd_player(
+        hass, "one", "playing", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs(None, artist="new", album="new", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+
+    assert _track_notice_count(display) == 0
+    await observer.async_close()
+
+
+async def test_rebind_uses_new_track_as_baseline_without_announcement(hass):
+    now = datetime.now(UTC)
+    first = _add_mpd_player(
+        hass, "one", "playing", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    hass.states.async_remove(first)
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        first, "playing", _track_attrs("B", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+
+    assert _track_notice_count(display) == 0
+    await observer.async_close()
+
+
+async def test_active_voice_suppresses_track_notice_but_keeps_latest_music_snapshot(hass):
+    now = datetime.now(UTC)
+    entity_id = _add_mpd_player(
+        hass, "one", "playing", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    adapter = RecordingAdapter()
+    display = ExpressionCoordinator(adapter)
+    await display.async_start()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    display.begin_generation("voice")
+    display.update_voice("voice", state=DisplayState.THINKING, preset="thinking")
+    await asyncio.sleep(0)
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=50.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    assert display.desired_state is DisplayState.THINKING
+
+    await display.async_end_generation("voice")
+    assert display.desired_state is DisplayState.MUSIC_PLAYBACK
+    assert _progress_fill(display.desired_command) == 8
+    await observer.async_close()
+    await display.async_shutdown()
+
+
+async def test_track_announcement_ttl_falls_back_to_latest_music_playback(
+    hass, monkeypatch
+):
+    from custom_components.tivoo import music_display
+
+    now = datetime.now(UTC)
+    entity_id = _add_mpd_player(
+        hass, "one", "playing", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    monkeypatch.setattr(
+        music_display,
+        "build_track_announcement_command",
+        lambda title: (
+            TivooCommand(name="show_text", data={"value": f"正在播放：{title}"}),
+            0.01,
+        ),
+    )
+    adapter = RecordingAdapter()
+    display = ExpressionCoordinator(adapter)
+    await display.async_start()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    assert display.desired_state is DisplayState.TRACK_ANNOUNCEMENT
+
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=50.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    await asyncio.sleep(0.03)
+
+    assert display.desired_state is DisplayState.MUSIC_PLAYBACK
+    assert _progress_fill(display.desired_command) == 8
+    await observer.async_close()
+    await display.async_shutdown()
+
+
+async def test_close_cancels_progress_timer_and_clears_track_announcement(hass):
+    now = datetime.now(UTC)
+    entity_id = _add_mpd_player(
+        hass, "one", "playing", _track_attrs("A", position=0.0, updated_at=now)
+    )
+    _set_denon(hass, STATE_ON, DENON_MUSIC_SOURCE)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+    _set_mpd_snapshot(
+        hass, entity_id, "playing", **_track_attrs("B", position=0.0, updated_at=now)
+    )
+    await hass.async_block_till_done()
+    timer = observer._progress_timer
+    assert timer is not None
+    assert DisplayState.TRACK_ANNOUNCEMENT in display.intents
+
+    await observer.async_close()
+
+    assert timer.cancelled()
+    assert DisplayState.MUSIC_PLAYBACK not in display.intents
+    assert DisplayState.TRACK_ANNOUNCEMENT not in display.intents
