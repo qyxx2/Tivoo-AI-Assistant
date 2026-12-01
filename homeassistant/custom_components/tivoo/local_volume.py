@@ -87,11 +87,10 @@ def match_listening_volume_command(text: str) -> VolumeCommand | None:
 
 
 _MEDIA_PLAYER_DOMAIN = "media_player"
-_TIVOO_RELATIVE_STEP_PERCENT = 5
-
 _ERROR_MESSAGES = {
     "receiver_unavailable": "功放暂时无法连接",
     "receiver_off": "功放现在是关闭的",
+    "receiver_volume_unknown": "功放当前音量无法读取",
     "tivoo_volume_unknown": "我不知道当前本体音量，请直接说调到多少",
 }
 
@@ -111,9 +110,9 @@ def _failure(code: str) -> ListeningVolumeFailure:
 
 def _resolve_target(
     hass: HomeAssistant, target: VolumeTarget
-) -> Literal["receiver", "tivoo"]:
+) -> tuple[Literal["receiver", "tivoo"], Any | None]:
     if target == "tivoo":
-        return "tivoo"
+        return "tivoo", None
 
     state = hass.states.get(DENON_ENTITY_ID)
     if state is None or state.state not in {STATE_ON, STATE_OFF}:
@@ -122,10 +121,10 @@ def _resolve_target(
     if target == "receiver":
         if state.state == STATE_OFF:
             raise _failure("receiver_off")
-        return "receiver"
+        return "receiver", state
 
     if target == "auto":
-        return "receiver" if state.state == STATE_ON else "tivoo"
+        return ("receiver", state) if state.state == STATE_ON else ("tivoo", state)
 
     raise HomeAssistantError(f"Unsupported listening-volume target: {target}")
 
@@ -133,15 +132,30 @@ def _resolve_target(
 async def _async_adjust_receiver(
     hass: HomeAssistant,
     *,
+    state: Any,
     direction: VolumeDirection,
+    amount_percent: int,
     context: Context | None,
 ) -> None:
     if direction not in {"up", "down"}:
         raise HomeAssistantError(f"Unsupported volume direction: {direction}")
+
+    current = state.attributes.get("volume_level")
+    if (
+        isinstance(current, bool)
+        or not isinstance(current, (int, float))
+        or not 0.0 <= float(current) <= 1.0
+    ):
+        raise _failure("receiver_volume_unknown")
+
+    delta = amount_percent / 100.0
+    if direction == "down":
+        delta = -delta
+    next_level = max(0.0, min(1.0, float(current) + delta))
     await hass.services.async_call(
         _MEDIA_PLAYER_DOMAIN,
-        f"volume_{direction}",
-        {ATTR_ENTITY_ID: DENON_ENTITY_ID},
+        "volume_set",
+        {ATTR_ENTITY_ID: DENON_ENTITY_ID, "volume_level": next_level},
         blocking=True,
         context=context,
     )
@@ -183,22 +197,28 @@ async def async_adjust_listening_volume(
     *,
     direction: VolumeDirection,
     target: VolumeTarget,
+    amount_percent: int = 5,
     context: Context | None = None,
 ) -> dict[str, Any]:
     """Adjust the selected listening device without cross-device fallback."""
-    resolved = _resolve_target(hass, target)
+    if type(amount_percent) is not int or not 1 <= amount_percent <= 100:
+        raise HomeAssistantError("amount_percent must be an integer from 1 to 100")
+
+    resolved, receiver_state = _resolve_target(hass, target)
     if resolved == "receiver":
-        await _async_adjust_receiver(hass, direction=direction, context=context)
+        await _async_adjust_receiver(
+            hass,
+            state=receiver_state,
+            direction=direction,
+            amount_percent=amount_percent,
+            context=context,
+        )
         return {"status": "accepted", "target": "receiver"}
 
     current = runtime.get("last_tivoo_volume_percent")
     if current is None:
         raise _failure("tivoo_volume_unknown")
-    delta = (
-        _TIVOO_RELATIVE_STEP_PERCENT
-        if direction == "up"
-        else -_TIVOO_RELATIVE_STEP_PERCENT
-    )
+    delta = amount_percent if direction == "up" else -amount_percent
     next_volume = max(0, min(100, current + delta))
     await _async_set_tivoo(hass, volume=next_volume, context=context)
     return {"status": "accepted", "target": "tivoo"}
@@ -213,7 +233,7 @@ async def async_set_listening_volume(
     context: Context | None = None,
 ) -> dict[str, Any]:
     """Set an absolute listening volume on the selected device."""
-    resolved = _resolve_target(hass, target)
+    resolved, _receiver_state = _resolve_target(hass, target)
     if resolved == "receiver":
         await _async_set_receiver(hass, volume=volume, context=context)
         return {"status": "accepted", "target": "receiver"}

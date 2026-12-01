@@ -220,8 +220,10 @@ async def test_listening_volume_tools_are_discoverable_with_strict_schemas(
     assert set_volume.annotations.idempotent is True
 
     adjust.parameters({"direction": "up", "target": "auto"})
-    adjust.parameters({"direction": "down", "target": "receiver"})
-    adjust.parameters({"direction": "up", "target": "tivoo"})
+    adjust.parameters({"direction": "down", "target": "receiver", "amount_percent": 1})
+    adjust.parameters({"direction": "up", "target": "tivoo", "amount_percent": 5})
+    adjust.parameters({"direction": "up", "target": "auto", "amount_percent": 10})
+    adjust.parameters({"direction": "down", "target": "auto", "amount_percent": 100})
     set_volume.parameters({"volume": 0, "target": "auto"})
     set_volume.parameters({"volume": 100, "target": "receiver"})
     set_volume.parameters({"volume": 35, "target": "tivoo"})
@@ -234,6 +236,10 @@ async def test_listening_volume_tools_are_discoverable_with_strict_schemas(
         {"direction": "up", "target": "amp"},
         {"direction": "up"},
         {"direction": "up", "target": "auto", "extra": True},
+        {"direction": "up", "target": "auto", "amount_percent": 0},
+        {"direction": "up", "target": "auto", "amount_percent": 101},
+        {"direction": "up", "target": "auto", "amount_percent": 1.5},
+        {"direction": "up", "target": "auto", "amount_percent": True},
     )
     for args in invalid_adjust:
         with pytest.raises(probatio.MultipleInvalid):
@@ -288,6 +294,7 @@ async def test_listening_volume_tools_delegate_once_to_router_with_user_context(
     assert adjust_args == (hass, runtime)
     assert adjust_kwargs["direction"] == "up"
     assert adjust_kwargs["target"] == "auto"
+    assert adjust_kwargs["amount_percent"] == 5
     assert adjust_kwargs["context"].user_id == regular.id
 
     set_args, set_kwargs = set_router.await_args

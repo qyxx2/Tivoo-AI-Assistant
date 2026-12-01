@@ -240,15 +240,18 @@ class AdjustListeningVolumeTool(Tool):
     name = "tivoo__AdjustListeningVolume"
     title = "Adjust listening volume"
     description = (
-        "Adjust the user's listening volume one native step. Use target=auto when "
-        "the user did not name a device; Home Assistant selects receiver or Tivoo. "
-        "Do not query receiver state first or call another volume tool for the same request. "
+        "Adjust the user's listening volume by a percentage. Pass amount_percent when "
+        "the user gives an explicit amount such as 10%; otherwise omit it or use 5. "
+        "Use target=auto when the user did not name a device; Home Assistant selects "
+        "receiver or Tivoo. Do not split one request into multiple tool calls or query "
+        "receiver state first. "
         f"{DEVICE_ALIAS_DESCRIPTION}"
     )
     parameters = _schema(
         {
             probatio.Required("direction"): probatio.In(("up", "down")),
             probatio.Required("target"): probatio.In(("auto", "receiver", "tivoo")),
+            probatio.Optional("amount_percent", default=5): _integer_range(1, 100),
         }
     )
     annotations = _annotations(idempotent=False)
@@ -266,6 +269,7 @@ class AdjustListeningVolumeTool(Tool):
                 _loaded_runtime(hass),
                 direction=tool_input.tool_args["direction"],
                 target=tool_input.tool_args["target"],
+                amount_percent=tool_input.tool_args.get("amount_percent", 5),
                 context=llm_context.context,
             )
         except ListeningVolumeFailure as err:

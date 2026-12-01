@@ -44,45 +44,117 @@ def _register_tivoo_volume_service(hass, runtime: dict, calls: list) -> None:
     hass.services.async_register(TIVOO, "set_volume", set_volume)
 
 
-@pytest.mark.parametrize(
-    ("direction", "service"),
-    [("up", "volume_up"), ("down", "volume_down")],
-)
-async def test_explicit_receiver_relative_uses_native_step(
-    hass, direction, service
+async def test_explicit_receiver_relative_defaults_to_five_percent_volume_set(
+    hass, monkeypatch
 ) -> None:
     volume = _volume()
-    _set_receiver_state(hass, "on")
+    hass.states.async_set(ENTITY_ID, "on", {"volume_level": 0.45})
+    reads = _count_state_reads(monkeypatch, hass)
     calls = []
 
-    async def record(call) -> None:
-        calls.append((call.service, dict(call.data)))
+    async def volume_set(call) -> None:
+        calls.append(dict(call.data))
 
-    hass.services.async_register(MEDIA_PLAYER, service, record)
+    hass.services.async_register(MEDIA_PLAYER, "volume_set", volume_set)
 
     result = await volume.async_adjust_listening_volume(
+        hass,
+        {"last_tivoo_volume_percent": 50},
+        direction="up",
+        target="receiver",
+    )
+
+    assert reads == [ENTITY_ID]
+    assert calls == [{"entity_id": ENTITY_ID, "volume_level": 0.50}]
+    assert result == {"status": "accepted", "target": "receiver"}
+
+
+async def test_explicit_receiver_relative_preserves_explicit_percentage(hass) -> None:
+    volume = _volume()
+    hass.states.async_set(ENTITY_ID, "on", {"volume_level": 0.45})
+    calls = []
+
+    async def volume_set(call) -> None:
+        calls.append(dict(call.data))
+
+    hass.services.async_register(MEDIA_PLAYER, "volume_set", volume_set)
+
+    await volume.async_adjust_listening_volume(
+        hass,
+        {"last_tivoo_volume_percent": 50},
+        direction="up",
+        target="receiver",
+        amount_percent=10,
+    )
+
+    assert calls == [{"entity_id": ENTITY_ID, "volume_level": 0.55}]
+
+
+@pytest.mark.parametrize(
+    ("current", "direction", "expected"),
+    [(0.03, "down", 0.0), (0.97, "up", 1.0)],
+)
+async def test_receiver_relative_clamps_percentage_target(
+    hass, current, direction, expected
+) -> None:
+    volume = _volume()
+    hass.states.async_set(ENTITY_ID, "on", {"volume_level": current})
+    calls = []
+
+    async def volume_set(call) -> None:
+        calls.append(dict(call.data))
+
+    hass.services.async_register(MEDIA_PLAYER, "volume_set", volume_set)
+
+    await volume.async_adjust_listening_volume(
         hass,
         {"last_tivoo_volume_percent": 50},
         direction=direction,
         target="receiver",
     )
 
-    assert result == {"status": "accepted", "target": "receiver"}
-    assert calls == [(service, {"entity_id": ENTITY_ID})]
+    assert calls == [{"entity_id": ENTITY_ID, "volume_level": expected}]
+
+
+@pytest.mark.parametrize("bad_level", [None, True, "0.45", -0.1, 1.1])
+async def test_receiver_relative_rejects_missing_or_invalid_volume_level(
+    hass, bad_level
+) -> None:
+    volume = _volume()
+    attributes = {} if bad_level is None else {"volume_level": bad_level}
+    hass.states.async_set(ENTITY_ID, "on", attributes)
+    calls = []
+
+    async def volume_set(call) -> None:
+        calls.append(dict(call.data))
+
+    hass.services.async_register(MEDIA_PLAYER, "volume_set", volume_set)
+
+    with pytest.raises(volume.ListeningVolumeFailure) as error:
+        await volume.async_adjust_listening_volume(
+            hass,
+            {"last_tivoo_volume_percent": 50},
+            direction="up",
+            target="receiver",
+        )
+
+    assert error.value.code == "receiver_volume_unknown"
+    assert error.value.user_message == "功放当前音量无法读取"
+    assert calls == []
 
 
 async def test_auto_receiver_on_reads_once_and_routes_receiver(
     hass, monkeypatch
 ) -> None:
     volume = _volume()
-    _set_receiver_state(hass, "on")
+    hass.states.async_set(ENTITY_ID, "on", {"volume_level": 0.45})
     reads = _count_state_reads(monkeypatch, hass)
     calls = []
 
-    async def volume_up(call) -> None:
+    async def volume_set(call) -> None:
         calls.append(dict(call.data))
 
-    hass.services.async_register(MEDIA_PLAYER, "volume_up", volume_up)
+    hass.services.async_register(MEDIA_PLAYER, "volume_set", volume_set)
 
     result = await volume.async_adjust_listening_volume(
         hass,
@@ -92,7 +164,7 @@ async def test_auto_receiver_on_reads_once_and_routes_receiver(
     )
 
     assert reads == [ENTITY_ID]
-    assert calls == [{"entity_id": ENTITY_ID}]
+    assert calls == [{"entity_id": ENTITY_ID, "volume_level": 0.50}]
     assert result == {"status": "accepted", "target": "receiver"}
 
 
@@ -194,7 +266,7 @@ async def test_receiver_absolute_uses_volume_set_and_preserves_context(hass) -> 
 
 async def test_receiver_service_error_does_not_fallback_to_tivoo(hass) -> None:
     volume = _volume()
-    _set_receiver_state(hass, "on")
+    hass.states.async_set(ENTITY_ID, "on", {"volume_level": 0.45})
     tivoo_calls = []
     runtime = {"last_tivoo_volume_percent": 50}
     _register_tivoo_volume_service(hass, runtime, tivoo_calls)
@@ -202,7 +274,7 @@ async def test_receiver_service_error_does_not_fallback_to_tivoo(hass) -> None:
     async def fail(_call) -> None:
         raise HomeAssistantError("receiver service failed")
 
-    hass.services.async_register(MEDIA_PLAYER, "volume_up", fail)
+    hass.services.async_register(MEDIA_PLAYER, "volume_set", fail)
 
     with pytest.raises(HomeAssistantError, match="receiver service failed"):
         await volume.async_adjust_listening_volume(
@@ -230,6 +302,24 @@ async def test_tivoo_relative_steps_five_percent_and_clamps(
 
     assert calls[0][0] == expected
     assert runtime["last_tivoo_volume_percent"] == expected
+
+
+async def test_tivoo_relative_preserves_explicit_percentage(hass) -> None:
+    volume = _volume()
+    runtime = {"last_tivoo_volume_percent": 50}
+    calls = []
+    _register_tivoo_volume_service(hass, runtime, calls)
+
+    await volume.async_adjust_listening_volume(
+        hass,
+        runtime,
+        direction="down",
+        target="tivoo",
+        amount_percent=10,
+    )
+
+    assert calls[0][0] == 40
+    assert runtime["last_tivoo_volume_percent"] == 40
 
 
 async def test_tivoo_relative_unknown_cache_requires_absolute_volume(hass) -> None:
@@ -316,14 +406,14 @@ def test_volume_quick_matcher_normalizes_whitespace_terminal_punctuation_and_per
 
 async def test_volume_quick_handler_routes_once_with_context(hass):
     volume = _volume()
-    _set_receiver_state(hass, "on")
+    hass.states.async_set(ENTITY_ID, "on", {"volume_level": 0.45})
     calls = []
     context = Context()
 
-    async def volume_down(call) -> None:
+    async def volume_set(call) -> None:
         calls.append(call)
 
-    hass.services.async_register(MEDIA_PLAYER, "volume_down", volume_down)
+    hass.services.async_register(MEDIA_PLAYER, "volume_set", volume_set)
 
     result = await volume.async_handle_listening_volume_command(
         hass,
