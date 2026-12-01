@@ -8,7 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from custom_components.tivoo.assist_satellite import LocalRouteResult, TivooAssistSatellite
+from custom_components.tivoo.assist_satellite import (
+    LocalRouteResult,
+    TivooAssistSatellite,
+)
 from custom_components.tivoo.audio_session import AudioSessionManager
 from custom_components.tivoo.display_state import (
     DisplayState,
@@ -1450,8 +1453,9 @@ async def test_wake_tail_cannot_start_command_before_ready_prompt_finishes(
 
 
 async def test_p68_local_ready_only_on_pull_and_tail_eof(hass, satellite, monkeypatch):
-    from test_p68_local_session import local_start, gate, activity as local_activity
     from custom_components.tivoo.diagnostics import TYPE_STT_READY
+    from test_p68_local_session import activity as local_activity
+    from test_p68_local_session import gate, local_start
     entity, manager, stop = satellite
     await manager.async_end_session(SESSION_1, "test")
     monkeypatch.setattr(entity, "validate_local_pipeline", lambda: ("select.test", "local"))

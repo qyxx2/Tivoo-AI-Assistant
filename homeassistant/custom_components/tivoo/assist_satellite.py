@@ -960,7 +960,7 @@ class AudioSessionCoordinator:
                         await self.entity.adapter.async_send_message(
                             TYPE_FOLLOWUP_OPEN, json.dumps({"session_id":turn.session_id}).encode()
                         )
-                except Exception:
+                except (HomeAssistantError, OSError, RuntimeError):
                     await self.ingress.async_stop_session(turn.session_id,"followup_send_failed")
                 return
         elif turn.continue_conversation:
@@ -1000,7 +1000,7 @@ class AudioSessionCoordinator:
                 try:
                     async with asyncio.timeout(5):
                         await turn.tts.async_stop_playback()
-                except Exception:
+                except (HomeAssistantError, OSError, RuntimeError):
                     _LOGGER.warning("Tivoo targeted old playback stop could not be sent")
             if turn.task is not None:
                 if cancel_task and not turn.task.done() and not turn.task.cancelling():
