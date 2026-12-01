@@ -349,6 +349,29 @@ async def test_stop_listening_music_tool_formats_receiver_failure_safely(
     assert "secret" not in str(exc_info.value)
 
 
+async def test_stop_listening_music_tool_hides_generic_pause_failure_details(
+    hass, enable_custom_integrations, monkeypatch
+):
+    await _setup_llm(hass)
+    await _loaded_entry(hass)
+    _, regular = await _create_users(hass)
+    api = await _assist_api(hass, regular)
+
+    async def fail_stop(*args, **kwargs):
+        raise HomeAssistantError("pause failed token=secret host=192.168.3.94")
+
+    monkeypatch.setattr(tivoo_llm, "async_stop_listening_music", fail_stop)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await api.async_call_tool(
+            llm_helpers.ToolInput(tool_name="tivoo__StopListeningMusic", tool_args={})
+        )
+
+    assert str(exc_info.value) == "播放失败，请稍后再试"
+    assert "192.168.3.94" not in str(exc_info.value)
+    assert "secret" not in str(exc_info.value)
+
+
 async def test_listening_volume_tool_formats_structured_failure_without_raw_cause(
     hass, enable_custom_integrations, monkeypatch
 ):

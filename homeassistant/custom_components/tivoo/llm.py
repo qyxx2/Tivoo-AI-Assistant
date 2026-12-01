@@ -231,6 +231,8 @@ class StopListeningMusicTool(Tool):
             )
         except ReceiverFailure as err:
             raise _receiver_error(err) from None
+        except HomeAssistantError:
+            raise HomeAssistantError("播放失败，请稍后再试") from None
         return ToolResult(data=result)
 
 
