@@ -284,14 +284,14 @@ Code Asset Runner：
 - ValidationResult.status = ready | degraded | blocked | invalid
 
 **Steps:**
-- [ ] Step 1: RED manifest filtering：unverified/unavailable executor 不能形成 ready capability；degraded limitation 必须 machine-readable。
-- [ ] Step 2: RED HA entity/service discovery：真实 stable entity_id/service schema；不做每实体有副作用 probe。
-- [ ] Step 3: RED schema hash drift、binding deletion、credential missing、subworkflow exact revision。
-- [ ] Step 4: RED template compile、step limits、repeat bounds、unknown type rejection。
-- [ ] Step 5: 实现按需/事件驱动 refresh hooks；禁止秒级全量轮询。
-- [ ] Step 6: 实现 validator，先 schema 再 capability/binding 再 executor/policy；不调用 LLM。
-- [ ] Step 7: GREEN + benchmark smoke：普通 catalog lookup 不读取全 HA schema 到 JSON。
-- [ ] Step 8: Commit: git commit -m "feat(workflows): qualify runtime bindings and candidates"
+- [x] Step 1: RED manifest filtering：unverified/unavailable executor 不能形成 ready capability；degraded limitation 必须 machine-readable。
+- [x] Step 2: RED HA entity/service discovery：真实 stable entity_id/service schema；不做每实体有副作用 probe。
+- [x] Step 3: RED schema hash drift、binding deletion、credential missing、subworkflow exact revision。
+- [x] Step 4: RED template compile、step limits、repeat bounds、unknown type rejection。
+- [x] Step 5: 实现按需/事件驱动 refresh hooks；禁止秒级全量轮询。
+- [x] Step 6: 实现 validator，先 schema 再 capability/binding 再 executor/policy；不调用 LLM。
+- [x] Step 7: GREEN + benchmark smoke：普通 catalog lookup 不读取全 HA schema 到 JSON。
+- [x] Step 8: Commit: git commit -m "feat(workflows): qualify runtime bindings and candidates"
 
 **Stop after this commit.**
 
