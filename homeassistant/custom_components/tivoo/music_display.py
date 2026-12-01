@@ -35,11 +35,13 @@ from .display_state import DisplayState, ExpressionCoordinator
 from .music_display_rendering import (
     build_music_paused_command,
     build_music_playing_command,
+    build_receiver_volume_command,
     build_track_announcement_command,
 )
 
 _LOGGER = logging.getLogger(__name__)
 _MPD_SERVER_PLATFORM = "mpd_server"
+RECEIVER_VOLUME_TTL_SECONDS = 1.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +79,15 @@ def _finite_number(value: object) -> float | None:
         return None
     number = float(value)
     return number if math.isfinite(number) else None
+
+
+def _receiver_volume_level(state: State | None) -> float | None:
+    if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        return None
+    level = _finite_number(state.attributes.get("volume_level"))
+    if level is None or not 0.0 <= level <= 1.0:
+        return None
+    return level
 
 
 def _progress_snapshot(state: State) -> _ProgressSnapshot | None:
@@ -121,6 +132,7 @@ class MusicDisplayObserver:
         self._progress_timer: asyncio.TimerHandle | None = None
         self._progress_snapshot: _ProgressSnapshot | None = None
         self._progress_revision = 0
+        self._receiver_volume_baseline: float | None = None
 
         self._track_identity_value: tuple[str | None, str | None, str | None] | None = None
         self._track_baseline_required = True
@@ -148,13 +160,18 @@ class MusicDisplayObserver:
                 self._async_registry_changed,
             ),
         ]
+        self._receiver_volume_baseline = _receiver_volume_level(
+            self._hass.states.get(self._denon_entity_id)
+        )
         await self._async_rediscover_and_reconcile()
 
     async def async_close(self) -> None:
         """Stop observation, local progress work, and all observer-owned intents."""
         self._cancel_progress_timer()
         self._require_track_baseline()
+        self._receiver_volume_baseline = None
         if not self._started:
+            await self._display.async_clear_intent(DisplayState.RECEIVER_VOLUME)
             await self._display.async_clear_intent(DisplayState.TRACK_ANNOUNCEMENT)
             await self._display.async_clear_intent(DisplayState.MUSIC_PLAYBACK)
             return
@@ -166,10 +183,12 @@ class MusicDisplayObserver:
         for unsubscribe in self._unsubscribes:
             unsubscribe()
         self._unsubscribes.clear()
+        await self._display.async_clear_intent(DisplayState.RECEIVER_VOLUME)
         await self._display.async_clear_intent(DisplayState.TRACK_ANNOUNCEMENT)
         await self._display.async_clear_intent(DisplayState.MUSIC_PLAYBACK)
 
     async def _async_denon_changed(self, _event: Event) -> None:
+        await self._async_guarded_receiver_volume("Denon state event")
         await self._async_guarded_reconcile("Denon state event")
 
     async def _async_mpd_changed(self, _event: Event) -> None:
@@ -180,6 +199,31 @@ class MusicDisplayObserver:
 
     async def _async_registry_changed(self, _event: Event) -> None:
         await self._async_guarded_rediscover("entity registry event")
+
+    async def _async_guarded_receiver_volume(self, reason: str) -> None:
+        if not self._started:
+            return
+        try:
+            await self._async_update_receiver_volume(
+                self._hass.states.get(self._denon_entity_id)
+            )
+        except Exception:
+            _LOGGER.warning(
+                "Receiver volume display update failed after %s", reason, exc_info=True
+            )
+
+    async def _async_update_receiver_volume(self, state: State | None) -> None:
+        level = _receiver_volume_level(state)
+        previous = self._receiver_volume_baseline
+        self._receiver_volume_baseline = level
+        if level is None or previous is None or level == previous:
+            return
+        percent = max(0, min(100, round(level * 100)))
+        await self._display.async_set_intent(
+            DisplayState.RECEIVER_VOLUME,
+            build_receiver_volume_command(percent),
+            ttl=RECEIVER_VOLUME_TTL_SECONDS,
+        )
 
     async def _async_guarded_reconcile(self, reason: str) -> None:
         if not self._started:

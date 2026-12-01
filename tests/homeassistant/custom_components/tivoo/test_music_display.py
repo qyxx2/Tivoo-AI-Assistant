@@ -6,6 +6,9 @@ from custom_components.mpd_server.receiver import DENON_ENTITY_ID, DENON_MUSIC_S
 from custom_components.tivoo.commands import TivooCommand
 from custom_components.tivoo.display_state import DisplayState, ExpressionCoordinator
 from custom_components.tivoo.music_display import MusicDisplayObserver
+from custom_components.tivoo.music_display_rendering import (
+    build_receiver_volume_command,
+)
 from homeassistant.components import media_player
 from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
@@ -81,6 +84,36 @@ def _track_notice_count(display: RecordingDisplay) -> int:
         1 for state, _command, _kwargs in display.set_calls
         if state is DisplayState.TRACK_ANNOUNCEMENT
     )
+
+
+def _receiver_volume_calls(display: RecordingDisplay):
+    return [
+        (command, kwargs)
+        for state, command, kwargs in display.set_calls
+        if state is DisplayState.RECEIVER_VOLUME
+    ]
+
+
+_MISSING = object()
+
+
+def _set_denon_volume(
+    hass,
+    level=_MISSING,
+    *,
+    state: str = STATE_ON,
+    source: str | None = DENON_MUSIC_SOURCE,
+    sound_mode: str = "DIRECT",
+    muted=_MISSING,
+):
+    attributes = {ATTR_SOUND_MODE: sound_mode}
+    if source is not None:
+        attributes[ATTR_INPUT_SOURCE] = source
+    if level is not _MISSING:
+        attributes["volume_level"] = level
+    if muted is not _MISSING:
+        attributes["is_volume_muted"] = muted
+    hass.states.async_set(DENON_ENTITY_ID, state, attributes)
 
 
 def _progress_row(command):
@@ -732,3 +765,203 @@ async def test_close_cancels_progress_timer_and_clears_track_announcement(hass):
     assert timer.cancelled()
     assert DisplayState.MUSIC_PLAYBACK not in display.intents
     assert DisplayState.TRACK_ANNOUNCEMENT not in display.intents
+
+
+async def test_receiver_volume_start_with_valid_level_only_establishes_baseline(hass):
+    _set_denon_volume(hass, 0.45)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+
+    await observer.async_start()
+
+    assert _receiver_volume_calls(display) == []
+    await observer.async_close()
+
+
+@pytest.mark.parametrize(
+    ("initial_state", "initial_level"),
+    [
+        (STATE_UNAVAILABLE, 0.45),
+        (STATE_UNKNOWN, 0.45),
+        (STATE_ON, _MISSING),
+        (STATE_ON, None),
+        (STATE_ON, True),
+        (STATE_ON, "0.45"),
+        (STATE_ON, -0.01),
+        (STATE_ON, 1.01),
+        (STATE_ON, float("nan")),
+        (STATE_ON, float("inf")),
+    ],
+)
+async def test_receiver_volume_invalid_or_unavailable_recovery_rebaselines_without_overlay(
+    hass, initial_state, initial_level
+):
+    _set_denon_volume(hass, initial_level, state=initial_state)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+    assert _receiver_volume_calls(display) == []
+
+    _set_denon_volume(hass, 0.50, state=STATE_ON)
+    await hass.async_block_till_done()
+    assert _receiver_volume_calls(display) == []
+
+    _set_denon_volume(hass, 0.55, state=STATE_ON)
+    await hass.async_block_till_done()
+    assert _receiver_volume_calls(display) == [
+        (build_receiver_volume_command(55), {"ttl": 1.5})
+    ]
+    await observer.async_close()
+
+
+async def test_receiver_volume_only_changes_on_different_valid_volume(hass):
+    _set_denon_volume(hass, 0.45)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    _set_denon_volume(
+        hass,
+        0.45,
+        state=STATE_OFF,
+        source="TV Audio",
+        sound_mode="STEREO",
+        muted=True,
+    )
+    await hass.async_block_till_done()
+    assert _receiver_volume_calls(display) == []
+
+    _set_denon_volume(hass, 0.50, state=STATE_OFF, source="TV Audio", muted=False)
+    await hass.async_block_till_done()
+    assert _receiver_volume_calls(display) == [
+        (build_receiver_volume_command(50), {"ttl": 1.5})
+    ]
+    await observer.async_close()
+
+
+@pytest.mark.parametrize("mpd_state", ["idle", "paused", STATE_UNAVAILABLE])
+async def test_receiver_volume_overlay_is_global_across_mpd_state_and_non_music_source(
+    hass, mpd_state
+):
+    _add_mpd_player(hass, "one", mpd_state)
+    _set_denon_volume(hass, 0.45, source="TV Audio")
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    _set_denon_volume(hass, 0.50, source="TV Audio")
+    await hass.async_block_till_done()
+
+    assert _receiver_volume_calls(display) == [
+        (build_receiver_volume_command(50), {"ttl": 1.5})
+    ]
+    await observer.async_close()
+
+
+async def test_receiver_volume_continuous_changes_replace_intent_and_restart_ttl(hass):
+    _set_denon_volume(hass, 0.40)
+    adapter = RecordingAdapter()
+    display = ExpressionCoordinator(adapter)
+    await display.async_start()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    try:
+        _set_denon_volume(hass, 0.45)
+        await hass.async_block_till_done()
+        first = display._intents[DisplayState.RECEIVER_VOLUME]
+        assert display.desired_command == build_receiver_volume_command(45)
+
+        _set_denon_volume(hass, 0.50)
+        await hass.async_block_till_done()
+        second = display._intents[DisplayState.RECEIVER_VOLUME]
+
+        assert first.expiry is not None and first.expiry.cancelled()
+        assert second is not first
+        assert second.expiry is not None
+        assert second.expiry.when() - asyncio.get_running_loop().time() == pytest.approx(
+            1.5, abs=0.15
+        )
+        assert display.desired_command == build_receiver_volume_command(50)
+    finally:
+        await observer.async_close()
+        await display.async_shutdown()
+
+
+async def test_receiver_volume_ttl_expires_while_voice_hides_it(hass, monkeypatch):
+    from custom_components.tivoo import music_display
+
+    monkeypatch.setattr(music_display, "RECEIVER_VOLUME_TTL_SECONDS", 0.02, raising=False)
+    _set_denon_volume(hass, 0.45)
+    adapter = RecordingAdapter()
+    display = ExpressionCoordinator(adapter)
+    await display.async_start()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    try:
+        _set_denon_volume(hass, 0.50)
+        await hass.async_block_till_done()
+        assert display.desired_state is DisplayState.RECEIVER_VOLUME
+
+        display.begin_generation("voice")
+        display.update_voice("voice", state=DisplayState.THINKING, preset="thinking")
+        await asyncio.sleep(0)
+        assert display.desired_state is DisplayState.THINKING
+
+        await asyncio.sleep(0.05)
+        await display.async_end_generation("voice")
+        assert DisplayState.RECEIVER_VOLUME not in display._intents
+        assert display.desired_state is not DisplayState.RECEIVER_VOLUME
+    finally:
+        await observer.async_close()
+        await display.async_shutdown()
+
+
+async def test_receiver_volume_screen_off_updates_desired_without_waking_and_expiry_does_not_revive(
+    hass, monkeypatch
+):
+    from custom_components.tivoo import music_display
+
+    monkeypatch.setattr(music_display, "RECEIVER_VOLUME_TTL_SECONDS", 0.02, raising=False)
+    _set_denon_volume(hass, 0.45)
+    adapter = RecordingAdapter()
+    display = ExpressionCoordinator(adapter)
+    await display.async_start()
+    await display.async_acquire_screen_off("night")
+    before = list(adapter.commands)
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    try:
+        _set_denon_volume(hass, 0.50)
+        await hass.async_block_till_done()
+
+        assert display.desired_state is DisplayState.RECEIVER_VOLUME
+        assert adapter.commands == before
+        assert not any(
+            command.name == "set_screen_power" and command.data.get("value") is True
+            for command in adapter.commands
+        )
+
+        await asyncio.sleep(0.05)
+        assert DisplayState.RECEIVER_VOLUME not in display._intents
+        await display.async_release_screen_off("night")
+        assert build_receiver_volume_command(50) not in adapter.commands
+    finally:
+        await observer.async_close()
+        await display.async_shutdown()
+
+
+async def test_receiver_volume_intent_is_cleared_on_observer_close(hass):
+    _set_denon_volume(hass, 0.45)
+    display = RecordingDisplay()
+    observer = MusicDisplayObserver(hass, display)
+    await observer.async_start()
+
+    _set_denon_volume(hass, 0.50)
+    await hass.async_block_till_done()
+    assert DisplayState.RECEIVER_VOLUME in display.intents
+
+    await observer.async_close()
+    assert DisplayState.RECEIVER_VOLUME not in display.intents
