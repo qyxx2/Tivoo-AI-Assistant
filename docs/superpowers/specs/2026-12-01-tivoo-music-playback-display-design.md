@@ -218,13 +218,13 @@ restore_volume = 最新用户目标音量
 duck_observed_volume = 系统最后一次成功 Duck 后 HA 实际回报的音量
 ```
 
-这里使用 `duck_observed_volume`，而不是死写 `0.38`，因为 Denon/HA 可能按设备原生音量步进量化目标值。
+这里使用 `duck_observed_volume`，而不是死写 `0.38`，因为 Denon/HA 可能按设备原生音量步进量化目标值。由于保存的是 **Duck 后 HA 已经实际回报的值**，设备步进量化已经被吸收到该基线中；后续重连比较不得再额外容忍“一个设备音量步进”的差异。
 
 在 Tivoo integration 仍然加载的前提下，不做定时轮询、不循环重试；只监听 Denon 实体重新从 unavailable/unknown 变为可用。重连后：
 
 1. Denon 仍为 `on`；
 2. 当前 `volume_level` 有效；
-3. 当前音量仍等于（或仅存在设备原生步进允许的量化差异）系统最后记录的 `duck_observed_volume`；
+3. 当前音量仍与系统最后记录的 `duck_observed_volume` 相同；实现只允许浮点表示/序列化造成的极小数值误差，容差必须显著小于一个真实 Denon 音量档位，绝不能把用户手动改变一个音量步进当成相同值；
 4. `pending_restore == true`；
 
 才调用**一次** `volume_set(restore_volume)`，成功或失败后都清除该次 pending ownership，不建立重试循环。
@@ -553,9 +553,9 @@ duration/position 无效时：
 要求：
 
 1. `ERROR` 继续最高；
-2. 当前有效语音会话的 wake/listening/thinking/tool/speaking/follow-up 等生命周期显示高于所有本设计新增层；
+2. 当前有效语音会话的核心生命周期显示高于所有本设计新增层；这里明确包括现有 `WAKE_CONFIRMED`、`SPEAKING`、`TOOLUSE`、`THINKING`、`ACTIVE_LISTENING`、`FOLLOWUP_WAIT`，不能因为当前 enum 声明位置不同而让新增音乐/音量层插入这些状态之间；`AI_MOOD` 保持现有相对优先级，本功能不借机把它抬高到 `EXPLICIT_CONTENT` 之上；
 3. 全局 `RECEIVER_VOLUME` 提示高于非语音普通内容，确保即使当前没有播放音乐也能出现；
-4. 用户明确要求的持久/显式显示仍应高于自动切歌提示和音乐常驻层；
+4. 用户明确要求的持久/显式 `EXPLICIT_CONTENT` 仍应高于自动切歌提示和音乐常驻层；
 5. `TRACK_ANNOUNCEMENT` 高于 `MUSIC_PLAYBACK`；
 6. `MUSIC_PLAYBACK` 高于 idle；
 7. ScreenPowerGate 高于上述全部可见内容。
@@ -565,7 +565,9 @@ duration/position 无效时：
 ```text
 ERROR
   ↓
-active voice lifecycle
+active conversation lifecycle states
+(WAKE_CONFIRMED / SPEAKING / TOOLUSE / THINKING /
+ ACTIVE_LISTENING / FOLLOWUP_WAIT)
   ↓
 RECEIVER_VOLUME (1.5s)
   ↓
@@ -578,7 +580,7 @@ MUSIC_PLAYBACK
 IDLE
 ```
 
-现有 voice 内部各状态之间的相对规则尽量保持原合同，不因为增加音乐层而重写整套语音状态机。
+现有 voice 内部各状态之间的相对规则保持原合同；实施只需要保证上述核心会话生命周期状态高于新增层，不借本功能重排它们彼此之间的既有顺序。现有 `AI_MOOD` 与 `EXPLICIT_CONTENT` 的相对顺序也保持不变。
 
 ## 9. 16×16 画面
 
@@ -631,7 +633,14 @@ V1 播放一次完整滚动，不创建文字队列，不重复循环。
 
 - 音乐常驻显示保持关闭；
 - Denon 全局音量提示仍可独立工作；
-- 不猜测其它 media_player。
+- 不猜测其它 media_player；
+- 进入事件驱动的 **late binding** 状态，而不是把“启动时未找到”永久固化为本次 Tivoo 生命周期的结果。
+
+Tivoo 与 `mpd_server` 当前没有 manifest 级加载顺序依赖，因此 HA 重启/集成 reload 时允许 Tivoo 先于 MPD 实体出现。observer 必须通过 HA 现有 entity registry / state 生命周期事件或等价事件驱动机制重新执行同一“唯一有效 `mpd_server` media_player”发现逻辑：
+
+- 后续首次出现唯一合法 MPD entity -> 自动绑定，建立当前 identity baseline，并按最新 MPD + Denon snapshot 建立 playing/paused/none；不补发初始化切歌提示；
+- 已绑定 MPD entity 被移除/注销，或候选集合变得不再唯一 -> 立即解绑并 fail-closed 清除 `MUSIC_PLAYBACK`，回到 late binding；
+- late binding 不允许固定 timer、周期扫描 entity registry 或网络轮询。
 
 ### 10.2 SPP 重连
 
@@ -790,8 +799,10 @@ Duck 生命周期内如果观察到**非本组件自己发出的** Denon 音量�
 - 最终恢复只调用 Denon volume_set，不碰 power/source/sound_mode；
 - response playback 未产生或失败时，session 清理不会永久留下 38% 临时音量；
 - Denon 在 Duck 后、恢复前变 unavailable -> 建立一次性 pending，不循环重试；
-- Denon 重连且音量仍保持系统实际 Duck 值 -> 只恢复一次到最新 restore_volume；
-- Denon 重连后音量已经变化 -> 取消 pending，不覆盖用户/设备侧新值；
+- Denon 重连且音量仍保持系统实际 Duck 回报值（仅容忍浮点表示误差，不容忍一个真实音量步进）-> 只恢复一次到最新 restore_volume；
+- Denon 重连后音量已经变化，包括仅改变了一个真实 Denon 音量步进 -> 取消 pending，不覆盖用户/设备侧新值；
+- Tivoo 启动时 MPD entity 尚未出现 -> 音乐显示先关闭；后续实体出现后通过 HA 事件驱动 late binding 自动接入且不补发旧切歌提示；
+- 已绑定 MPD entity 被移除/变得不唯一 -> 清除音乐显示并回到事件驱动 late binding，无周期扫描；
 - MPD-Server unavailable -> 清除音乐显示，恢复后按最新 snapshot 重建，不影响 ReceiverVolumeDuck；
 - integration unload/reload 发生在有效 Duck 期间时，最多尝试一次当前可执行的恢复，不为 reload 新增持久化恢复队列；
 - 语音结束后恢复音乐显示的最新播放进度；
