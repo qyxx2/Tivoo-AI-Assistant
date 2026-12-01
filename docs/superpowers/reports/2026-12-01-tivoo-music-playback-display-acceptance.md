@@ -395,6 +395,16 @@ HA Recorder 从 22:33 之后只记录到一次 `off→on`（约 22:36）和一�
 - Tivoo screen：已恢复 ON
 - `homeassistant` / `qwen-audio-agent` / `mpd-server`：running
 
+## 用户追加的禁有声约束
+
+用户在 B9 实机播放类验证完成后追加要求：**禁止继续播放音乐发出声音**。从该要求收到后：
+
+- 未再调用 MPD `media_play` / `media_next_track` / seek-to-end 等播放动作；
+- 重新读取真实状态确认 `media_player.mpd_server=paused`、`media_player.ke_ting_denon_avr_x1200w=off`；
+- 后续仅执行本地 pytest、报告/Git 检查与提交，不再操作功放或触发音乐输出。
+
+因此，本文前述真实 playing/progress/track/AutoPlay 证据均来自该追加约束**之前**已经完成的 B9 验证，不代表收到约束后仍继续有声测试。
+
 ## B9 最终结论
 
 **B9 执行完成，最终状态为 GAP，不是 FAIL。**
