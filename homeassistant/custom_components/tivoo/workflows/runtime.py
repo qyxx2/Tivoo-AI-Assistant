@@ -7,23 +7,31 @@ import logging
 from types import MappingProxyType
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from ..const import WORKFLOW_RUNTIME_DATA
+from .catalog import (
+    CapabilityCatalog,
+    ExecutorPolicy,
+    RuntimeBindingCatalog,
+    RuntimeExecutorManifest,
+)
 from .command import WorkflowCommandError, WorkflowCommandService
 from .compiler import WorkflowScriptCompiler
 from .endpoint import EndpointRegistry
+from .journal import RunJournal
 from .models import RegistrySnapshotV1
 from .persistence import RegistryPersistenceAdapter
 from .qualification import async_load_qualification
 from .read_service import WorkflowReadService
 from .registry import WorkflowRegistry
+from .runner import WorkflowRunner
 
 _LOGGER = logging.getLogger(__name__)
 _RUNTIME_LOCK_DATA = f"{WORKFLOW_RUNTIME_DATA}_lock"
 _UNAVAILABLE_COMPONENTS = (
     "scheduler",
     "runner",
-    "run_journal",
     "drafts",
     "reasoning_gateway",
     "reasoning_trace",
@@ -46,7 +54,7 @@ class _RuntimePersistenceAdapter(RegistryPersistenceAdapter):
 
 
 class WorkflowRuntime:
-    """Assemble only qualified, implemented components; never execute workflows."""
+    """Assemble one qualified execution lifetime shared by all Tivoo entries."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass
@@ -55,6 +63,10 @@ class WorkflowRuntime:
         self.persistence = _RuntimePersistenceAdapter(hass)
         self.qualification = None
         self.compiler: WorkflowScriptCompiler | None = None
+        self.runner: WorkflowRunner | None = None
+        self.run_journal: RunJournal | None = None
+        self.binding_catalog: RuntimeBindingCatalog | None = None
+        self.capability_catalog: CapabilityCatalog | None = None
         self.registry: WorkflowRegistry | None = None
         self.command_service: WorkflowCommandService | None = None
         self.read_service: WorkflowReadService | None = None
@@ -69,6 +81,7 @@ class WorkflowRuntime:
             qualification="unavailable",
             endpoint_registry="available",
             compiler="unavailable",
+            run_journal="unavailable",
         )
         self.component_status = MappingProxyType(self._component_status)
 
@@ -91,10 +104,53 @@ class WorkflowRuntime:
         self.registry = WorkflowRegistry(snapshot)
         self.compiler = WorkflowScriptCompiler(self._hass)
         self._component_status["compiler"] = "available"
-        # Compiler is available for owning consumers; B7 still owns admission.
-        # No permissive validator or Runner substitute opens production writes.
-        self.command_service = WorkflowCommandService(self.registry, self.persistence)
-        self.read_service = WorkflowReadService(self.registry)
+        self.run_journal = RunJournal(self._hass)
+        await self.run_journal.async_start()
+        await self.run_journal.async_recover_interrupted(dt_util.utcnow())
+        self._component_status["run_journal"] = "available"
+        self.binding_catalog = RuntimeBindingCatalog(self._hass, registry=self.registry)
+        manifest = RuntimeExecutorManifest(
+            self.qualification.runtime.values() if self.qualification else (),
+            policies={
+                "HA-SCRIPT-07": ExecutorPolicy(("ha_service",), ("destructive",)),
+                "HA-SCRIPT-08": ExecutorPolicy(("ha_state",), ("read_only",)),
+            },
+        )
+        self.capability_catalog = CapabilityCatalog(manifest, self.binding_catalog)
+        self._component_status["capability_catalog"] = "available"
+        # No owner services/admission without all required lifecycle evidence.
+        if all(
+            not manifest.check(gate)[0]
+            for gate in ("HA-SCRIPT-01", "HA-SCRIPT-02", "HA-SCRIPT-09", "HA-SCRIPT-10")
+        ):
+            self.runner = WorkflowRunner(
+                self._hass,
+                self.registry,
+                self.capability_catalog,
+                self.run_journal,
+                compiler=self.compiler,
+            )
+            await self.runner.async_start()
+            self._component_status["runner"] = "available"
+
+        async def validate(definition):
+            if self.runner is None:
+                raise WorkflowCommandError(
+                    "qualification_unavailable", "qualification_unavailable"
+                )
+            await self.runner.async_validate_definition(definition)
+            return definition
+
+        self.command_service = WorkflowCommandService(
+            self.registry,
+            self.persistence,
+            validator=validate,
+            cancel_active=self.runner.async_cancel_workflow if self.runner else None,
+        )
+        self.read_service = WorkflowReadService(
+            self.registry,
+            runtime_enrichment=self.runner.async_facts if self.runner else None,
+        )
         for name in ("registry", "command_service", "read_service"):
             self._component_status[name] = "available"
         self.status = "loaded"
@@ -108,6 +164,10 @@ class WorkflowRuntime:
                 self.persistence.accepting_writes = False
         else:
             self.persistence.accepting_writes = False
+        if self.runner is not None:
+            await self.runner.async_close()
+        if self.binding_catalog is not None:
+            self.binding_catalog.async_close()
         self.endpoint_registry.clear()
         for name in self._component_status:
             self._component_status[name] = "unavailable"

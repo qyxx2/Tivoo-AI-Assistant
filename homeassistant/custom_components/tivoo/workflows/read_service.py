@@ -37,6 +37,7 @@ class WorkflowReadService:
             "next_run_reason": "runtime_unavailable",
             "active_run_count": None,
             "recent_run_summary": None,
+            "audit_health": "unknown",
         }
         if not workflow.enabled:
             facts["next_run_reason"] = "disabled"

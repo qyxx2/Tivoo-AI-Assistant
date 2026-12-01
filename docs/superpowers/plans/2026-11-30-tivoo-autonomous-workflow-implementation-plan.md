@@ -381,16 +381,18 @@ Code Asset Runner：
 - VerificationExecutor.async_verify(binding, expected, observed) -> VerificationResult
 
 **Steps:**
-- [ ] Step 1: RED admission 顺序：Registry exists/enabled/revision → single-run → executor/binding/credential revalidate → compile → run_started → Script。
-- [ ] Step 2: RED request idempotency 24h/2048 + restart rebuild from journal；same request retry 返回原 run_id。
-- [ ] Step 3: RED edit while active：新 Registry revision 不改变 run pinned definition/hash。
-- [ ] Step 4: RED terminal 分类：verified_success / accepted_unverified / partial / failed / cancelled / interrupted。
-- [ ] Step 5: RED service accepted != verified；不可验证动作保持 accepted_unverified。
-- [ ] Step 6: RED cancel/delete boundary：已发出的 leaf result 如实写，后续 step 不启动。
-- [ ] Step 7: RED 24h hard lifecycle timeout + subworkflow ancestry depth <=8/cycle reject。
-- [ ] Step 8: 实现 Script owner lifecycle 和 step instrumentation，最终只由 Runner 写 Run Journal terminal。
-- [ ] Step 9: GREEN focused + B5 compiler/B6 journal regression。
-- [ ] Step 10: Commit: git commit -m "feat(workflows): execute pinned revisions through ha script"
+- [x] Step 1: RED admission 顺序：Registry exists/enabled/revision → single-run → executor/binding/credential revalidate → compile → run_started → Script。
+- [x] Step 2: RED request idempotency 24h/2048 + restart rebuild from journal；same request retry 返回原 run_id。
+- [x] Step 3: RED edit while active：新 Registry revision 不改变 run pinned definition/hash。
+- [x] Step 4: RED terminal 分类：verified_success / accepted_unverified / partial / failed / cancelled / interrupted。
+- [x] Step 5: RED service accepted != verified；不可验证动作保持 accepted_unverified。
+- [x] Step 6: RED cancel/delete boundary：已发出的 leaf result 如实写，后续 step 不启动。
+- [x] Step 7: RED 24h hard lifecycle timeout + subworkflow ancestry depth <=8/cycle reject。
+- [x] Step 8: 实现 Script owner lifecycle 和 step instrumentation，最终只由 Runner 写 Run Journal terminal。
+- [x] Step 9: GREEN focused + B5 compiler/B6 journal regression。
+- [x] Step 10: Commit: git commit -m "feat(workflows): execute pinned revisions through ha script"
+
+**B7 记录：** [Runner / Postcondition / Cancel 验收报告](../reports/2026-12-01-autonomous-workflow-b7-runner.md)。不注册自动 trigger；外部 executor 与 speech playback 仍由 owning batch 实现。
 
 **Stop after this commit.**
 
