@@ -271,3 +271,170 @@ warnings 均为既有 HA/aiohttp/backoff deprecation 或 NotAppKey 类测试环�
 B9 EXECUTION COMPLETE — DEPLOYMENT PASS — FINAL ACCEPTANCE GAP（constraint-limited，no known product FAIL）。
 
 未进行有声测试。B9 不再通过反复开关功放追求全绿。
+
+
+## 11. B9.1 corrective batch：stop / 百分比音量 / 路由去冲突
+
+日期：2026-12-01
+执行范围：仅 B9.1。工作树 /home/Gold/WorkSpace/Tivoo-AI-Assistant-denon-avr-integration，分支 feature/denon-avr-integration。NAS/HA 192.168.3.94。未进入 B9.2，未 merge/push，未做有声播放测试。
+
+### 11.1 最终判定
+
+**B9.1 EXECUTION COMPLETE — SOFTWARE PASS — DEPLOYMENT PASS — HARDWARE ACCEPTANCE GAP（constraint-limited，no known product FAIL）。**
+
+本批三个原始问题均已从代码/路由层修正并部署：
+
+1. “停止播放音乐”等 explicit stop 不再等价于普通 pause；现在固定为 MPD pause 成功后读取一次 Denon state，已开机时最多 turn_off 一次，已关机时 no-op。
+2. Listening Volume relative 不再使用 Denon 原生约 0.5% 的单步；默认幅度为 5%，用户明确说 10% 时保留 10%，receiver 使用同一次 state read 计算并只调用一次 volume_set。
+3. 旧 TivooSetVolume generic sentence 不再抢占未点名设备的复杂音量表达；该 intent 只保留明确 Tivoo/瓦力/小电视等 device-qualified sentence。
+
+另在部署前审查补齐 Stop Tool 的错误边界：非结构化 MPD pause 失败不向 Qwen 暴露内部异常文本。
+
+### 11.2 提交
+
+| Commit | 内容 |
+|---|---|
+| 492fcbf | revise stop / percentage-volume contracts and B9.1 plan |
+| ff291e6 | explicit stop 与 pause 分离；共享 stop helper + Qwen Tool |
+| 4f38fa6 | percentage listening volume |
+| 7220e45 | 移除 generic Tivoo volume sentence 抢路由 |
+| 219c1b0 | sanitize StopListeningMusic generic failure |
+
+### 11.3 TDD 与软件回归
+
+关键 RED→GREEN：
+
+- stop helper 最初不存在，测试在 import 阶段 RED；实现后 stop/pause、顺序、off no-op、错误映射、Qwen Tool 与显示身份定向测试 GREEN。
+- relative receiver 旧实现仍调用 volume_up/down 且 schema 不接受 amount_percent，定向 RED；改为 single volume_set 后 GREEN。
+- sentence contract 首次运行准确命中旧 generic TivooSetVolume 规则，1 fail / 90 pass；收窄规则后 91 pass。
+- Stop Tool generic pause failure 首次测试确认会原样泄露异常；修复后 test_tivoo_llm.py 11/11 pass。
+
+最终软件回归：
+
+~~~text
+HA targeted regression: 327 passed, 39 warnings
+Qwen wait-ha-mcp tests: 3 passed, 0 failed
+git diff --check: clean
+~~~
+
+warnings 为既有 HA/aiohttp/backoff/NotAppKey 类测试环境警告，没有本批新增产品测试失败。
+
+### 11.4 生产部署
+
+部署前创建 NAS runtime backup：
+
+~~~text
+/volume1/docker/homeassistant/config/tivoo-deploy-backups/denon-b91-20261201-144054
+~~~
+
+备份包含部署前的 local_music.py、local_volume.py、llm.py、assist_satellite.py、tivoo_local_fastpath.yaml 与 Qwen frontend-mcp.json。
+
+仅部署 B9.1 实际变更文件。第一次尝试 scp 时 NAS 子系统立即关闭连接；在任何覆盖发生前重新核对 hash，确认生产文件未发生半部署。随后使用既有 SSH stdin 写入方式完成部署，并在 HA 容器内 compileall 通过。
+
+部署后本地/NAS 五个 HA runtime 文件 SHA256 一致。HA **只重启一次**；恢复后 HTTP 200，未出现 B9.1 import/Python 启动错误。启动日志中存在既有 Tivoo spp_not_connected UART 会话错误，与本批 stop/volume 路由无关。
+
+Qwen qwen-audio-agent **只重启一次**。cold-start gate 日志：
+
+~~~text
+HA MCP ready: 62 discovered, 51 required
+gateway.ready
+frontend_mcp.connected {"server":"homeassistant","transport":"streamable-http","tools":51}
+~~~
+
+### 11.5 真实 Tool surface / frontend policy
+
+真实 HA tools/list：
+
+- 总目录：62
+- tivoo__StopListeningMusic：exact raw name，count=1，无参数 schema。
+- tivoo__AdjustListeningVolume：count=1；direction=up/down、target=auto/receiver/tivoo，amount_percent optional，default=5，range 1..100。
+- tivoo__SetListeningVolume：count=1；volume range 0..100。
+- media_player__HassSetVolume、media_player__HassSetVolumeRelative、tivoo__SetVolume 在 HA Tool 层仍存在，各 count=1。
+
+生产 Qwen frontend：
+
+~~~text
+tivoo__StopListeningMusic:
+  enabled=true
+  timeoutMs=5000
+  maxResultBytes=32768
+  maxCallsPerTurn=1
+
+tivoo__AdjustListeningVolume:
+  enabled=true
+  timeoutMs=2000
+
+tivoo__SetListeningVolume:
+  enabled=true
+  timeoutMs=2000
+~~~
+
+三个 raw volume Tools 继续 enabled=false。无工具名称碰撞。
+
+### 11.6 受限实机验收与 power transition 记录
+
+开始前真实状态：
+
+~~~text
+Denon = off
+MPD   = paused
+~~~
+
+按 B9.1 计划只允许最多一个受控 on -> test -> off 周期。本批实际 power transition **恰好 2 次**：
+
+| 动作 | 时间（Asia/Shanghai） | 结果 |
+|---|---|---|
+| turn_on | 14:45:01.061 | Denon 于 14:45:01.492 进入 on；volume_level=0.50、CBL/SAT、DIRECT |
+| cleanup turn_off | 14:45:16.716 | Denon off |
+
+两次 transition 相隔约 15.7 秒，没有快速反复开关。
+
+首次 default +5% 实机 probe **不能作为产品 FAIL，也不能作为 PASS**：
+
+1. Tool/Router 的真实 HA call_service 事件明确记录 media_player.volume_set(..., volume_level=0.55)。
+2. Recorder 随后在 14:45:01.622 记录 Denon volume_level=0.00。
+3. 约 10 秒后保护清理直接调用同一个 HA volume_set(0.50)，Recorder 于 14:45:11.884 正常恢复 0.50。
+4. 该首次 probe 的 volume_set(0.55) 发生在 turn_on 后约 0.52 秒、HA 刚报告 on 后约 0.09 秒，落在 Denon 上电后的命令稳定窗口内。Denon 控制协议要求 power-on 后约 1 秒再发送下一命令；现有 HA/denonavr 也有同类“刚上电立即发命令异常、稳定后正常”的已知现象。
+5. 运行中的 HA Denon 集成与 denonavr 1.3.3 源码核对：volume_level=0.55 正常映射为 -25 dB / MV55；Router 没有把目标值算成 0。
+6. X1200W 的 Main Zone Volume Limit 选项为 60 / 70 / 80 / Off，不能把本次 startup=50 错误推断为设备最大音量并 clamp。
+
+因此本批不做“为了再确认一次”的第二个 power cycle；default +5% / explicit +10% / absolute 50% 的 **stable-on real hardware** 项统一记录为 GAP。explicit +10% 与 absolute 50% 在第一次异常后没有继续执行。
+
+### 11.7 Stop Tool 实机
+
+在上述唯一 power cycle 已结束、Denon 已 off 且 MPD paused 后，真实调用一次 tivoo__StopListeningMusic({})。
+
+返回：
+
+~~~json
+{"status":"accepted","receiver":"already_off"}
+~~~
+
+调用前后：
+
+~~~text
+receiver: off -> off
+MPD:      paused -> paused
+~~~
+
+该项 PASS，且没有产生新的 power transition。
+
+receiver=on -> StopListeningMusic -> turn_off 不再另起第二轮功放测试，按硬件保护约束记 GAP。其顺序、最多一次 turn_off、pause 失败不得触碰 power、unknown/off 分支均已由软件合同测试覆盖。
+
+### 11.8 三项故障残留检查
+
+| 原问题 | B9.1 状态 |
+|---|---|
+| explicit stop 只 pause、不关功放 | 软件/Tool surface/部署 PASS；receiver-off real PASS；receiver-on real GAP（不追加第二轮 power cycle） |
+| relative 音量仍为 native 0.5% step / 不能表达 10% | 软件、schema、service payload PASS；stable-on receiver 实机 GAP |
+| generic TivooSetVolume 抢复杂未点名音量表达 | tracked sentence contract + 部署 PASS |
+
+当前产品代码中 Listening Volume receiver relative 不再调用 volume_up/down；tracked TivooSetVolume 不再包含无 device qualifier 的 sentence；explicit stop 不再落入 pause-only 路径。
+
+### 11.9 自审
+
+完成整批只读 self-review（当前 harness 无独立 reviewer subagent）：Critical=0，Important=0。
+
+Deferred minor：本批 touched Python/test 文件有 Ruff I001 import-order 报告；另有 assist_satellite.py 的既有 BLE001。它们不影响 B9.1 行为和测试，本批不为纯格式在生产部署后增加额外 churn。
+
+B9.1 在此停止。未 merge，未 push，未进入后续批次。
