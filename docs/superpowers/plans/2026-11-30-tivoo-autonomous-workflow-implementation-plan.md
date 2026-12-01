@@ -347,15 +347,17 @@ Code Asset Runner：
 - day files: /config/tivoo/control-center/workflows/runs-YYYY-MM-DD.jsonl
 
 **Steps:**
-- [ ] Step 1: RED run_started/step_completed/step_failed/run_terminal/trigger_missed/announcement_linked round-trip。
-- [ ] Step 2: RED truncated/corrupt single line skip+warning，不毒死其它历史。
-- [ ] Step 3: RED terminal first-wins；late duplicate 只 technical warning。
-- [ ] Step 4: RED secret redaction/bounded output；Authorization/token/header 不落盘。
-- [ ] Step 5: RED restart orphan run_started → interrupted reason=ha_restart。
-- [ ] Step 6: RED 30-day/64MiB/day cleanup + in-memory 500 summary + page max 100。
-- [ ] Step 7: 实现 fail-open IO：append failure 标 audit_degraded，调用方可继续业务。
-- [ ] Step 8: GREEN focused tests。
-- [ ] Step 9: Commit: git commit -m "feat(workflows): add append-only run journal"
+- [x] Step 1: RED run_started/step_completed/step_failed/run_terminal/trigger_missed/announcement_linked round-trip。
+- [x] Step 2: RED truncated/corrupt single line skip+warning，不毒死其它历史。
+- [x] Step 3: RED terminal first-wins；late duplicate 只 technical warning。
+- [x] Step 4: RED secret redaction/bounded output；Authorization/token/header 不落盘。
+- [x] Step 5: RED restart orphan run_started → interrupted reason=ha_restart。
+- [x] Step 6: RED 30-day/64MiB/day cleanup + in-memory 500 summary + page max 100。
+- [x] Step 7: 实现 fail-open IO：append failure 标 audit_degraded，调用方可继续业务。
+- [x] Step 8: GREEN focused tests。
+- [x] Step 9: Commit: git commit -m "feat(workflows): add append-only run journal"
+
+**B6 记录：** [Run Journal 验收报告](../reports/2026-12-01-autonomous-workflow-b6-run-journal.md)。仅实现日志存储与事实查询；Runtime / Runner 接线仍由 B7 负责。
 
 **Stop after this commit.**
 
