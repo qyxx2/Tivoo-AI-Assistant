@@ -450,20 +450,22 @@ Code Asset Runner：
 - InteractionLinkIndex.record(...) / resolve_recent(endpoint_id, reference, 24h)
 
 **Steps:**
-- [ ] Step 1: RED Draft TTL：editing/awaiting 10m → paused；paused 24h → discarded；terminal metadata 7d。
-- [ ] Step 2: RED restart active→paused + clear selection/confirmation/foreground。
-- [ ] Step 3: RED request retry/idempotency 512/24h。
-- [ ] Step 4: RED candidate 0/1/N；N>1 不能自动选；delete one 也必须 confirmation。
-- [ ] Step 5: RED confirmation single-use/2m expiry/revision revalidate。
-- [ ] Step 6: RED per-endpoint foreground 独立；无 foreground 的“第二个/取消/改十点”不猜最近 draft。
-- [ ] Step 7: RED Interaction Link 只定位，再由 ReadService 读当前权威状态；link write fail 不阻塞 runtime。
-- [ ] Step 8: 实现轻量 durable store/index，不复制 Registry/Run 大对象。
-- [ ] Step 9: GREEN focused tests。
-- [ ] Step 10: Commit: git commit -m "feat(workflows): add durable draft interaction state"
+- [x] Step 1: RED Draft TTL：editing/awaiting 10m → paused；paused 24h → discarded；terminal metadata 7d。
+- [x] Step 2: RED restart active→paused + clear selection/confirmation/foreground。
+- [x] Step 3: RED request retry/idempotency 512/24h。
+- [x] Step 4: RED candidate 0/1/N；N>1 不能自动选；delete one 也必须 confirmation。
+- [x] Step 5: RED confirmation single-use/2m expiry/revision revalidate。
+- [x] Step 6: RED per-endpoint foreground 独立；无 foreground 的“第二个/取消/改十点”不猜最近 draft。
+- [x] Step 7: RED Interaction Link 只定位，再由 ReadService 读当前权威状态；link write fail 不阻塞 runtime。
+- [x] Step 8: 实现轻量 durable store/index，不复制 Registry/Run 大对象。
+- [x] Step 9: GREEN focused tests。
+- [x] Step 10: Commit: git commit -m "feat(workflows): add durable draft interaction state"
 
 **Stop after this commit.**
 
 ---
+
+**B9 记录：** [Draft / Interaction 实现与验证](../reports/2026-12-01-autonomous-workflow-b9-draft-interaction.md)。仅完成本批，后续从 B10 开始。
 
 ## B10: Conversation Router + WORKFLOW_READ + Qwen Read-only Tools
 
