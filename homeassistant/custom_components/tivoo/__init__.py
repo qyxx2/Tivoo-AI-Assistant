@@ -17,6 +17,7 @@ from .const import (
     DEFAULT_MEDIA_DIRECTORY,
     DEFAULT_TIVOO_BLUETOOTH_MAC,
     DOMAIN,
+    WORKFLOW_RUNTIME_DATA,
 )
 from .control_center import ControlCenterRuntime
 from .control_center.panel import async_setup_panel, async_unload_panel
@@ -27,6 +28,10 @@ from .qwen_realtime import QwenRealtimeBridge, TivooQwenPcmView
 from .services import register_services, unregister_services
 from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
+from .workflows.runtime import (
+    async_get_or_create_workflow_runtime,
+    async_release_workflow_runtime,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,6 +131,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_register_commands(hass)
     await async_setup_panel(hass)
     register_services(hass, runtime)
+    workflow_runtime = await async_get_or_create_workflow_runtime(hass)
+    workflow_runtime.endpoint_registry.register(
+        entry.entry_id, qwen_bridge, adapter, entry.title
+    )
     return True
 
 
@@ -139,6 +148,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if domain_data is not None:
         runtime = domain_data.get(entry.entry_id)
         if runtime is not None:
+            workflow_runtime = hass.data.get(WORKFLOW_RUNTIME_DATA)
+            workflow_acquired = (
+                workflow_runtime is not None
+                and workflow_runtime.endpoint_registry.get(entry.entry_id) is not None
+            )
             await runtime["display_coordinator"].async_shutdown()
             runtime["audio_session_manager"].set_local_pcm_observer(None)
             await runtime["audio_session_manager"].async_shutdown()
@@ -146,6 +160,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await runtime["qwen_bridge"].async_close()
             await runtime["connection_adapter"].async_stop()
             await runtime["control_center"].async_close()
+            if workflow_acquired:
+                await async_release_workflow_runtime(hass, entry_id=entry.entry_id)
 
     async_unload_panel(hass)
     unregister_services(hass)

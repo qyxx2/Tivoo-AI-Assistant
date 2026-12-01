@@ -152,7 +152,7 @@ Code Asset Runner：
 
 ### Post-B0 外部前置能力冻结（2026-11-30）
 
-**当前进度：B0 已完成并提交；Post-B0 外部资格与 canonical authority 已在 `b1d4bd4` 冻结；B1、B2 已完成本批实现与验证。下一实现批次是 B3。**
+**当前进度：B0 已完成并提交；Post-B0 外部资格与 canonical authority 已在 `b1d4bd4` 冻结；B1、B2、B3 已完成本批实现与验证。下一实现批次是 B4。**
 
 后续 Batch 开始前统一引用 `docs/superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md`；运行时资格单一权威为 `docs/superpowers/reports/evidence/autonomous-workflow-qualification.json`，部署时原样放入 HA 默认 `/config/tivoo_autonomous_workflow_qualification.json`。B0/Post-B0 原始 evidence 只作为证据来源，不再分别作为 loader 输入。该补充资格已在真实 NAS/HA 环境确认：B1 `/config` 同目录 `os.replace` 可用；B8 使用 HA `async_track_time_change` + `find_next_time_expression_time` 的本地时区/DST 语义；Deep Reasoner 已有可用 DashScope OpenAI-compatible `/chat/completions` 入口，`qwen3.8-flash` 的 function tool calling 与 strict `json_schema` 均实测通过；Qwen Gateway `GET /api/memory` 可作为只读 User Context Bridge；当前 Qwen bridge 不提供单次 tool-disable/verbatim 保证且是 single-owner，因此精确信息冻结为 deterministic TTS fallback。Builder 容器仍由 B11 创建，不把“当前不存在”解释成外部能力不可实现。
 
@@ -250,13 +250,15 @@ Code Asset Runner：
 - WorkflowRuntime.ref_count / async_start() / async_close()
 
 **Steps:**
-- [ ] Step 1: RED single-entry lifecycle：first setup creates one global runtime；last unload closes it。
-- [ ] Step 2: RED two-entry lifecycle：second entry reuses same object；unload one entry keeps Registry alive。
-- [ ] Step 3: RED compatibility：hass.data[DOMAIN] 仍只含 entry_id keys；现有 tests that use next(iter(...)) 不看到 workflow runtime。
-- [ ] Step 4: RED endpoint availability/register/unregister 不修改 WorkflowDefinition。
-- [ ] Step 5: 实现 global runtime bootstrap，仅装配 B0-B2 已有组件；未实现 scheduler/runner 以 explicit unavailable component status 表示。
-- [ ] Step 6: GREEN focused + existing config/qwen/control-center lifecycle regressions。
-- [ ] Step 7: Commit: git commit -m "feat(workflows): add global ha runtime lifecycle"
+- [x] Step 1: RED single-entry lifecycle：first setup creates one global runtime；last unload closes it。
+- [x] Step 2: RED two-entry lifecycle：second entry reuses same object；unload one entry keeps Registry alive。
+- [x] Step 3: RED compatibility：hass.data[DOMAIN] 仍只含 entry_id keys；现有 tests that use next(iter(...)) 不看到 workflow runtime。
+- [x] Step 4: RED endpoint availability/register/unregister 不修改 WorkflowDefinition。
+- [x] Step 5: 实现 global runtime bootstrap，仅装配 B0-B2 已有组件；未实现 scheduler/runner 以 explicit unavailable component status 表示。
+- [x] Step 6: GREEN focused + existing config/qwen/control-center lifecycle regressions。
+- [x] Step 7: Commit: git commit -m "feat(workflows): add global ha runtime lifecycle"
+
+**B3 记录：** [Global Runtime / Endpoint Registry 验收报告](../reports/2026-12-01-autonomous-workflow-b3-global-runtime.md)。双 ConfigEntry 共用 Registry；卸载重试、closed writer 和在途提交 drain 已由失败测试验证后修复。后续执行/播报能力保持 unavailable。
 
 **Stop after this commit.**
 

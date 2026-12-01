@@ -89,3 +89,6 @@ MOOD_PRESETS = frozenset(
         "oops",
     }
 )
+
+# HA process-wide workflow state stays outside the entry-only DOMAIN mapping.
+WORKFLOW_RUNTIME_DATA = "tivoo_workflow_runtime"
