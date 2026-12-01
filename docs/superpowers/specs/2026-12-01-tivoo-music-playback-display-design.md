@@ -1,4 +1,4 @@
-# Tivoo 音乐播放常驻显示、全局功放音量提示与语音占用设计
+# Tivoo 音乐播放常驻显示、全局功放音量提示与语音 Duck 设计
 
 > 日期：2026-12-01
 > 分支：`feature/denon-avr-integration`
@@ -16,14 +16,14 @@
 
 同时增加全局 Denon 音量提示：只要 HA 检测到 Denon 实体的真实 `volume_level` 发生变化，就临时显示 1.5 秒“音响图标 + 数字”，不要求 MPD 正在播放，也不要求 Denon 当前输入源是 DAC。
 
-再增加一个独立的全局 `VoiceMusicHold`：当 Tivoo **确认唤醒成功**并进入真实语音会话时，如果当前全局 MPD 状态与 Denon 输出链表明用户正在通过 `CBL/SAT` 听音乐，则立即暂停 MPD。该暂停与音乐最初由哪个入口启动无关；语音期间任何入口重新让这条真实音乐链进入 `playing`，都应再次压回 `paused`。最终恢复以 S3 上报的真实 response playback 生命周期为主要边界，而不是 Qwen 文本生成完成、HA `TTS_END` 或其它上层“逻辑结束”事件。
+再增加一个独立的全局 `ReceiverVolumeDuck`：当 Tivoo **确认唤醒成功**并进入真实语音会话时，只要 Denon 当前已开机且 `volume_level` 有效，就记录当前功放主音量，并把功放音量临时限制到 **38%**。该行为与 MPD 是否播放、Denon 当前输入源、sound mode、音乐最初由哪个入口启动都无关。最终恢复仍以 S3 上报的真实 response playback 生命周期为主要边界，而不是 Qwen 文本生成完成、HA `TTS_END` 或其它上层“逻辑结束”事件。
 
 本设计继续遵守现有原则：
 
 - MPD-Server 是歌曲、Queue、Playback、AutoPlay、position 的唯一音乐业务权威；
 - Denon HA 实体是功放电源、输入源、sound mode 和主音量的设备状态来源；
 - Tivoo 只消费已有 HA 状态，不建立第二份音乐或功放业务权威；
-- `VoiceMusicHold` 只通过标准 HA `media_player` 服务临时暂停/恢复当前全局 MPD 播放，不保存第二份 Queue/曲目权威；
+- `ReceiverVolumeDuck` 只通过 Denon 标准 HA `volume_set` 临时降低/恢复功放主音量，不改变 MPD 播放、Queue、AutoPlay、Denon 电源、输入源或 sound mode；
 - 语音唤醒及后续 listening / thinking / tool / speaking 等现有会话动画优先于音乐显示；
 - ScreenPowerGate 继续高于所有普通显示内容。
 
@@ -126,71 +126,85 @@ Denon 实体的有效 `volume_level` 发生实际变化时，Tivoo 显示 1.5 �
 - 1.5 秒内连续调节时，只更新为最新数字并重新开始 1.5 秒 TTL，不排队播放旧数值；
 - 若音量提示被语音动画覆盖，TTL 仍按真实时间流逝，不在很久以后补播陈旧数值。
 
-### 2.6 语音期间全局音乐暂停与恢复
+### 2.6 语音期间全局功放音量 Duck 与恢复
 
-该行为使用**全局真实播放状态**，不区分音乐是否由 Tivoo 语音发起。
+该行为只看**全局 Denon 实体真实状态**，不依赖 MPD，也不区分当前是 DAC、电视、Apple TV 或其它输入源。
 
-定义：
+固定配置：
 
 ```text
-receiver_music_path_active =
-    denon.state == "on"
-    AND denon.source == "CBL/SAT"
-
-audible_music_playing =
-    mpd.state == "playing"
-    AND receiver_music_path_active
+RECEIVER_DUCK_VOLUME = 0.38
 ```
 
-当唤醒真正被确认时，而不是仅检测到 VAD 人声或唤醒候选时，就为本次有效语音会话建立一个轻量 `VoiceMusicHold` ownership。它始终监听全局 MPD/Denon 状态，但只有真正遇到可听音乐时才产生 pause/resume 资格：
+当唤醒真正被确认时，而不是仅检测到 VAD 人声或唤醒候选时，为本次有效语音会话建立一个轻量 `ReceiverVolumeDuck` ownership。
 
-- 若确认唤醒当下 `audible_music_playing == true`，立即通过标准 HA `media_player.media_pause` 暂停 MPD，并把 `resume_eligible` 设为 true；
-- 若 MPD 原本已经 paused，或 Denon 没有处于 `on + CBL/SAT`，hold 仍然存在，但初始 `resume_eligible == false`，不会凭空承诺稍后恢复；
-- pause 必须发生在 ready prompt / command listening 之前，避免音乐与 Tivoo 的提示音、聆听和后续语音重叠。
+如果确认唤醒时：
 
-`VoiceMusicHold` 生命周期内继续监听**同一个全局 MPD media_player 与 Denon 实体**。如果任何入口使 `audible_music_playing` 再次成立，例如：
+```text
+denon.state == "on"
+AND volume_level 是 0.0..1.0 的有效数字
+```
 
-- HA/手机/MPD 客户端手动恢复；
-- 本地命令“继续播放”；
-- 下一首/上一首；
-- Qwen 点歌或切歌；
-- AutoPlay 或其它现有入口令 MPD 再次进入 playing；
-- 语音期间 Denon 从其它 source 切回 `CBL/SAT`，而 MPD 此时已经 playing；
+则：
 
-则 hold 执行一次 pause，使音乐在整个有效语音占用期间保持静音，并把 `resume_eligible` 设为 true。也就是说，即使唤醒当下没有播放，语音进行到一半才由手机、HA、MPD 客户端或语音工具启动音乐，也会被同一全局 guard 捕获并在最终会话结束后恢复。它不依赖命令来源，也不维护“由语音启动的播放”名单。
+1. 记录 `restore_volume = 当前 volume_level`；
+2. 计算 `duck_volume = min(restore_volume, 0.38)`；
+3. 仅当当前音量高于 38% 时调用一次标准 `media_player.volume_set(0.38)`；
+4. 当前音量本来就 <=38% 时不做任何增音操作，但仍保留本次会话的 duck ownership，便于处理会话期间后续的全局音量变化。
 
-语音回复的恢复边界以 S3 针对当前 **response playback_id** 回报的真实播放状态为准：
+因此“固定压低到 38%”的含义是**把 38% 作为语音期间的音量上限**，绝不能把原本 20%/30% 的功放反向提高到 38%。
+
+如果唤醒确认时 Denon 是 `off`、unavailable/unknown、实体不存在或 `volume_level` 无效：
+
+- 不调用 `turn_on`；
+- 不猜音量；
+- 不修改 source/sound mode；
+- 当前时刻不做 duck。
+
+`ReceiverVolumeDuck` 在整个有效语音会话期间继续监听同一个 Denon 实体。如果功放原本关闭但在会话期间变为 `on`，并首次得到有效 `volume_level`，则此时记录该音量为 `restore_volume`，再按同样规则把高于 38% 的音量压到 38%。这样由语音命令或其它入口在会话中途打开功放时，也不会让背景声音盖过 Tivoo 后续播报。
+
+### 2.7 语音期间用户手动调节功放音量
+
+Duck 期间仍以 Denon 的**全局真实音量变化**为准。系统必须区分自己刚刚发出的 `volume_set` 与后续外部变化。
+
+若用户通过遥控器、Denon App、HA、其它自动化或其它入口主动改变音量：
+
+- 该新值成为最新 `restore_volume`，代表用户最新意图；
+- 若新值 >38%，系统再调用一次 `volume_set(0.38)`，语音期间继续维持 38% 上限；
+- 若新值 <=38%，保持该值，不把它提高到 38%；
+- 最终恢复时恢复到这个**最新用户目标值**，而不是最初唤醒时的旧值。
+
+例如：
+
+```text
+原音量 50% -> 系统 duck 到 38%
+用户手动调到 60% -> 记录 restore_volume=60% -> 再 duck 到 38%
+最终语音结束 -> 恢复 60%
+```
+
+以及：
+
+```text
+原音量 50% -> 系统 duck 到 38%
+用户手动调到 20% -> 记录 restore_volume=20% -> 保持 20%
+最终语音结束 -> 仍为 20%
+```
+
+这种处理避免语音结束时恢复一个已经被用户明确否定的旧音量。
+
+### 2.8 S3 真实播完与恢复边界
+
+普通单轮回复中，恢复以 S3 针对当前 **response playback_id** 回报的真实物理播放状态为准：
 
 - `playing`：证明真正开始从 S3 发声；
-- `completed`：正常情况下允许进入恢复判定；
-- `stopped / interrupted / failed`：不直接依据这个事件贸然恢复，交给当前 turn/session 的清理或 successor turn 接管，避免中断时短暂恢复音乐又马上暂停。
+- `completed`：若没有进入 follow-up，允许恢复；
+- `stopped / interrupted / failed`：不直接在该事件瞬间恢复，交给当前 turn/session 的最终清理，避免新 turn 接管时产生音量瞬间跳高。
 
-本地 HA TTS、本地 action acknowledgement 和 Qwen 回复都必须落到同一套 response playback ownership；ready/follow-up prompt 由现有 `PromptSoundPlayer` 单独识别，不作为释放 hold 的 response completion。
+本地 HA TTS、本地 action acknowledgement 和 Qwen 回复都必须落到同一套 response playback ownership；ready/follow-up prompt 由现有 `PromptSoundPlayer` 单独识别，不能误当作最终 response completion。
 
-恢复前必须重新读取当前全局状态，而不是使用唤醒时的旧快照。仅当：
+如果 response `completed` 后立即进入 follow-up 续聊窗口，继续保持 duck，不先恢复再重新压低。直到最终回复物理播放完成、follow-up timeout/cancel 或整个会话明确结束，才执行一次最终恢复。
 
-```text
-hold.resume_eligible == true
-AND mpd.state == "paused"
-AND denon.state == "on"
-AND denon.source == "CBL/SAT"
-AND 当前语音占用已经真正结束
-```
-
-才调用一次标准 `media_player.media_play`。
-
-因此：
-
-- 语音期间用户手动关掉 Denon，不会在回复结束后被自动重新打开；
-- 用户把 Denon 切到其它输入源，不会被自动抢回 `CBL/SAT`；
-- MPD 当前 target/歌曲在语音期间已经变化时，不恢复旧曲快照，而由现有 MPD-Server `media_play` 恢复**当下最新权威 target**；
-- MPD 已经不再是 paused、实体 unavailable 或 target 已不可恢复时，不猜测、不重试、不制造第二套恢复状态。
-
-明确的“暂停音乐”或“停止播放音乐”属于用户改变最终意图：必须取消本次 hold 的 `resume_eligible`。其中 stop 继续遵守现有合同：pause MPD 后关闭 Denon；语音结束后绝不能因 hold 再次开机。若同一语音占用后续又出现新的真实 `audible_music_playing`（例如用户随后又明确点歌/继续播放），则以这个更新后的全局事实重新获得 resume eligibility；最终行为以最新真实状态和最新用户意图为准。
-
-如果正常回复结束后进入 follow-up 续聊窗口，hold **跨 follow-up 保持**，不在第一段 TTS 播完后立刻恢复音乐。直到最终回复完成、follow-up timeout/cancel 或整个会话明确结束，才执行最终恢复判定。这避免恢复的音乐直接干扰用户回答下一句。
-
-若本轮在产生 response playback 前失败或根本没有需要播放的回复，session/turn 的最终清理必须释放 hold；符合上述恢复条件时恢复，否则静默释放，保证异常不会永久把音乐卡在暂停。
+若本轮没有产生 response playback、播放失败或流程在播音前结束，turn/session 的最终清理仍必须释放 duck；如果本次确实修改过 Denon 音量且 Denon 当前仍 `on`，恢复到最新 `restore_volume`。
 
 ## 3. 当前真实能力与约束
 
@@ -238,7 +252,7 @@ AND 当前语音占用已经真正结束
 
 `DENON_MUSIC_SOUND_MODE = DIRECT`
 
-本设计只使用 `state + source` 判断音乐输出链是否适合显示；`volume_level` 单独驱动全局音量提示。
+本设计使用 `state + source` 判断音乐输出链是否适合显示；`volume_level` 驱动全局音量提示。`ReceiverVolumeDuck` 只依赖 Denon `state + volume_level`，明确**不依赖 source 或 sound_mode**。
 
 ### 3.3 Tivoo 显示能力
 
@@ -271,7 +285,7 @@ AND 当前语音占用已经真正结束
 - S3 本地 action acknowledgement；
 - ready/follow-up prompt playback。
 
-因此 `VoiceMusicHold` 不需要新增“Qwen 完成”和“本地 TTS 完成”两套判断，更不应使用 `TTS_END` 替代物理播完。
+因此 `ReceiverVolumeDuck` 不需要新增“Qwen 完成”和“本地 TTS 完成”两套判断，更不应使用 `TTS_END` 替代物理播完。
 
 ## 4. 方案比较
 
@@ -317,40 +331,43 @@ AND 当前语音占用已经真正结束
 
 **本设计采用方案 C。**
 
-### 4.1 语音期间音乐互斥方案
+### 4.1 语音期间背景声音处理方案
 
-#### 方案 D：按 Qwen/HA TTS 的逻辑结束恢复
+#### 方案 D：暂停/恢复 MPD
 
-实现简单，但文本/合成结束可能早于 S3 真正播完，本地 ACK 与 Qwen 还会形成不同路径。
+优点是 MPD 音乐可以完全静音。
 
-**不采用。**
-
-#### 方案 E：唤醒后固定延时再恢复
-
-无法适配回复长度、工具调用、follow-up 和播放中断。
+缺点是只覆盖 MPD/DAC 场景，无法覆盖电视、Apple TV 或其它 Denon 输入；还需要处理播放 target、AutoPlay、切歌、resume 等额外状态。
 
 **不采用。**
 
-#### 方案 F：全局 MPD/Denon 状态守护 + S3 response playback 物理终态
+#### 方案 E：直接 mute/unmute Denon
 
-唤醒确认后基于全局 `audible_music_playing` acquire hold；hold 生命周期内持续观察全局播放链；最终用匹配 response `playback_id` 的真实 S3 状态和会话终态决定 release。
+逻辑简单，但会覆盖用户原有 mute 语义，而且完全静音会让交互突兀；恢复时还需要区分“原本就 mute”与“系统临时 mute”。
+
+**不采用。**
+
+#### 方案 F：Denon 全局主音量固定 Duck 到 38%
+
+确认唤醒后，只要 Denon 开机且音量有效，就记录当前主音量，并把语音期间的功放主音量限制为最多 38%；最终依据匹配 response `playback_id` 的 S3 真实播放终态恢复。
 
 优点：
 
-- 不关心音乐最初从哪里启动；
-- 本地 TTS、本地 ACK、Qwen 共用一套真实播完边界；
-- 切歌/点歌发生在语音期间也不会提前出声；
-- 可以自然跨 follow-up；
-- 不需要 MPD-Server 新接口。
+- 与 MPD 是否播放无关；
+- 与 Denon 输入源和 sound mode 无关；
+- 电视、Apple TV、DAC 等所有 Denon 声音统一覆盖；
+- 不修改歌曲、Queue、AutoPlay、position 或播放 target；
+- 本地 TTS、本地 ACK、Qwen 共用同一真实播完边界；
+- 只需要现有 HA Denon `volume_level` + `volume_set`。
 
-**本设计采用方案 F。**
+**本设计采用方案 F，固定 Duck 上限为 38%。**
 
 ## 5. 建议结构
 
 建议保持两个职责独立的组件，名称可在实施时调整：
 
 - `MusicDisplayObserver`：只读全局 MPD/Denon 状态并维护显示 intent；
-- `VoiceMusicHold`：只负责语音占用期间基于全局状态临时 pause/resume MPD。
+- `ReceiverVolumeDuck`：只负责有效语音会话期间 Denon 主音量的记录、38% 上限和最终恢复。
 
 逻辑结构：
 
@@ -359,18 +376,17 @@ MPD-Server realtime
         ↓
 mpd_server coordinator
         ↓
-HA media_player.mpd_server ───────────────┐
-                                          │
+HA media_player.mpd_server ──────> MusicDisplayObserver
+                                          ↑
 Denon HA media_player ────────────────────┤
-                                          ├──> MusicDisplayObserver
-                                          │          ↓
-                                          │   ExpressionCoordinator
-                                          │          ↓
-                                          │      Tivoo display
-                                          │
-confirmed wake + S3 AUDIO_STATE ──────────┴──> VoiceMusicHold
-                                                     ↓
-                                      HA media_player pause/play
+        │                                 ↓
+        │                        ExpressionCoordinator
+        │                                 ↓
+        │                           Tivoo display
+        │
+        └────> ReceiverVolumeDuck <──── confirmed wake + S3 AUDIO_STATE
+                       │
+                       └──── HA media_player.volume_set
 ```
 
 `MusicDisplayObserver` 不得：
@@ -381,14 +397,16 @@ confirmed wake + S3 AUDIO_STATE ──────────┴──> VoiceMu
 - 修改 AutoPlay；
 - 直接写 raw SPP。
 
-`VoiceMusicHold` 允许调用的播放 mutation 仅限标准 HA `media_pause` / `media_play`，且只用于本设计定义的临时语音占用。它不得：
+`ReceiverVolumeDuck` 允许的设备 mutation 仅限 Denon 标准 HA `media_player.volume_set`。它不得：
 
+- pause/resume MPD；
 - 直接调用 MPD-Server 私有接口；
-- 直接操作 Queue/AutoPlay；
-- 直接调用 Denon power/source/sound-mode service；
-- 保存曲目副本并强制恢复旧歌曲。
+- 操作 Queue/AutoPlay；
+- turn_on/turn_off Denon；
+- 切换 Denon source/sound mode；
+- 使用 mute/unmute 代替 volume duck。
 
-恢复前要求 Denon 已经是 `on + CBL/SAT`，所以 `VoiceMusicHold` 不会为了恢复而主动开机或抢输入源。随后调用标准 `media_play` 时，仍允许既有 MPD HA integration 的 Playback Guard 按当前分支合同校正 `DIRECT`；这不是 hold 自己新增第二套 Denon 控制逻辑。
+Duck 与恢复都必须基于 Denon HA 实体的真实 `volume_level`，不维护第二份功放业务状态。
 
 ## 6. 联合状态判定
 
@@ -561,80 +579,73 @@ observer 不直接感知 raw SPP，也不自行重发协议帧。
 
 必须：
 
-- 如果 `VoiceMusicHold` 当前有效且 `resume_eligible == true`，先按与正常 release 相同的全局条件执行**最多一次**安全恢复判定；只有 MPD 仍 paused 且 Denon 仍 `on + CBL/SAT` 时才允许 `media_play`；
-- 如果条件不满足，不为了 unload 操作 Denon 或猜测 MPD 状态；
+- 如果 `ReceiverVolumeDuck` 当前仍拥有一次有效临时降音，并且 Denon 当前仍 `on` 且音量有效，先尝试**最多一次**恢复到最新 `restore_volume`；
+- 如果 Denon 已 off/unavailable 或音量不可信，不为了 unload 开机、重试或猜测音量；
 - unsubscribe MPD listener；
 - unsubscribe Denon listener；
 - cancel progress timer；
 - clear 本设计拥有的临时/常驻 intents；
-- 清除 hold ownership，避免 reload 后继承旧会话状态。
+- 清除 duck ownership，避免 reload 后继承旧会话。
 
-这里的恢复不是普通 unload 主动改变音乐，而是回收 `VoiceMusicHold` 自己已经造成的临时 pause，避免 integration reload 把音乐永久遗留在暂停状态。
+这里的恢复只是回收 `ReceiverVolumeDuck` 自己造成的临时降音，不允许为了恢复去修改 Denon 电源、source 或 sound mode。
 
 ## 11. 高优先级覆盖时的行为
 
-### 11.1 语音唤醒与全局音乐占用
+### 11.1 语音唤醒与 ReceiverVolumeDuck
 
-音乐正在真实输出时用户成功唤醒 Tivoo：
+Denon 开机时用户成功唤醒 Tivoo：
 
 ```text
-MPD playing + Denon on/CBL-SAT
- -> confirmed wake
- -> VoiceMusicHold acquire
- -> media_pause
+confirmed wake
+ -> read Denon HA state
+ -> if on + valid volume: capture restore_volume
+ -> if volume > 38%: volume_set(38%)
  -> WAKE / LISTENING / THINKING / TOOL
  -> response playback on S3
  -> S3 completed
- -> 若进入 follow-up，继续保持 hold
+ -> 若进入 follow-up，继续保持 duck
  -> 最终会话结束
- -> 重新读取 MPD + Denon 全局状态
- -> 条件仍允许时 media_play
- -> release hold
- -> display recompute
+ -> restore latest restore_volume once
+ -> release duck ownership
 ```
 
-这里的 MPD playing 不区分来源。手机、HA、MPD 客户端、AutoPlay、Tivoo 本地命令、Qwen tool 等只要最终改变同一个权威 MPD entity，hold 都观察到同一状态。
+该流程完全不读取 MPD 播放状态，也不要求 Denon 处于 `CBL/SAT` 或 `DIRECT`。只要功放开着，不论电视、Apple TV、DAC 或其它输入源，都统一适用。
 
-语音期间若任何入口令 `MPD playing + Denon on/CBL-SAT` 再次成立，hold 立即再次 pause。这样“播放夜曲”“下一首”“继续播放”等命令可以完成真实业务 mutation，但音乐不会抢在 Tivoo 的语音答复结束前出声。
-
-恢复时应使用当前最新 MPD target 与 position 语义，而不是语音开始前的旧歌曲快照。
+当前音量 <=38% 时不调用 `volume_set(38%)`，避免所谓“压低”反而把音量升高。
 
 ### 11.2 音量变化发生在语音期间
 
-- 更新 `RECEIVER_VOLUME` intent；
-- 1.5 秒 TTL 从真实变化时刻计算；
-- voice 继续可见；
-- 如果 voice 在 TTL 内结束，可显示剩余时间的最新音量；
-- 如果 TTL 已过，不补播。
+全局 `RECEIVER_VOLUME` 显示继续监听所有真实 Denon 音量变化，包括 `ReceiverVolumeDuck` 自己造成的 38% 和最终恢复。
+
+由于 active voice lifecycle 显示优先级更高：
+
+- duck 到 38% 时的音量提示通常被语音动画覆盖；
+- 最终恢复若发生在语音动画退出后，可以正常显示恢复后的音量 1.5 秒；
+- 不需要为 duck 额外建立第二套音量显示逻辑。
 
 ### 11.3 切歌发生在语音期间
+
+切歌、点歌、AutoPlay、pause/resume 等 MPD 行为与 `ReceiverVolumeDuck` 无直接耦合。音乐业务继续按现有 MPD-Server 合同运行；Duck 只控制 Denon 主音量。
 
 更新当前 song 与 MUSIC_PLAYBACK 基础状态，但不在语音结束后补播陈旧的“正在播放”文字。
 
 ### 11.4 Follow-up 与中断
 
-- 第一段 response playback `completed` 后如果进入 follow-up，继续持有 hold；
-- follow-up prompt 的 completed 不是 release 条件；
-- 新 turn 打断旧 response 时，`interrupted/stopped` 不应制造“恢复一下又立即暂停”的缝隙，而由 successor turn 继承同一语音占用；
-- 最终 follow-up timeout/cancel、最终回复完成或 session 明确结束时，才进行一次恢复判定。
+- 第一段 response playback `completed` 后如果立即进入 follow-up，继续保持 duck，不先恢复到原音量；
+- follow-up prompt 的 completed 不是最终恢复条件；
+- 新 turn 打断旧 response 时，`interrupted/stopped` 不应制造“恢复一下又立即 duck”的音量跳变，由 successor turn 继承同一 duck ownership；
+- 最终 follow-up timeout/cancel、最终回复完成或 session 明确结束时，才执行一次恢复。
 
-### 11.5 用户最终意图优先
+### 11.5 用户音量意图优先
 
-语音期间如果用户明确执行：
+Duck 生命周期内如果观察到**非本组件自己发出的** Denon 音量变化，则把该值当成用户/外部系统的最新意图：
 
-- 暂停音乐；
-- 停止播放音乐；
+- 更新 `restore_volume`；
+- 新值 >38% 时，再压回 38%；
+- 新值 <=38% 时保持该值；
+- 最终恢复使用最新 `restore_volume`。
 
-则取消 `resume_eligible`，本轮语音结束不自动恢复。
-
-如果用户执行：
-
-- 下一首/上一首；
-- 点播另一首；
-- 随机播放；
-- 继续播放；
-
-业务 mutation 仍按既有 MPD-Server 合同执行；只要语音占用仍有效且真实输出链再次变成 playing，hold 重新 pause，最后恢复**新的当前权威 target**。
+组件自己发出的 duck/restore 变化必须通过调用 context 或等价的 pending-write 标识识别，不能误判为用户的新意图，否则会把 `restore_volume` 错误覆盖成 38%。
 
 ## 12. 错误与 fail-closed
 
@@ -651,13 +662,14 @@ MPD playing + Denon on/CBL-SAT
 
 已有控制请求失败时的 Tivoo ERROR / 语音反馈继续使用 Denon 集成现有设计。
 
-`VoiceMusicHold` 还必须 fail-safe：
+`ReceiverVolumeDuck` 还必须 fail-safe：
 
-- pause 失败：不假装已经静音，记录/走现有错误路径，不建立错误的恢复承诺；
-- response playback 没有产生：在 turn/session 清理时释放 hold；
-- `failed/stopped/interrupted` 且没有 successor turn：由最终清理执行一次恢复判定；
-- 恢复前 MPD/Denon 状态不可信：不调用 `media_play`，直接释放 hold；
-- 恢复 service 失败：不得循环重试、不得操作 Denon 补救，交给现有错误观测/反馈。
+- duck 前 Denon off/unavailable/unknown 或 volume 无效：不动作；
+- `volume_set(0.38)` 失败：不得假装已经 duck，也不得循环重试；如果未成功改变音量，就不需要做虚假的恢复；
+- response playback 没有产生：在 turn/session 最终清理时尝试释放 duck；
+- `failed/stopped/interrupted` 且没有 successor turn：由最终清理执行一次恢复；
+- 恢复时 Denon 已 off/unavailable 或 volume 不可信：不自动开机，不延迟排队恢复；
+- 恢复 `volume_set(restore_volume)` 失败：最多失败一次，不循环重试，不操作 source/power 作为补救。
 
 ## 13. 非目标
 
@@ -666,16 +678,17 @@ MPD playing + Denon on/CBL-SAT
 - 修改 MPD-Server 后端；
 - 直连 MPD 6600；
 - 为显示增加 MPD/Denon 高频轮询；
-- 自动把 Denon 抢回 CBL/SAT；
-- 自动把 sound mode 抢回 DIRECT；
-- `VoiceMusicHold` 为恢复音乐而自行实现第二套 Denon power/source/sound-mode 控制；恢复仍只走既有标准 `media_play` 合同；
+- 因语音唤醒而 pause/resume MPD；
+- 因 Duck 自动开机或关闭 Denon；
+- 因 Duck 自动切换 Denon source/sound mode；
+- 用 mute/unmute 代替 38% 主音量 Duck；
 - 根据麦克风制作“真实频谱”；
 - 专辑封面下载/缩放；
 - 歌词逐句同步；
 - mute 专用 UI；
 - Zone2 显示；
 - 把 MPD 硬件音量和 Denon 主音量绑定；
-- 因**纯显示状态**不一致而修改真实播放状态；真实播放的临时 pause/resume 只允许由 `VoiceMusicHold` 在有效语音占用期间执行。
+- 因纯显示状态不一致而修改真实播放状态。
 
 ## 14. 后续实施时的最小验证面
 
@@ -692,22 +705,25 @@ MPD playing + Denon on/CBL-SAT
 - 非播放状态调 Denon 音量也显示 1.5 秒；
 - 连续调音量只保留最新数字并刷新 TTL；
 - 语音动画覆盖音乐和音量；
-- 非语音入口启动的全局 MPD 播放，在 confirmed wake 后同样被 pause；
-- VAD/唤醒候选但未确认时不 pause；
-- confirmed wake 时 MPD playing + Denon on/CBL-SAT 会在 ready prompt 前 pause；
-- 语音期间手机/HA/MPD 客户端重新 play 会再次被 hold pause；
-- 语音期间“下一首/上一首/点歌/继续播放”执行真实 mutation 后保持 paused，最终恢复新的当前 target；
-- 明确“暂停音乐/停止播放音乐”取消 resume eligibility；
-- 本地 HA TTS、本地 ACK、Qwen response 都以匹配的 S3 response playback_id 物理终态驱动；
-- `TTS_END` / Qwen response complete 不会提前恢复音乐；
-- ready/follow-up prompt completion 不会误释放 hold；
-- follow-up 窗口期间持续暂停，最终 follow-up 结束后才恢复；
-- response 被新 turn 打断时不出现短暂恢复音乐的缝隙；
-- 语音期间 Denon 被关机或切离 CBL/SAT，结束时不调用 `media_play`，因此不自动开机/抢回输入源；
-- 唤醒时没有播放、但语音期间其它入口启动全局可听音乐时，同样会被 pause，并在最终条件允许时恢复；
-- response playback 未产生或失败时，session 清理不会永久留下 hold；
-- 语音结束后恢复最新播放进度；
+- VAD/唤醒候选但未确认时不 Duck；
+- confirmed wake + Denon on + volume 50% -> 只调用一次 volume_set(38%)；
+- confirmed wake + Denon on + volume 25% -> 不把音量提高到 38%；
+- confirmed wake + Denon on，无论 source/sound_mode 是什么都执行同样 Duck 规则；
+- confirmed wake + Denon off/unavailable/volume 无效 -> 不开机、不猜音量、不 Duck；
+- 唤醒时 Denon off，但语音会话期间变为 on 且音量 >38% -> 首次得到有效音量后记录并 Duck；
+- 本地 HA TTS、本地 ACK、Qwen response 都以匹配的 S3 response playback_id 物理终态驱动恢复；
+- `TTS_END` / Qwen response complete 不会提前恢复音量；
+- ready/follow-up prompt completion 不会误恢复音量；
+- follow-up 窗口期间保持 Duck，最终 follow-up 结束后才恢复；
+- response 被新 turn 打断时不出现“恢复再 Duck”的音量跳变；
+- Duck 期间用户从 38% 手动调到 60% -> 记录最新 restore=60%，重新 Duck 到 38%，最终恢复 60%；
+- Duck 期间用户从 38% 手动调到 20% -> 保持 20%，最终不跳回旧的高音量；
+- 组件自己的 volume_set(38%) 不会被误判成外部音量意图；
+- Duck 期间 MPD 切歌/点歌/pause/resume 不触发任何 MPD 特殊处理；
+- 最终恢复只调用 Denon volume_set，不碰 power/source/sound_mode；
+- response playback 未产生或失败时，session 清理不会永久留下 38% 临时音量；
+- integration unload/reload 发生在有效 Duck 期间时，最多尝试一次恢复，不开机补救；
+- 语音结束后恢复音乐显示的最新播放进度；
 - ScreenPowerGate off 时不被音乐/音量偷偷点亮；
-- integration reload 不产生虚假的音量提示或切歌提示；
-- integration unload/reload 发生在有效 hold 期间时，不会把由 hold 造成的 MPD 暂停永久遗留；
+- integration reload 不产生虚假的切歌提示；
 - 无新增固定网络轮询。
