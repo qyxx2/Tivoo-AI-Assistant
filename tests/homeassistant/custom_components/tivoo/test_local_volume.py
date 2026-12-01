@@ -262,3 +262,90 @@ async def test_tivoo_absolute_uses_service_and_establishes_cache(hass) -> None:
     assert calls == [(40, context)]
     assert runtime["last_tivoo_volume_percent"] == 40
     assert result == {"status": "accepted", "target": "tivoo"}
+
+
+@pytest.mark.parametrize(
+    ("text", "operation", "target", "value"),
+    [
+        ("音量调小一点", "relative_down", "auto", None),
+        ("声音大一点", "relative_up", "auto", None),
+        ("功放音量调大一点", "relative_up", "receiver", None),
+        ("天龙音量调小一点", "relative_down", "receiver", None),
+        ("Tivoo 音量调小一点", "relative_down", "tivoo", None),
+        ("本体声音大一点", "relative_up", "tivoo", None),
+        ("音量调到 40%", "absolute", "auto", 40),
+        ("音响音量调到40％", "absolute", "receiver", 40),
+        ("Tivoo 本体音量调到 40%", "absolute", "tivoo", 40),
+    ],
+)
+def test_volume_quick_matcher_accepts_only_high_confidence_phrases(
+    text, operation, target, value
+):
+    volume = _volume()
+
+    command = volume.match_listening_volume_command(text)
+
+    assert command == volume.VolumeCommand(operation, target, value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "帮我把音量调小一点",
+        "音量稍微小一点",
+        "音量调到四十",
+        "音量调到 101%",
+        "下一首",
+        "继续播放",
+        "",
+    ],
+)
+def test_volume_quick_matcher_rejects_complex_ambiguous_and_music_phrases(text):
+    volume = _volume()
+
+    assert volume.match_listening_volume_command(text) is None
+
+
+def test_volume_quick_matcher_normalizes_whitespace_terminal_punctuation_and_percent():
+    volume = _volume()
+
+    assert volume.match_listening_volume_command(
+        "  Tivoo 本体音量调到 40％！？  "
+    ) == volume.VolumeCommand("absolute", "tivoo", 40)
+
+
+async def test_volume_quick_handler_routes_once_with_context(hass):
+    volume = _volume()
+    _set_receiver_state(hass, "on")
+    calls = []
+    context = Context()
+
+    async def volume_down(call) -> None:
+        calls.append(call)
+
+    hass.services.async_register(MEDIA_PLAYER, "volume_down", volume_down)
+
+    result = await volume.async_handle_listening_volume_command(
+        hass,
+        {"last_tivoo_volume_percent": 50},
+        "音量调小一点",
+        context=context,
+    )
+
+    assert result == {"status": "accepted", "target": "receiver"}
+    assert len(calls) == 1
+    assert calls[0].context is context
+
+
+async def test_volume_quick_handler_returns_none_for_complex_phrase(hass):
+    volume = _volume()
+
+    assert (
+        await volume.async_handle_listening_volume_command(
+            hass,
+            {"last_tivoo_volume_percent": 50},
+            "帮我把音量调小一点",
+            context=Context(),
+        )
+        is None
+    )

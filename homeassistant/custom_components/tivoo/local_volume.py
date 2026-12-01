@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from custom_components.mpd_server.receiver import DENON_ENTITY_ID
@@ -13,6 +15,76 @@ from .const import ATTR_VOLUME, DOMAIN, SERVICE_SET_VOLUME
 
 VolumeTarget = Literal["auto", "receiver", "tivoo"]
 VolumeDirection = Literal["up", "down"]
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeCommand:
+    """Parsed high-confidence local listening-volume command."""
+
+    operation: Literal["relative_up", "relative_down", "absolute"]
+    target: VolumeTarget
+    value: int | None = None
+
+
+_TERMINAL_PUNCTUATION = "。！？!?"
+_RELATIVE_PHRASES = {
+    "音量调小一点": "relative_down",
+    "音量小一点": "relative_down",
+    "声音小一点": "relative_down",
+    "小声一点": "relative_down",
+    "音量调大一点": "relative_up",
+    "音量大一点": "relative_up",
+    "声音大一点": "relative_up",
+    "大声一点": "relative_up",
+}
+_TARGET_PREFIXES = (
+    ("Tivoo本体", "tivoo"),
+    ("tivoo本体", "tivoo"),
+    ("TIVOO本体", "tivoo"),
+    ("Tivoo", "tivoo"),
+    ("tivoo", "tivoo"),
+    ("TIVOO", "tivoo"),
+    ("本体", "tivoo"),
+    ("功放", "receiver"),
+    ("天龙", "receiver"),
+    ("音响", "receiver"),
+)
+_ABSOLUTE_RE = re.compile(r"^(音量|声音)调到(\d{1,3})%?$")
+
+
+def _normalize_volume_quick_text(text: str) -> str:
+    """Normalize only simple whitespace, terminal punctuation and percent width."""
+    return "".join(text.strip().rstrip(_TERMINAL_PUNCTUATION).split()).replace(
+        "％", "%"
+    )
+
+
+def match_listening_volume_command(text: str) -> VolumeCommand | None:
+    """Return one strict local volume command or None for semantic fallback."""
+    normalized = _normalize_volume_quick_text(text)
+    if not normalized:
+        return None
+
+    target: VolumeTarget = "auto"
+    phrase = normalized
+    for prefix, candidate in _TARGET_PREFIXES:
+        if phrase.startswith(prefix):
+            target = candidate
+            phrase = phrase[len(prefix) :]
+            break
+
+    operation = _RELATIVE_PHRASES.get(phrase)
+    if operation is not None:
+        return VolumeCommand(operation, target)
+
+    match = _ABSOLUTE_RE.fullmatch(phrase)
+    if match is None:
+        return None
+    value = int(match.group(2))
+    if not 0 <= value <= 100:
+        return None
+    return VolumeCommand("absolute", target, value)
+
 
 _MEDIA_PLAYER_DOMAIN = "media_player"
 _TIVOO_RELATIVE_STEP_PERCENT = 5
@@ -148,3 +220,32 @@ async def async_set_listening_volume(
 
     await _async_set_tivoo(hass, volume=volume, context=context)
     return {"status": "accepted", "target": "tivoo"}
+
+
+async def async_handle_listening_volume_command(
+    hass: HomeAssistant,
+    runtime: dict,
+    text: str,
+    *,
+    context: Context,
+) -> dict[str, Any] | None:
+    """Execute one strict local listening-volume command through the router."""
+    command = match_listening_volume_command(text)
+    if command is None:
+        return None
+    if command.operation == "absolute":
+        assert command.value is not None
+        return await async_set_listening_volume(
+            hass,
+            runtime,
+            volume=command.value,
+            target=command.target,
+            context=context,
+        )
+    return await async_adjust_listening_volume(
+        hass,
+        runtime,
+        direction="up" if command.operation == "relative_up" else "down",
+        target=command.target,
+        context=context,
+    )

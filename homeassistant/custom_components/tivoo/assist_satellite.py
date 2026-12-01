@@ -26,6 +26,7 @@ from homeassistant.components.assist_satellite import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
@@ -39,6 +40,10 @@ from .diagnostics import TYPE_FOLLOWUP_OPEN, TYPE_STT_READY
 from .display_state import DisplayState, ExpressionCoordinator, build_expression_command
 from .local_music import async_handle_music_quick_command
 from .local_pipeline import validate_tivoo_local_pipeline
+from .local_volume import (
+    ListeningVolumeFailure,
+    async_handle_listening_volume_command,
+)
 from .prompt_audio import PromptSoundPlayer
 from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
@@ -73,6 +78,7 @@ async def async_setup_entry(
                 qwen_bridge=runtime["qwen_bridge"],
                 control_center=runtime.get("control_center"),
                 target_speaker_guard=runtime.get("target_speaker_guard"),
+                runtime=runtime,
             )
         ]
     )
@@ -484,10 +490,27 @@ class AudioSessionCoordinator:
         music_result = await async_handle_music_quick_command(
             self.entity.hass, text, context=turn.context
         )
-        if music_result == "success":
-            return LocalRouteResult(True, "", False, "action_done")
-        if music_result == "error":
+        if music_result.handled:
+            return LocalRouteResult(
+                True,
+                music_result.user_message,
+                False,
+                "action_done" if music_result.success else "error",
+            )
+
+        try:
+            volume_result = await async_handle_listening_volume_command(
+                self.entity.hass,
+                self.entity.runtime,
+                text,
+                context=turn.context,
+            )
+        except ListeningVolumeFailure as err:
+            return LocalRouteResult(True, err.user_message, False, "error")
+        except HomeAssistantError:
             return LocalRouteResult(True, "", False, "error")
+        if volume_result is not None:
+            return LocalRouteResult(True, "", False, "action_done")
 
         pipeline = async_get_pipeline(self.entity.hass, turn.local_pipeline_id)
         language = (
@@ -543,6 +566,19 @@ class AudioSessionCoordinator:
                     )
 
         return LocalRouteResult(False, "", False)
+
+    async def _async_respond_local_route(
+        self, turn: _Turn, result: LocalRouteResult
+    ) -> None:
+        """Render a handled local route without leaking unsafe errors."""
+        if result.response_type == "action_done":
+            await self._async_run_local_ack(turn, "success")
+        elif result.response_type == "error" and result.speech:
+            await self._async_run_local_tts(turn, result.speech)
+        elif result.response_type in {"partial_action_done", "error"}:
+            await self._async_run_local_ack(turn, "failure")
+        elif result.speech:
+            await self._async_run_local_tts(turn, result.speech)
 
     async def _async_run_local_ack(self, turn: _Turn, result: str) -> None:
         """Start one S3-resident local action acknowledgement."""
@@ -771,16 +807,9 @@ class AudioSessionCoordinator:
                                 turn.continue_conversation = (
                                     local_route.continue_conversation
                                 )
-                                if local_route.response_type == "action_done":
-                                    await self._async_run_local_ack(turn, "success")
-                                elif local_route.response_type in {
-                                    "partial_action_done", "error"
-                                }:
-                                    await self._async_run_local_ack(turn, "failure")
-                                elif local_route.speech:
-                                    await self._async_run_local_tts(
-                                        turn, local_route.speech
-                                    )
+                                await self._async_respond_local_route(
+                                    turn, local_route
+                                )
                             else:
                                 await self._async_run_qwen_text(turn)
                     else:
@@ -1377,6 +1406,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         qwen_bridge: QwenRealtimeBridge | None = None,
         control_center: ControlCenterObserver | None = None,
         target_speaker_guard: TargetSpeakerGuardRuntime | None = None,
+        runtime: dict | None = None,
     ) -> None:
         self._attr_unique_id = entry_id
         self._attr_tts_options = {
@@ -1388,6 +1418,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         self.qwen_bridge = qwen_bridge
         self.control_center = control_center
         self.target_speaker_guard = target_speaker_guard
+        self.runtime = runtime if runtime is not None else {}
         self.display = display
         self.prompt_player: PromptSoundPlayer | None = None
         self.coordinator = AudioSessionCoordinator(self, ingress, display)

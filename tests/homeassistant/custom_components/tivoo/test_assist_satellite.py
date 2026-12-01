@@ -1482,3 +1482,46 @@ async def test_p68_local_ready_only_on_pull_and_tail_eof(hass, satellite, monkey
     assert frames == [b"a" * 640]
     stop.assert_awaited_once_with(SESSION_2, "conversation_complete")
     entity.adapter.async_send_tts_play.assert_not_awaited()
+
+
+async def test_local_safe_error_speech_uses_tts_instead_of_failure_ack(hass):
+    from custom_components.tivoo.assist_satellite import AudioSessionCoordinator
+
+    coordinator = SimpleNamespace(
+        _async_run_local_ack=AsyncMock(),
+        _async_run_local_tts=AsyncMock(),
+    )
+    turn = SimpleNamespace()
+    result = LocalRouteResult(
+        True,
+        "功放暂时无法连接",
+        False,
+        "error",
+    )
+
+    await AudioSessionCoordinator._async_respond_local_route(
+        coordinator, turn, result
+    )
+
+    coordinator._async_run_local_tts.assert_awaited_once_with(
+        turn, "功放暂时无法连接"
+    )
+    coordinator._async_run_local_ack.assert_not_awaited()
+
+
+async def test_local_error_without_safe_speech_keeps_failure_ack(hass):
+    from custom_components.tivoo.assist_satellite import AudioSessionCoordinator
+
+    coordinator = SimpleNamespace(
+        _async_run_local_ack=AsyncMock(),
+        _async_run_local_tts=AsyncMock(),
+    )
+    turn = SimpleNamespace()
+    result = LocalRouteResult(True, "", False, "error")
+
+    await AudioSessionCoordinator._async_respond_local_route(
+        coordinator, turn, result
+    )
+
+    coordinator._async_run_local_ack.assert_awaited_once_with(turn, "failure")
+    coordinator._async_run_local_tts.assert_not_awaited()

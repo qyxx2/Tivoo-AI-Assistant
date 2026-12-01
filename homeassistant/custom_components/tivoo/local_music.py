@@ -1,12 +1,30 @@
 from __future__ import annotations
 
-from typing import Literal
+from dataclasses import dataclass
 
 from homeassistant.components import media_player
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+
+_SAFE_RECEIVER_MESSAGES = {
+    "receiver_unavailable": "功放暂时无法连接",
+    "receiver_power_on_timeout": "功放没有成功开机",
+    "receiver_source_failed": "功放输入切换失败",
+    "receiver_sound_mode_failed": "功放模式切换失败",
+}
+_GENERIC_PLAYBACK_FAILURE = "播放失败，请稍后再试"
+
+
+@dataclass(frozen=True, slots=True)
+class MusicQuickResult:
+    """Structured result for the strict local music quick route."""
+
+    handled: bool
+    success: bool
+    user_message: str = ""
+
 
 _MPD_SERVER_PLATFORM = "mpd_server"
 _TERMINAL_PUNCTUATION = "。！？!?"
@@ -45,11 +63,11 @@ async def async_handle_music_quick_command(
     text: str,
     *,
     context: Context,
-) -> Literal["success", "error"] | None:
+) -> MusicQuickResult:
     """Route one unambiguous music command through standard media_player services."""
     command = match_music_quick_command(text)
     if command is None:
-        return None
+        return MusicQuickResult(False, False)
 
     registry = er.async_get(hass)
     entities = [
@@ -60,12 +78,12 @@ async def async_handle_music_quick_command(
         and hass.states.get(entry.entity_id) is not None
     ]
     if len(entities) != 1:
-        return None
+        return MusicQuickResult(False, False)
 
     entity_id = entities[0]
     state = hass.states.get(entity_id)
     if state is None or state.state == STATE_UNAVAILABLE:
-        return None
+        return MusicQuickResult(False, False)
 
     try:
         await hass.services.async_call(
@@ -75,6 +93,11 @@ async def async_handle_music_quick_command(
             blocking=True,
             context=context,
         )
-    except HomeAssistantError:
-        return "error"
-    return "success"
+    except HomeAssistantError as err:
+        code = getattr(err, "code", None)
+        return MusicQuickResult(
+            True,
+            False,
+            _SAFE_RECEIVER_MESSAGES.get(code, _GENERIC_PLAYBACK_FAILURE),
+        )
+    return MusicQuickResult(True, True)
