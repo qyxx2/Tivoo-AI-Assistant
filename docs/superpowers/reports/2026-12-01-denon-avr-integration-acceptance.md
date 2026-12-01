@@ -1,9 +1,9 @@
-# Denon AVR / MPD Output Integration — B8 软件合同验收
+# Denon AVR / MPD Output Integration — B8/B9 最终验收
 
 **日期：** 2026-12-01（Asia/Singapore）
 **分支：** `feature/denon-avr-integration`
 **工作树：** `/home/Gold/WorkSpace/Tivoo-AI-Assistant-denon-avr-integration`
-**范围：** 仅 B8；mock HA 软件合同验收、静态边界审计与必要的本分支回归修复。未部署 NAS/HA/Qwen，未发送真实 Denon/MPD/Tivoo 动作，未做任何有声测试。
+**范围：** B8 软件合同验收 + B9 NAS/HA/Qwen 真实部署与受限实机验收。B9 遵守禁止有声测试，以及后续禁止反复并快速重启功放的现场约束；未执行项按合同记 GAP。
 
 ## 1. 结论
 
@@ -103,7 +103,7 @@ B8 首轮 `mpd_server` 专项暴露 1 个本分支测试夹具回归：B4 新增
 
 没有为了 B8 修改产品实现、扩大功能、加入兼容分支或跳过新 volume route。
 
-## 7. B9 pending
+## 7. B9 pending（B8 时点记录）
 
 B8 **没有**执行以下动作，也不据此宣告通过：
 
@@ -124,3 +124,150 @@ B8 **没有**执行以下动作，也不据此宣告通过：
 B8 的软件门禁、静态边界、Context/Control Center 审计和五项 Review Focus 均有实际测试/代码证据；首轮发现的唯一回归已经以测试夹具最小修复完成 RED→GREEN，并通过完整专项回归。
 
 **结论：B8 SOFTWARE PASS；B9 UNBLOCKED。真实部署与最终硬件/语音验收仍必须由 B9 完成。**
+
+## 9. B9 真实部署与最终验收
+
+### 9.1 最终结论
+
+B9 执行已完成：DEPLOYMENT PASS / NON-AUDIO RUNTIME PASS / FINAL ACCEPTANCE GAP。
+
+GAP 不是已发现产品失败，而是计划中的若干 manual、voice、audio 和反复 AVR 状态切换场景因现场约束未执行。按照 B9 Step 12，未执行 manual 项不得推断为 PASS。
+
+本批没有为补验收修改产品代码。真实测试中一度看到 SetListeningVolume(40, receiver) 成功后立即读取 Denon entity 为 volume_level=0；随后用 HA 原生 media_player.volume_set 做 0.45 → 0.40 → 0.45 隔离验证，三次状态都正确。说明 Router 的 0.40 参数和真实 Denon/HA 接口有效，首轮是 service 成功后立即 readback 的时序竞态。合同本来就禁止正常成功路径追加二次 readback，因此不修改实现。
+
+### 9.2 生产部署
+
+| 项 | B9 |
+|---|---|
+| HA custom components 部署 | PASS |
+| mpd_server/llm.py NAS SHA-256 | 7ac8023db9d0ca93ad814385f2b06a7eed127f2f2b576c9df469230b77c6a653 |
+| mpd_server/services.py NAS SHA-256 | 185232a2662db75c5e7876abea176fc20faedca3403078013957e1472f95eb55 |
+| homeassistant container | PASS，当前 Up |
+| qwen-audio-agent container | PASS，当前 Up |
+| feature/tivoo-autonomous-workflows 隔离 | PASS |
+
+部署前对比分支与 NAS，目标文件中只有 mpd_server/llm.py 和 mpd_server/services.py 需要更新，其余目标文件已经与本分支一致。部署后 HA 重启成功。
+
+HA 日志中 10:32～10:34 的 call_service Unauthorized 是 B9 验收探针尝试用现有 Qwen MCP 用户订阅 HA call_service 事件产生的权限拒绝，不是生产 integration 自发错误。该探针已停止，不作为产品故障。
+
+### 9.3 真实 Assist MCP 与 Qwen frontend
+
+真实 Assist MCP tools/list 返回 61 个 Tool。两个专用 listening-volume Tool、三个旧 raw volume Tool、三类 MPD playback Tool 以及标准 next/previous/unpause 均真实存在，未发现 raw-name collision。
+
+生产 frontend policy 已应用：
+
+| Tool | enabled | timeoutMs | maxResultBytes | maxCallsPerTurn |
+|---|---:|---:|---:|---:|
+| tivoo__AdjustListeningVolume | true | 2000 | 32768 | 2 |
+| tivoo__SetListeningVolume | true | 2000 | 32768 | 2 |
+| media_player__HassSetVolume | false | 10000 | 32768 | 2 |
+| media_player__HassSetVolumeRelative | false | 10000 | 32768 | 2 |
+| tivoo__SetVolume | false | 10000 | 32768 | 2 |
+| mpd_server__play_song | true | 12000 | 32768 | 2 |
+| mpd_server__play_collection | true | 12000 | 32768 | 2 |
+| mpd_server__random_library_play | true | 12000 | 32768 | 2 |
+| media_player__HassMediaNext | true | 12000 | 32768 | 2 |
+| media_player__HassMediaPrevious | true | 12000 | 32768 | 2 |
+| media_player__HassMediaUnpause | true | 12000 | 32768 | 2 |
+
+当前 frontend enabled count 为 50。Qwen 冷启动日志真实出现：
+
+- HA MCP ready: 61 discovered, 50 required
+- frontend_mcp.connected，tools=50
+- Gateway 已启动
+- 前台 MCP 50 个工具
+
+因此 DAVR-C135、DAVR-C136 真实生产 evidence 为 PASS。
+
+### 9.4 真实 Listening Volume Tool
+
+| 场景 | 结果 |
+|---|---|
+| HA reload 后 Tivoo cache unknown，Adjust down/tivoo | PASS，返回 tivoo_volume_unknown |
+| Denon off，Adjust down/receiver | PASS，返回 receiver_off，未因此开机 |
+| Set 40/tivoo | PASS，accepted / target=tivoo |
+| Adjust down/tivoo | PASS，accepted / target=tivoo |
+| Denon off，Adjust up/auto | PASS，target=tivoo |
+| Denon on，Adjust up/auto | PASS，target=receiver |
+| Denon on，Adjust down/receiver | PASS，target=receiver |
+| Denon on，Set 40/receiver | PASS；HA 原生隔离确认 0.40 真实可达 |
+| receiver unavailable | GAP，未人为破坏真实 Denon entity |
+| explicit Tivoo 不读取 Denon | software PASS / real observability GAP |
+
+实机动作结束后的最终状态已经恢复为：Denon off，MPD paused。
+
+### 9.5 Guard / 播放链
+
+B0 已经完成真实 X1200W turn_on、state、source、DIRECT、listener-first timing preflight。B8 已通过 Guard 的完整软件合同。
+
+B9 原计划还要求逐一真实验证 ready、wrong mode、wrong source、off listener-first、PLAYING resume、no-match/no-candidate 等场景。现场明确禁止有声测试，随后又明确要求禁止反复并快速重启功放，因此停止继续通过多轮 AVR power/source/mode mutation 追求实机全绿。
+
+上一轮组合 Guard 探针还因为 call_service WebSocket 订阅权限被拒而没有产出可靠逐场景事件证据，所以不使用其未完整输出的数据宣告 PASS。
+
+| Guard 项 | 最终状态 |
+|---|---|
+| B0 真实 power/source/mode/timing preflight | PASS |
+| ready → 零 Denon service + 一次 MPD mutation | B8 software PASS / B9 real GAP |
+| correct source + wrong mode → only DIRECT | B8 software PASS / B9 real GAP |
+| wrong source → source→DIRECT | B8 software PASS / B9 real GAP |
+| off listener-first → ready → mutation | B0+B8 PASS / B9 end-to-end real GAP |
+| unavailable 阻断 MPD mutation | B8 software PASS / B9 real GAP |
+| collection no-match / random no-candidate 不开功放 | B8 software PASS / B9 real GAP |
+| MPD PLAYING 的 explicit media_play 仍 prepare | B8 software PASS / B9 real GAP |
+
+这些 GAP 不再以额外功放开关补测。
+
+### 9.6 Voice、display 与 non-regression
+
+| 项 | 最终状态 |
+|---|---|
+| 本地语音真实验收 | GAP，禁止有声测试 |
+| Qwen 语音真实验收 | GAP，禁止有声测试 |
+| Qwen next/previous/unpause 真实播放 smoke | GAP，避免继续触发播放链和 AVR 准备 |
+| error display 端到端真实验收 | GAP，绑定真实失败语音/会话生命周期 |
+| AutoPlay 自然推进 | GAP，不做真实有声播放 |
+| Tivoo TTS/提示音/follow-up 实机回归 | GAP，禁止有声测试 |
+| MPD hardware volume | B8 software PASS / B9 real GAP |
+| Target Speaker Guard | PASS，branch static/software non-regression |
+| Control Center 事实模型 | PASS，branch static/software non-regression |
+| autonomous-workflows 分支隔离 | PASS |
+
+### 9.7 C129～C146 核销
+
+| 合同 | 最终状态 |
+|---|---|
+| C129～C134 | PASS，B0 real preflight |
+| C135 | PASS，真实 tools/list + production frontend surface |
+| C136 | PASS，playback 12000 ms / listening 2000 ms + cold-start gate |
+| C137 | software PASS / B9 ready-path event real GAP |
+| C138 | PASS，无新增 receiver polling |
+| C139 | software PASS / AutoPlay real GAP |
+| C140 | software PASS / hardware real GAP |
+| C141 | software PASS / audible real GAP |
+| C142 | software PASS / voice real GAP |
+| C143 | software PASS / voice real GAP |
+| C144 | PASS |
+| C145 | PASS |
+| C146 | PASS |
+
+### 9.8 最终软件回归
+
+B9 收口前重新执行 Guard、MPD service/LLM、listening-volume Router/Tool、error display 定向回归：
+
+134 passed, 24 warnings。
+
+Qwen cold-start gate：
+
+3 passed, 0 failed。
+
+warnings 均为既有 HA/aiohttp/backoff deprecation 或 NotAppKey 类测试环境警告，本轮没有新增测试失败。
+
+## 10. 最终判定
+
+本分支 B9 的部署、生产 frontend policy、cold-start gate、真实 listening-volume 非有声 Tool 验收、软件回归和最终验收记录均已完成。
+
+按合同不能把禁止执行的 manual/voice/audio/多轮 AVR 实机项推断为 PASS，因此最终状态为：
+
+B9 EXECUTION COMPLETE — DEPLOYMENT PASS — FINAL ACCEPTANCE GAP（constraint-limited，no known product FAIL）。
+
+未进行有声测试。B9 不再通过反复开关功放追求全绿。
