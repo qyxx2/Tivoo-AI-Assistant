@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from ..const import WORKFLOW_RUNTIME_DATA
 from .command import WorkflowCommandError, WorkflowCommandService
+from .compiler import WorkflowScriptCompiler
 from .endpoint import EndpointRegistry
 from .models import RegistrySnapshotV1
 from .persistence import RegistryPersistenceAdapter
@@ -53,6 +54,7 @@ class WorkflowRuntime:
         self.status = "not_started"
         self.persistence = _RuntimePersistenceAdapter(hass)
         self.qualification = None
+        self.compiler: WorkflowScriptCompiler | None = None
         self.registry: WorkflowRegistry | None = None
         self.command_service: WorkflowCommandService | None = None
         self.read_service: WorkflowReadService | None = None
@@ -66,6 +68,7 @@ class WorkflowRuntime:
             read_service="unavailable",
             qualification="unavailable",
             endpoint_registry="available",
+            compiler="unavailable",
         )
         self.component_status = MappingProxyType(self._component_status)
 
@@ -86,8 +89,10 @@ class WorkflowRuntime:
         else:
             self._component_status["qualification"] = "loaded"
         self.registry = WorkflowRegistry(snapshot)
-        # No permissive validator, scheduler or Runner substitute. B4/B5 own
-        # executable qualification; B2's missing-validator default fails closed.
+        self.compiler = WorkflowScriptCompiler(self._hass)
+        self._component_status["compiler"] = "available"
+        # Compiler is available for owning consumers; B7 still owns admission.
+        # No permissive validator or Runner substitute opens production writes.
         self.command_service = WorkflowCommandService(self.registry, self.persistence)
         self.read_service = WorkflowReadService(self.registry)
         for name in ("registry", "command_service", "read_service"):

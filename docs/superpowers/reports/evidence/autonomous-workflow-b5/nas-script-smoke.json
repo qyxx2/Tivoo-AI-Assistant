@@ -1,0 +1,328 @@
+{
+  "batch": "B5",
+  "tested_at": "2026-12-01T04:25:56.087738+00:00",
+  "ha_core": "2026.11.0",
+  "isolation": "separate in-process HA inside NAS image; temporary config; probe.b5 only; no production HA changes",
+  "compiler_sha256": "f7cc323d94d0398b1e71f0926d35824092e0dda85b02f6a55e799ff7cbbf2dd8",
+  "samples": [
+    {
+      "name": "native-read-choose-repeat-wait-parallel",
+      "status": "pass",
+      "hash": "be5d32b6c34c5037562530e0780654f489fc78d76fd917a0d00750da697faa27",
+      "response": {
+        "total": 3,
+        "read": 7
+      },
+      "events": [
+        [
+          "vars",
+          "start"
+        ],
+        [
+          "vars",
+          "end"
+        ],
+        [
+          "read",
+          "start"
+        ],
+        [
+          "read",
+          "end"
+        ],
+        [
+          "choose",
+          "start"
+        ],
+        [
+          "repeat",
+          "start"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "repeat",
+          "end"
+        ],
+        [
+          "choose",
+          "end"
+        ],
+        [
+          "wait",
+          "start"
+        ],
+        [
+          "wait",
+          "end"
+        ],
+        [
+          "parallel",
+          "start"
+        ],
+        [
+          "a",
+          "start"
+        ],
+        [
+          "a",
+          "end"
+        ],
+        [
+          "b",
+          "start"
+        ],
+        [
+          "b",
+          "end"
+        ],
+        [
+          "parallel",
+          "end"
+        ],
+        [
+          "return",
+          "start"
+        ],
+        [
+          "return",
+          "end"
+        ]
+      ]
+    },
+    {
+      "name": "bounded-for_each",
+      "status": "pass",
+      "hash": "3ec43e071f0e071535e3c8f95b9f76933f826185c812bce3bd1354fbf900f5dc",
+      "response": {
+        "total": 2
+      },
+      "events": [
+        [
+          "vars",
+          "start"
+        ],
+        [
+          "vars",
+          "end"
+        ],
+        [
+          "loop",
+          "start"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "loop",
+          "end"
+        ],
+        [
+          "return",
+          "start"
+        ],
+        [
+          "return",
+          "end"
+        ]
+      ]
+    },
+    {
+      "name": "bounded-while",
+      "status": "pass",
+      "hash": "22bb8a9b635b1aaf73bbd91007e87b7d698ba28b98c3a0c51509ef34c10ae665",
+      "response": {
+        "total": 2
+      },
+      "events": [
+        [
+          "vars",
+          "start"
+        ],
+        [
+          "vars",
+          "end"
+        ],
+        [
+          "loop",
+          "start"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "loop",
+          "end"
+        ],
+        [
+          "return",
+          "start"
+        ],
+        [
+          "return",
+          "end"
+        ]
+      ]
+    },
+    {
+      "name": "bounded-until",
+      "status": "pass",
+      "hash": "f539138168f13b48fdc2d589a28effc0619867a75d18133da658d77dc6af4879",
+      "response": {
+        "total": 2
+      },
+      "events": [
+        [
+          "vars",
+          "start"
+        ],
+        [
+          "vars",
+          "end"
+        ],
+        [
+          "loop",
+          "start"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "add",
+          "start"
+        ],
+        [
+          "add",
+          "end"
+        ],
+        [
+          "loop",
+          "end"
+        ],
+        [
+          "return",
+          "start"
+        ],
+        [
+          "return",
+          "end"
+        ]
+      ]
+    },
+    {
+      "name": "until-overwritten-native-repeat-variable",
+      "status": "pass",
+      "hash": "afd37a41598dec1ebab01d0c8f1ca832bb553b24e1e851039636e8837e563890",
+      "response": {
+        "total": 1
+      },
+      "events": [
+        [
+          "vars",
+          "start"
+        ],
+        [
+          "vars",
+          "end"
+        ],
+        [
+          "loop",
+          "start"
+        ],
+        [
+          "overwrite",
+          "start"
+        ],
+        [
+          "overwrite",
+          "end"
+        ],
+        [
+          "loop",
+          "end"
+        ],
+        [
+          "return",
+          "start"
+        ],
+        [
+          "return",
+          "end"
+        ]
+      ]
+    },
+    {
+      "name": "cancel-native-wait",
+      "status": "pass",
+      "hash": "4ac5b4b15c62e7a3782148bcd5ce39c25d27949f2dbd7d5ec69fb4598ec027d8",
+      "response": null,
+      "events": [
+        [
+          "pause",
+          "start"
+        ]
+      ]
+    },
+    {
+      "name": "reject-over-limit",
+      "status": "pass",
+      "error_code": "runtime_bound_exceeded"
+    }
+  ],
+  "status": "pass",
+  "container_image_id": "sha256:c0f062fa32399e6634896e396726287ed238589a7726ed247ac60ad4e76fdb2f",
+  "source_baseline": "c4cc615"
+}

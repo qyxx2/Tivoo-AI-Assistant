@@ -314,15 +314,17 @@ Code Asset Runner：
 - 内部 leaf bridge 的具体 HA Script response-variable 机制必须引用 B0 HA-SCRIPT-08 evidence；未通过时对应 leaf capability unavailable。
 
 **Steps:**
-- [ ] Step 1: RED deterministic hash：相同 definition/binding/manifest revision 得到等价 sequence/hash。
-- [ ] Step 2: RED mapping：condition/choose/delay/wait/repeat/parallel 只使用 HA Script 支持形态。
-- [ ] Step 3: RED cancellation-compatible wait/delay structure；不实现自己的 sleep/repeat loop 控制流。
-- [ ] Step 4: RED leaf response mapping：read_state/connector/code_asset/subworkflow/announce 的 result_var 只在已资格 bridge 上生成。
-- [ ] Step 5: RED unknown/unverified executor compile fail，错误 code=qualification_unavailable。
-- [ ] Step 6: 实现 compiler + 最小 internal bridge adapter。
-- [ ] Step 7: 在真实 HA 用 B0 evidence 对 compiled sample 复测，不触碰真实家庭设备。
-- [ ] Step 8: GREEN + git diff 检查不存在自写 choose/repeat/wait executor。
-- [ ] Step 9: Commit: git commit -m "feat(workflows): compile v1 ir to ha script"
+- [x] Step 1: RED deterministic hash：相同 definition/binding/manifest revision 得到等价 sequence/hash。
+- [x] Step 2: RED mapping：condition/choose/delay/wait/repeat/parallel 只使用 HA Script 支持形态。
+- [x] Step 3: RED cancellation-compatible wait/delay structure；不实现自己的 sleep/repeat loop 控制流。
+- [x] Step 4: RED leaf response mapping：read_state/connector/code_asset/subworkflow/announce 的 result_var 只在已资格 bridge 上生成。
+- [x] Step 5: RED unknown/unverified executor compile fail，错误 code=qualification_unavailable。
+- [x] Step 6: 实现 compiler + 最小 internal bridge adapter。
+- [x] Step 7: 在真实 HA 用 B0 evidence 对 compiled sample 复测，不触碰真实家庭设备。
+- [x] Step 8: GREEN + git diff 检查不存在自写 choose/repeat/wait executor。
+- [x] Step 9: Commit: git commit -m "feat(workflows): compile v1 ir to ha script"
+
+**B5 evidence:** [2026-12-01 编译器/Bridge 报告](../reports/2026-12-01-autonomous-workflow-b5-script-compiler.md)。当前对 `continue_on_error`、未支持的通用 action timeout、response-only HA service 明确返回 qualification_unavailable；Runtime 未开放生产 admission。真实 NAS HA 2026.11.0 isolated smoke 7 项 PASS。
 
 **Stop after this commit.**
 
