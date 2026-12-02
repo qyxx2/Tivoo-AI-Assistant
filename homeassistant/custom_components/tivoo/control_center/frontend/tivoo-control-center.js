@@ -1,6 +1,7 @@
 /** HA-owned connection, bounded history and explicit service submissions. */
 const PAGE_SIZE = 50;
 const STATUS_INTERVAL = 15000;
+const WORKFLOW_DRAFT_INTERVAL = 800;
 const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[c]);
@@ -36,6 +37,14 @@ class TivooControlCenter extends HTMLElement {
     this._details = new Map();
     this._statusAt = -Infinity;
     this._logRequest = 0;
+    this._workflows = [];
+    this._workflowDetail = null;
+    this._workflowDraft = null;
+    this._workflowError = "";
+    this._workflowFeedback = "";
+    this._workflowLoading = false;
+    this._workflowBusy = false;
+    this._workflowPollToken = 0;
     this._visibility = () => this._syncPolling();
     this.shadowRoot.addEventListener("click", (event) => this._click(event));
     this.shadowRoot.addEventListener("submit", (event) => this._submit(event));
@@ -50,6 +59,7 @@ class TivooControlCenter extends HTMLElement {
       this._statusAt = -Infinity;
       this._syncPolling();
       if (this._view === "logs" && this.isConnected && !document.hidden) this._loadLogs();
+      if (this._view === "workflows" && this.isConnected) this._loadWorkflows();
     }
     if (!this.shadowRoot.childNodes.length) this._render();
   }
@@ -61,12 +71,14 @@ class TivooControlCenter extends HTMLElement {
     this._render();
     this._syncPolling();
     if (this._view === "logs") this._loadLogs();
+    if (this._view === "workflows") this._loadWorkflows();
   }
 
   disconnectedCallback() {
     document.removeEventListener("visibilitychange", this._visibility);
     clearTimeout(this._timer);
     this._logRequest += 1;
+    this._workflowPollToken += 1;
     this._logsLoading = false;
   }
 
@@ -157,6 +169,7 @@ class TivooControlCenter extends HTMLElement {
     this._render();
     this._syncPolling();
     if (view === "logs") this._loadLogs();
+    if (view === "workflows") this._loadWorkflows();
   }
 
   _click(event) {
@@ -174,6 +187,20 @@ class TivooControlCenter extends HTMLElement {
       if (technical) this._renderLogs();
       else this._loadLogs();
     }
+    const workflowAction = button.dataset.workflowAction;
+    const entityId = button.dataset.entity;
+    if (workflowAction === "refresh") this._loadWorkflows();
+    if (workflowAction === "detail" && entityId) this._loadWorkflowDetail(entityId);
+    if (workflowAction === "back") {
+      this._workflowDetail = null;
+      this._renderWorkflows();
+    }
+    if (["enable", "disable", "run", "delete"].includes(workflowAction) && entityId) {
+      this._manageWorkflow(workflowAction, entityId);
+    }
+    if (workflowAction === "select") this._selectWorkflowDraft(button.dataset.presentation);
+    if (workflowAction === "confirm") this._confirmWorkflowDraft();
+    if (workflowAction === "cancel-draft") this._cancelWorkflowDraft();
   }
 
   _change(event) {
@@ -197,6 +224,11 @@ class TivooControlCenter extends HTMLElement {
       this._loadLogs();
       return;
     }
+    if (form.dataset.workflowPlan) {
+      const data = Object.fromEntries(new FormData(form));
+      await this._startWorkflowPlan(data.text, form.dataset.entity || null);
+      return;
+    }
     const service = form.dataset.service;
     if (!service || !this._hass || this._serviceBusy) return;
     const data = Object.fromEntries(new FormData(form));
@@ -216,6 +248,285 @@ class TivooControlCenter extends HTMLElement {
       this._serviceBusy = false;
       this.shadowRoot.querySelectorAll("form[data-service] button").forEach((button) => { button.disabled = false; });
     }
+  }
+
+  async _loadWorkflows() {
+    if (!this._hass || !this.isConnected || this._workflowLoading) return;
+    this._workflowLoading = true;
+    this._renderWorkflows();
+    try {
+      const rows = await this._hass.callWS({ type: "tivoo/workflows/list" });
+      this._workflows = Array.isArray(rows) ? rows : [];
+      this._workflowError = "";
+    } catch (error) {
+      this._workflowError = `工作流管理暂不可用：${error.message || error.code || "连接不可用"}`;
+    } finally {
+      this._workflowLoading = false;
+      this._renderWorkflows();
+    }
+  }
+
+  async _loadWorkflowDetail(entityId) {
+    if (!this._hass || !entityId) return;
+    this._workflowFeedback = "正在读取工作流详情…";
+    this._renderWorkflows();
+    try {
+      this._workflowDetail = await this._hass.callWS({
+        type: "tivoo/workflows/detail",
+        entity_id: entityId,
+      });
+      this._workflowFeedback = "";
+    } catch (error) {
+      this._workflowFeedback = `详情读取失败：${error.message || error.code || "连接不可用"}`;
+    }
+    this._renderWorkflows();
+  }
+
+  _workflowCard(row) {
+    const enabled = row.enabled === true ? "已启用" : row.enabled === false ? "已停用" : "状态未知";
+    const validation = row.validation_status === "error" ? "校验异常" : "校验正常";
+    const trace = row.recent_trace;
+    const traceText = trace
+      ? `${trace.state || "状态未知"} · ${this._time(trace.timestamp)}`
+      : "HA 当前没有可用 Trace";
+    return `<article class="workflow-card">
+      <div class="section-heading"><h3>${escapeHTML(row.alias || row.entity_id)}</h3>${badge(row.enabled === true ? "ready" : row.enabled === false ? "offline" : "unknown")}</div>
+      <p class="meta">${escapeHTML(enabled)} · ${escapeHTML(validation)}</p>
+      <p><strong>触发：</strong>${escapeHTML(row.trigger_summary || "—")}</p>
+      <p class="meta">最近执行：${escapeHTML(traceText)}</p>
+      <button data-workflow-action="detail" data-entity="${escapeHTML(row.entity_id)}">查看详情</button>
+    </article>`;
+  }
+
+  async _startWorkflowPlan(text, entityId = null) {
+    const value = String(text || "").trim();
+    if (!value || !this._hass || this._workflowBusy) return;
+    this._workflowBusy = true;
+    this._workflowFeedback = entityId ? "正在后台规划修改…" : "正在后台规划新工作流…";
+    this._renderWorkflows();
+    try {
+      const query = entityId
+        ? { type: "tivoo/workflows/revise", entity_id: entityId, text: value }
+        : { type: "tivoo/workflows/plan", text: value };
+      const started = await this._hass.callWS(query);
+      this._workflowDraft = started;
+      this._workflowFeedback = "后台规划已开始。";
+      const token = ++this._workflowPollToken;
+      await this._refreshWorkflowDraft(started.draft_id, token);
+    } catch (error) {
+      this._workflowFeedback = `规划失败：${error.message || error.code || "连接不可用"}`;
+    } finally {
+      this._workflowBusy = false;
+      this._renderWorkflows();
+    }
+  }
+
+  async _refreshWorkflowDraft(draftId, token = this._workflowPollToken) {
+    if (!draftId || token !== this._workflowPollToken || !this._hass) return;
+    try {
+      const draft = await this._hass.callWS({ type: "tivoo/workflows/draft", draft_id: draftId });
+      if (token !== this._workflowPollToken) return;
+      this._workflowDraft = draft;
+      this._workflowFeedback = draft.status === "validating" ? "正在后台规划…" : "";
+      this._renderWorkflows();
+      if (["editing", "validating"].includes(draft.status)) {
+        setTimeout(() => this._refreshWorkflowDraft(draftId, token), WORKFLOW_DRAFT_INTERVAL);
+      }
+    } catch (error) {
+      if (token !== this._workflowPollToken) return;
+      this._workflowFeedback = `草稿读取失败：${error.message || error.code || "连接不可用"}`;
+      this._renderWorkflows();
+    }
+  }
+
+  async _selectWorkflowDraft(presentationId) {
+    const selection = this._workflowDraft?.selection;
+    if (!selection || !presentationId || !this._hass || this._workflowBusy) return;
+    this._workflowBusy = true;
+    this._workflowFeedback = "正在根据选择重新规划…";
+    this._renderWorkflows();
+    try {
+      const started = await this._hass.callWS({
+        type: "tivoo/workflows/select",
+        draft_id: this._workflowDraft.draft_id,
+        selection_id: selection.selection_id,
+        presentation_id: presentationId,
+      });
+      this._workflowDraft = started;
+      const token = ++this._workflowPollToken;
+      await this._refreshWorkflowDraft(started.draft_id, token);
+    } catch (error) {
+      this._workflowFeedback = `选择失败：${error.message || error.code || "连接不可用"}`;
+    } finally {
+      this._workflowBusy = false;
+      this._renderWorkflows();
+    }
+  }
+
+  async _confirmWorkflowDraft() {
+    const confirmation = this._workflowDraft?.confirmation;
+    if (!confirmation || !this._hass || this._workflowBusy) return;
+    this._workflowBusy = true;
+    this._workflowFeedback = "正在提交并回读 HA…";
+    this._renderWorkflows();
+    try {
+      const result = await this._hass.callWS({
+        type: "tivoo/workflows/confirm",
+        draft_id: this._workflowDraft.draft_id,
+        confirmation_id: confirmation.confirmation_id,
+      });
+      this._workflowPollToken += 1;
+      this._workflowDraft = null;
+      this._workflowFeedback = `已保存到 HA${result.commit_ms == null ? "" : ` · 提交 ${duration(result.commit_ms)}`}`;
+      await this._loadWorkflows();
+      if (this._workflowDetail?.entity_id) {
+        await this._loadWorkflowDetail(this._workflowDetail.entity_id);
+      }
+    } catch (error) {
+      if (error.code === "conflict") {
+        this._workflowFeedback = "检测到外部修改，已保留当前 HA 版本；请刷新后重新修改。";
+        await this._loadWorkflows();
+        if (this._workflowDetail?.entity_id) {
+          await this._loadWorkflowDetail(this._workflowDetail.entity_id);
+        }
+      } else {
+        this._workflowFeedback = `保存失败：${error.message || error.code || "连接不可用"}`;
+      }
+    } finally {
+      this._workflowBusy = false;
+      this._renderWorkflows();
+    }
+  }
+
+  async _cancelWorkflowDraft() {
+    if (!this._workflowDraft?.draft_id || !this._hass || this._workflowBusy) return;
+    this._workflowBusy = true;
+    try {
+      await this._hass.callWS({
+        type: "tivoo/workflows/cancel",
+        draft_id: this._workflowDraft.draft_id,
+      });
+      this._workflowPollToken += 1;
+      this._workflowDraft = null;
+      this._workflowFeedback = "已取消工作流草稿。";
+    } catch (error) {
+      this._workflowFeedback = `取消失败：${error.message || error.code || "连接不可用"}`;
+    } finally {
+      this._workflowBusy = false;
+      this._renderWorkflows();
+    }
+  }
+
+  async _manageWorkflow(action, entityId) {
+    if (!this._hass || this._workflowBusy) return;
+    const row = this._workflows.find((item) => item.entity_id === entityId);
+    const detail = this._workflowDetail?.entity_id === entityId ? this._workflowDetail : null;
+    const query = { type: `tivoo/workflows/${action}`, entity_id: entityId };
+    if (action === "delete") {
+      const configHash = detail?.config_hash || row?.config_hash;
+      if (!configHash) {
+        this._workflowFeedback = "删除前需要重新读取当前 HA 配置。";
+        this._renderWorkflows();
+        return;
+      }
+      if (!globalThis.confirm?.("确定删除这个 Tivoo 工作流？")) return;
+      query.config_hash = configHash;
+      query.confirm = true;
+    }
+    this._workflowBusy = true;
+    this._workflowFeedback = "正在提交并回读 HA…";
+    this._renderWorkflows();
+    try {
+      await this._hass.callWS(query);
+      this._workflowFeedback = action === "run" ? "已请求 HA 运行。" : "HA 已确认操作结果。";
+      if (action === "delete") this._workflowDetail = null;
+      await this._loadWorkflows();
+      if (this._workflowDetail?.entity_id) {
+        await this._loadWorkflowDetail(this._workflowDetail.entity_id);
+      }
+    } catch (error) {
+      this._workflowFeedback = error.code === "conflict"
+        ? "检测到外部修改，当前 HA 版本未被覆盖。"
+        : `操作失败：${error.message || error.code || "连接不可用"}`;
+      if (error.code === "conflict") {
+        await this._loadWorkflows();
+        if (this._workflowDetail?.entity_id) {
+          await this._loadWorkflowDetail(this._workflowDetail.entity_id);
+        }
+      }
+    } finally {
+      this._workflowBusy = false;
+      this._renderWorkflows();
+    }
+  }
+
+  _workflowDraftView() {
+    const draft = this._workflowDraft;
+    if (!draft) return "";
+    const planning = ["planning_started", "editing", "validating"].includes(draft.status);
+    const warnings = (draft.warnings || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("");
+    const choices = (draft.selection?.choices || []).map((item) =>
+      `<button data-workflow-action="select" data-presentation="${escapeHTML(item.presentation_id)}">${escapeHTML(item.display_summary?.name || item.display_summary?.alias || item.presentation_id)}</button>`
+    ).join("");
+    return `<article class="workflow-draft">
+      <div class="section-heading"><h3>工作流草稿</h3>${badge(planning ? "unknown" : draft.status)}</div>
+      <p>${planning ? "后台规划中…" : escapeHTML(draft.summary || "等待下一步")}</p>
+      ${draft.planner_ms == null ? "" : `<p class="meta">Planner ${escapeHTML(duration(draft.planner_ms))}</p>`}
+      ${warnings ? `<ul>${warnings}</ul>` : ""}
+      ${choices ? `<div class="workflow-actions">${choices}</div>` : ""}
+      ${draft.confirmation ? '<button data-workflow-action="confirm">确认保存到 HA</button>' : ""}
+      <button data-workflow-action="cancel-draft">取消草稿</button>
+    </article>`;
+  }
+
+  _workflowDetailView() {
+    const detail = this._workflowDetail;
+    if (!detail) return "";
+    const config = detail.config || {};
+    const traces = (detail.traces || []).map((trace) =>
+      `<li>${escapeHTML(this._time(trace.timestamp))} · ${escapeHTML(trace.state || "状态未知")}</li>`
+    ).join("");
+    const entity = escapeHTML(detail.entity_id);
+    return `<div>
+      <button data-workflow-action="back">返回列表</button>
+      <article>
+        <div class="section-heading"><h2>${escapeHTML(config.alias || detail.entity_id)}</h2>${badge(detail.enabled === true ? "ready" : detail.enabled === false ? "offline" : "unknown")}</div>
+        <p class="meta">Config hash：${escapeHTML(detail.config_hash || "—")}</p>
+        <h3>触发 / 条件 / 动作</h3>
+        <pre>${escapeHTML(JSON.stringify({ triggers: config.triggers || config.trigger || [], conditions: config.conditions || config.condition || [], actions: config.actions || config.action || [] }, null, 2))}</pre>
+        <h3>References</h3><pre>${escapeHTML(JSON.stringify(detail.references || [], null, 2))}</pre>
+        <h3>最近 HA Traces</h3><ul class="events">${traces || "<li>HA 当前没有可用 Trace</li>"}</ul>
+        <form data-workflow-plan="revise" data-entity="${entity}">
+          <label>用自然语言修改<input name="text" maxlength="1000" required placeholder="例如：改成每天早上七点"></label>
+          <button type="submit" ${this._workflowBusy ? "disabled" : ""}>规划修改</button>
+        </form>
+        <div class="workflow-actions">
+          <button data-workflow-action="${detail.enabled === false ? "enable" : "disable"}" data-entity="${entity}">${detail.enabled === false ? "启用" : "停用"}</button>
+          <button data-workflow-action="run" data-entity="${entity}">运行</button>
+          <button data-workflow-action="delete" data-entity="${entity}">删除</button>
+        </div>
+        <details><summary>HA 原生配置</summary><pre>${escapeHTML(JSON.stringify(config, null, 2))}</pre></details>
+      </article>
+    </div>`;
+  }
+
+  _renderWorkflows() {
+    const area = this.shadowRoot.querySelector("#workflow-content");
+    if (!area) return;
+    const rows = this._workflows.map((row) => this._workflowCard(row)).join("");
+    area.innerHTML = `<div class="section-heading"><h2>工作流</h2><button data-workflow-action="refresh" ${this._workflowLoading ? "disabled" : ""}>刷新</button></div>
+      <p class="meta">仅管理带 Tivoo ownership Label 的 Home Assistant Automation；页面不维护第二份工作流状态。</p>
+      ${this._workflowError ? `<p role="alert">${escapeHTML(this._workflowError)}</p>` : ""}
+      <p role="status" aria-live="polite">${escapeHTML(this._workflowFeedback)}</p>
+      ${this._workflowDraftView()}
+      ${this._workflowDetail ? this._workflowDetailView() : `
+        <form data-workflow-plan="create">
+          <label>新建工作流<input name="text" maxlength="1000" required placeholder="例如：每天早上七点打开书房灯"></label>
+          <button type="submit" ${this._workflowBusy ? "disabled" : ""}>开始规划</button>
+        </form>
+        ${this._workflowLoading ? '<p role="status">正在读取 HA 工作流…</p>' : ""}
+        ${rows || (!this._workflowLoading && !this._workflowError ? '<p class="muted">当前没有 Tivoo 工作流</p>' : "")}
+      `}`;
   }
 
   _setServiceFeedback(message) {
@@ -387,7 +698,7 @@ class TivooControlCenter extends HTMLElement {
       :host { display: block; height: 100%; color: var(--primary-text-color); background: var(--primary-background-color); font-family: var(--paper-font-body1_-_font-family, sans-serif); }
       * { box-sizing: border-box; } .shell { max-width: 960px; margin: auto; padding: 20px 16px 100px; min-width: 0; overflow-wrap: anywhere; }
       h1 { font-size: 23px; margin: 0 0 8px; } h2 { font-size: 19px; } h3 { font-size: 16px; margin: 8px 0 12px; } p { margin: 8px 0; } .meta, .muted { color: var(--secondary-text-color); font-size: 13px; }
-      article, .turn, form[data-service] { padding: 16px; border: 1px solid var(--divider-color, #ccc); background: var(--card-background-color); border-radius: 12px; margin: 12px 0; min-width: 0; }
+      article, .turn, form[data-service], form[data-workflow-plan] { padding: 16px; border: 1px solid var(--divider-color, #ccc); background: var(--card-background-color); border-radius: 12px; margin: 12px 0; min-width: 0; }
       nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 2; display: flex; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); gap: 8px; background: var(--card-background-color); border-top: 1px solid var(--divider-color, #ccc); }
       nav button { flex: 1; } button { min-height: 44px; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--divider-color, #aaa); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; cursor: pointer; }
       nav button[aria-current="page"], button[type="submit"] { background: var(--primary-color); color: var(--text-primary-color, white); } button:disabled { opacity: .5; cursor: default; }
@@ -395,18 +706,21 @@ class TivooControlCenter extends HTMLElement {
       .section-heading, .timing, .pagination { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .timing { padding: 8px 0; border-bottom: 1px solid var(--divider-color, #ddd); } .timing strong { white-space: nowrap; }
       .health-grid, .control-grid, .filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .health-grid article, .control-grid form { margin: 0; } .health-grid { margin-bottom: 12px; }
       label { display: grid; gap: 6px; min-width: 0; font-size: 14px; } input, select { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--divider-color, #aaa); border-radius: 6px; padding: 10px; background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
-      form[data-service] button { margin-top: 12px; width: 100%; } .badge { display: inline-block; border: 1px solid currentColor; border-radius: 20px; padding: 3px 9px; font-size: 12px; } .ready, .success { color: var(--success-color, #16834a); } .offline, .failed { color: var(--error-color, #c43737); } .other { color: var(--secondary-text-color); }
+      form[data-service] button, form[data-workflow-plan] button { margin-top: 12px; width: 100%; } .workflow-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } .workflow-actions button { flex: 1 1 110px; } .badge { display: inline-block; border: 1px solid currentColor; border-radius: 20px; padding: 3px 9px; font-size: 12px; } .ready, .success { color: var(--success-color, #16834a); } .offline, .failed { color: var(--error-color, #c43737); } .other { color: var(--secondary-text-color); }
       summary { cursor: pointer; min-height: 44px; } .events { padding-left: 20px; } .events li { margin: 12px 0; } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; } .notice { color: var(--warning-color, #936400); }
       [hidden] { display: none !important; } @media (min-width: 650px) { .health-grid, .control-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); } nav { position: sticky; top: 0; bottom: auto; border-bottom: 1px solid var(--divider-color, #ccc); } .shell { padding-bottom: 30px; } }
       </style><nav aria-label="主导航">
       <button data-view="status" ${this._view === "status" ? 'aria-current="page"' : ""}>状态</button>
+      <button data-view="workflows" ${this._view === "workflows" ? 'aria-current="page"' : ""}>工作流</button>
       <button data-view="logs" ${this._view === "logs" ? 'aria-current="page"' : ""}>日志</button>
       <button data-view="tivoo" ${this._view === "tivoo" ? 'aria-current="page"' : ""}>Tivoo</button></nav>
       <main class="shell"><h1>Tivoo Control Center</h1>
       <section ${this._view !== "status" ? "hidden" : ""} id="status-content" aria-live="polite"></section>
+      <section ${this._view !== "workflows" ? "hidden" : ""} id="workflow-content" aria-live="polite"></section>
       <section ${this._view !== "logs" ? "hidden" : ""}><div id="filter-content"></div><div id="log-content" aria-live="polite"></div></section>
       <section ${this._view !== "tivoo" ? "hidden" : ""}>${this._controls()}</section></main>`;
     this._renderStatus();
+    this._renderWorkflows();
     this._renderFilters();
     this._renderLogs();
     if (this._serviceBusy) this.shadowRoot.querySelectorAll("form[data-service] button").forEach((button) => { button.disabled = true; });

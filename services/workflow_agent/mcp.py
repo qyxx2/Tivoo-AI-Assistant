@@ -275,9 +275,13 @@ class HaMcpGateway:
     ) -> AutomationDetail:
         del request_id
         key = await self._best_practice_key()
+        create_config = dict(config)
+        # HA owns the durable Automation identity. A model-supplied top-level
+        # id makes HA-MCP treat a create as a write to that config id.
+        create_config.pop("id", None)
         created = await self._client.call_tool(
             "ha_config_set_automation",
-            {"config": dict(config), "wait": True, "BestPracticeKey": key},
+            {"config": create_config, "wait": True, "BestPracticeKey": key},
         )
         entity_id = str(created.get("automation_id") or "")
         if not entity_id:

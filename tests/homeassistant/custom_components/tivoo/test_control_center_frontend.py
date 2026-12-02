@@ -377,3 +377,108 @@ def test_guard_display_adds_no_guard_controls_or_stream_polling(source):
         "tivoo/control_center/score_stream",
     ):
         assert forbidden not in source
+
+
+def test_workflow_view_is_ha_native_mobile_surface(source):
+    assert 'data-view="workflows"' in source
+    assert "工作流" in source
+    assert "trigger_summary" in source
+    assert "validation_status" in source
+    assert "recent_trace" in source
+    assert "tivoo/workflows/" in source
+    for forbidden in ("DAG editor", "Reasoning Trace", "Builder UI", "localStorage"):
+        assert forbidden not in source
+
+
+def test_js_workflow_list_keeps_last_ha_facts_when_gateway_goes_offline(node_module):
+    run_node(
+        node_module,
+        r"""
+panel._view = "workflows";
+panel._renderWorkflows = () => {};
+panel._hass.callWS = async query => {
+  assert.equal(query.type, "tivoo/workflows/list");
+  return [{
+    entity_id: "automation.morning", alias: "晨间灯光", enabled: true,
+    trigger_summary: "time · 07:30:00", validation_status: "ok",
+    recent_trace: { run_id: "r1", state: "finished", timestamp: "2026-12-02T11:00:00Z" },
+  }];
+};
+await panel._loadWorkflows();
+assert.equal(panel._workflows.length, 1);
+assert.equal(panel._workflows[0].alias, "晨间灯光");
+assert.equal(panel._workflowError, "");
+
+panel._hass.callWS = async () => { const error = new Error("offline"); error.code = "unavailable"; throw error; };
+await panel._loadWorkflows();
+assert.equal(panel._workflows.length, 1);
+assert.match(panel._workflowError, /暂不可用/);
+""",
+    )
+
+
+def test_js_workflow_card_shows_compact_ha_facts_without_trace_body(node_module):
+    run_node(
+        node_module,
+        r"""
+const html = panel._workflowCard({
+  entity_id: "automation.morning", alias: "<晨间灯光>", enabled: true,
+  trigger_summary: "time · 07:30:00", validation_status: "error",
+  validation: { errors: ["bad"] },
+  recent_trace: {
+    run_id: "r1", state: "finished", timestamp: "2026-12-02T11:00:00Z",
+    raw: { hidden: "must-not-render" },
+  },
+});
+for (const text of ["&lt;晨间灯光&gt;", "已启用", "time · 07:30:00", "校验异常", "finished"]) {
+  assert.ok(html.includes(text), text);
+}
+assert.ok(!html.includes("must-not-render"));
+assert.ok(!html.includes("hidden"));
+""",
+    )
+
+
+def test_js_workflow_plan_uses_background_draft_and_conflict_refreshes_ha(node_module):
+    run_node(
+        node_module,
+        r"""
+panel._view = "workflows";
+panel._renderWorkflows = () => {};
+const workflowCalls = [];
+panel._hass.callWS = async query => {
+  workflowCalls.push(query);
+  if (query.type === "tivoo/workflows/plan") {
+    return { status: "planning_started", draft_id: "d1", request_id: "q1", task_session_id: "t1" };
+  }
+  if (query.type === "tivoo/workflows/draft") {
+    return {
+      draft_id: "d1", status: "awaiting_user", summary: "每天七点开灯",
+      operation: "create", warnings: [], ambiguities: [], planner_ms: 123,
+      selection: null, confirmation: { confirmation_id: "c1", operation: "create" },
+    };
+  }
+  throw new Error("unexpected " + query.type);
+};
+await panel._startWorkflowPlan("每天七点开灯");
+assert.equal(workflowCalls[0].type, "tivoo/workflows/plan");
+assert.equal(workflowCalls[1].type, "tivoo/workflows/draft");
+assert.equal(panel._workflowDraft.status, "awaiting_user");
+assert.equal(panel._workflowDraft.planner_ms, 123);
+
+let listRefresh = 0;
+let detailRefresh = 0;
+panel._loadWorkflows = async () => { listRefresh += 1; };
+panel._loadWorkflowDetail = async () => { detailRefresh += 1; };
+panel._workflowDetail = { entity_id: "automation.a", config_hash: "h1" };
+panel._hass.callWS = async query => {
+  assert.equal(query.type, "tivoo/workflows/confirm");
+  const error = new Error("conflict"); error.code = "conflict"; throw error;
+};
+await panel._confirmWorkflowDraft();
+assert.match(panel._workflowFeedback, /外部修改/);
+assert.equal(listRefresh, 1);
+assert.equal(detailRefresh, 1);
+assert.equal(panel._workflowDraft.status, "awaiting_user");
+""",
+    )

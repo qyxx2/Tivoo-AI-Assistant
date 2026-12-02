@@ -6,6 +6,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
+from .workflow_websocket import async_register_workflow_commands
 
 _PREFIX = "tivoo/control_center/"
 
@@ -146,3 +147,4 @@ def async_register_commands(hass: HomeAssistant) -> None:
         websocket_subscribe,
     ):
         websocket_api.async_register_command(hass, handler)
+    async_register_workflow_commands(hass)

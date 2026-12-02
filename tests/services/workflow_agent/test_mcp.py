@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "services"))
 
 from workflow_agent.mcp import (
+    READ_TOOL_ALLOWLIST,
     HaMcpGateway,
     HaMcpToolError,
-    READ_TOOL_ALLOWLIST,
     StreamableHaMcpClient,
 )
 from workflow_agent.models import WorkflowConflict, WorkflowOwnershipError
@@ -366,6 +366,33 @@ async def test_create_assigns_label_and_reads_back() -> None:
     assert detail.config_hash == "new-hash"
     assert "automation.new" in fake.owned
     assert fake.deleted == []
+
+
+@pytest.mark.asyncio
+async def test_create_leaves_automation_identity_to_ha() -> None:
+    fake = MutationMcp()
+    gateway = HaMcpGateway(fake)
+
+    await gateway.create(
+        {
+            "id": "planner_chosen_id",
+            "alias": "New",
+            "triggers": [],
+            "actions": [],
+        },
+        "req-1",
+    )
+
+    create_call = next(
+        args
+        for name, args in fake.calls
+        if name == "ha_config_set_automation" and "config" in args
+    )
+    assert create_call["config"] == {
+        "alias": "New",
+        "triggers": [],
+        "actions": [],
+    }
 
 
 @pytest.mark.asyncio
