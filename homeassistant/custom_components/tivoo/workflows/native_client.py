@@ -59,7 +59,10 @@ class WorkflowAgentClient:
         self._session = session
         self._base_url = base_url.rstrip("/")
         self._token = token
-        self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+        self._timeout = aiohttp.ClientTimeout(
+            total=timeout_seconds,
+            connect=min(3.0, timeout_seconds),
+        )
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         try:

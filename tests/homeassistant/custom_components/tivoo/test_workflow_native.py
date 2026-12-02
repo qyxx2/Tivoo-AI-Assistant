@@ -186,6 +186,30 @@ async def test_native_confirmation_expires_and_restart_requires_new_confirmation
     assert client.committed == []
 
 
+async def test_http_client_keeps_long_total_but_bounds_sidecar_connect_timeout():
+    import aiohttp
+
+    class FailingSession:
+        def __init__(self):
+            self.timeout = None
+
+        def request(self, *args, timeout=None, **kwargs):
+            self.timeout = timeout
+            raise aiohttp.ClientConnectionError("sidecar unavailable")
+
+    session = FailingSession()
+    client = WorkflowAgentClient(
+        session, "http://agent", "internal-token", timeout_seconds=100
+    )
+
+    with pytest.raises(NativeWorkflowError) as err:
+        await client.async_list()
+
+    assert err.value.code == "unavailable"
+    assert session.timeout.total == 100
+    assert session.timeout.connect == 3
+
+
 async def test_http_client_uses_bearer_and_translates_conflict(
     aioclient_mock, proposal
 ):

@@ -96,6 +96,22 @@ A disposable HA Automation was scheduled and enabled, then `tivoo-workflow-agent
 
 This proves an existing HA Automation does not depend on workflow-agent or the retired Tivoo scheduler to execute.
 
+### Management failure latency
+
+**PASS after one B6 fix**
+
+Final self-review reproduced a real production failure mode: after stopping `tivoo-workflow-agent`, a Control Center workflow list request could remain pending because the HA-side native client reused the Planner-oriented 100 s total timeout without a bounded sidecar connection timeout.
+
+A TDD regression first failed with `ClientTimeout.connect=None`. The client now retains the 100 s total budget for long Planner responses while bounding sidecar connection establishment to 3 s.
+
+After deploying only `workflows/native_client.py` and restarting HA once, a production HA-container probe using the same private workflow-agent configuration measured:
+
+- sidecar healthy: **578.3 ms**, `status=ok`, owned count 0;
+- sidecar stopped: **1.0 ms**, `status=unavailable`;
+- sidecar restored healthy: **631.9 ms**, `status=ok`, owned count 0.
+
+The Control Center error-mapping regression `test_workflow_agent_unavailable_is_error_not_empty_list` remains green, so management UI receives an explicit unavailable error instead of an empty success result. The administrator token was not needed for this verification.
+
 ### Disabled-state persistence
 
 **PASS**
@@ -150,14 +166,16 @@ The long Planner stage remains outside the first-ACK critical path; B3/B4 tests 
 
 Final post-cleanup development verification:
 
-- full Tivoo HA suite run 1: **1074 passed, 0 failed**
-- full Tivoo HA suite run 2: **1074 passed, 0 failed**
+- full Tivoo HA suite before the final connection-timeout finding, run 1: **1074 passed, 0 failed**
+- full Tivoo HA suite before the final connection-timeout finding, run 2: **1074 passed, 0 failed**
+- final full Tivoo HA suite after the connection-timeout fix: **1075 passed, 0 failed**
+- native/B4/Control Center focused regression after that fix: **38 passed**
 - workflow-agent gateway/service/server focused suite: **26 passed**
 - `git diff --check`: PASS
 - Ruff on all changed Python files: PASS
 - `compileall` for retained Tivoo workflow/LLM/Control Center Python: PASS
 
-The first post-cleanup full run exposed six stale historical exact-tool-set/count assertions that still expected the retired `workflow_recent_voice_links` tool. Root cause was the obsolete test expectation, not a missing production capability. Those assertions were updated to the intentional 33-tool surface; the six failures then passed 6/6 before both final full-suite runs above.
+The first post-cleanup full run exposed six stale historical exact-tool-set/count assertions that still expected the retired `workflow_recent_voice_links` tool. Root cause was the obsolete test expectation, not a missing production capability. Those assertions were updated to the intentional 33-tool surface; the six failures then passed 6/6 before the green full-suite reruns.
 
 Full `tests/services/workflow_agent` collection is not a valid developer-host gate in this repository environment because the repo venv intentionally lacks `openai-agents` and pytest auto-loading has a pre-existing `httpx/httpx2` plugin-order conflict. B6 does not change workflow-agent Planner code; the affected gateway/service/server subset passed 26/26 and the production workflow-agent/HA-MCP stack remained healthy.
 
@@ -168,6 +186,7 @@ Full `tests/services/workflow_agent` collection is not a valid developer-host ga
 - No amplifier control or Tivoo audio output was performed.
 - No NAS stress/load test was performed.
 - `homeassistant`, `tivoo-ha-mcp`, and `tivoo-workflow-agent` were healthy at final production inspection.
+- The final HA restart was required only to load the bounded sidecar-connect timeout fix; no device/audio action was triggered.
 - Active disposable B6 Automation/Helper configuration objects: **0**.
 
 ## Acceptance conclusion
