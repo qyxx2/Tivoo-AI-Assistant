@@ -87,6 +87,8 @@ class DraftRecordV1:
     interaction_revision: int = 0
     consumed_interaction_ids: tuple[str, ...] = ()
     native_plan_input: dict[str, Any] | None = None
+    planning_request_id: str | None = None
+    planner_ms: float | None = None
 
     @property
     def proposal_id(self) -> str | None:
@@ -111,6 +113,8 @@ class DraftRecordV1:
         values["consumed_interaction_ids"] = tuple(
             values.get("consumed_interaction_ids", ())
         )
+        values.setdefault("planning_request_id", None)
+        values.setdefault("planner_ms", None)
         return cls(**values)
 
 
@@ -180,7 +184,10 @@ class DraftStore:
             changes.update(pending_selection=None, pending_confirmation=None)
         if status in _TERMINAL:
             changes.update(
-                current_candidate=None, workspace_id=None, native_plan_input=None
+                current_candidate=None,
+                workspace_id=None,
+                native_plan_input=None,
+                planning_request_id=None,
             )
         return replace(draft, **changes)
 
@@ -350,7 +357,12 @@ class DraftStore:
 
     @_finish_on_cancel
     async def async_update(
-        self, draft_id: str, *, expected_revision: int | None = None, **changes: Any
+        self,
+        draft_id: str,
+        *,
+        expected_revision: int | None = None,
+        expected_planning_request_id: str | None = None,
+        **changes: Any,
     ) -> DraftRecordV1:
         allowed = {
             "status",
@@ -360,6 +372,8 @@ class DraftStore:
             "reasoning_trace_ids",
             "workspace_id",
             "native_plan_input",
+            "planning_request_id",
+            "planner_ms",
         }
         if (
             changes.keys() - allowed
@@ -380,6 +394,11 @@ class DraftStore:
             if (
                 expected_revision is not None
                 and draft.interaction_revision != expected_revision
+            ):
+                raise _error("stale_interaction")
+            if (
+                expected_planning_request_id is not None
+                and draft.planning_request_id != expected_planning_request_id
             ):
                 raise _error("stale_interaction")
             updated = replace(draft, **deepcopy(changes))
@@ -538,6 +557,8 @@ class DraftStore:
         proposal: dict[str, Any],
         *,
         expected_revision: int | None = None,
+        expected_request_id: str | None = None,
+        planner_ms: float | None = None,
     ) -> DraftRecordV1:
         from .interaction import NativeProposalResolver
         from .native_client import validate_proposal
@@ -546,8 +567,10 @@ class DraftStore:
         return await self.async_update(
             draft_id,
             expected_revision=expected_revision,
+            expected_planning_request_id=expected_request_id,
             status="awaiting_user",
             current_candidate=proposal,
+            planner_ms=planner_ms,
             pending_selection=NativeProposalResolver(
                 None, proposal, clock=self._clock
             ).selection()

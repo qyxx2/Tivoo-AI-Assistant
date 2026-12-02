@@ -159,27 +159,10 @@ async def test_missing_runtime_is_unavailable_not_empty_truth(hass):
     assert (await call(hass, "workflow_list"))["status"] == "unavailable"
 
 
-async def test_handoff_schema_rejects_ir_and_only_returns_request(hass, runtime):
-    for name in ("handoff_workflow_request", "delegate_reasoning"):
-        result = await call(
-            hass,
-            name,
-            original_user_text="创建工作流",
-            reason="misroute",
-            source_turn_id="turn",
-        )
-        assert result["request_id"]
-        assert result["status"] == "unavailable"
-        assert (
-            await call(
-                hass,
-                name,
-                original_user_text="创建",
-                reason="misroute",
-                source_turn_id="turn",
-                candidate={},
-            )
-        )["status"] == "invalid_request"
+def test_b3_qwen_has_no_workflow_or_general_deep_routing_authority():
+    names = set(tools())
+    assert "handoff_workflow_request" not in names
+    assert "delegate_reasoning" not in names
 
 
 async def test_real_journal_pages_and_detail_preserve_run_facts(hass, runtime):
@@ -273,7 +256,6 @@ async def test_tool_discovery_preserves_device_tools_and_adds_workflow_tools(
     assert {
         "tivoo__StopCountdown",
         "tivoo__workflow_list",
-        "tivoo__handoff_workflow_request",
     } <= names
 
 

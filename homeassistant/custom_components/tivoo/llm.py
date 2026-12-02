@@ -510,34 +510,31 @@ def _tools() -> list[Tool]:
 
 
 class _WorkflowTool(Tool):
-    """Validated, bounded reads or an explicitly unavailable reasoning request."""
+    """Validated, bounded read-only workflow facts for Qwen."""
 
     integration = DOMAIN
 
-    def __init__(self, operation: str, fields: dict, *, request: bool = False):
+    def __init__(self, operation: str, fields: dict):
         self.operation = operation
         self.name = f"tivoo__{operation}"
         self.title = operation.replace("_", " ")
         self.description = (
-            "Create only a reasoning request placeholder, never IR or a mutation."
-            if request
-            else "Read current local workflow facts. Missing facts are unknown; never "
+            "Read current local workflow facts. Missing facts are unknown; never "
             "fill status, result or next run from memory. Multiple candidates are "
             "presentation only: ask the user and use the backend selection flow; "
-            "never choose a target yourself. No write authority."
+            "never choose a target yourself. No write or routing authority."
+            f" {DEVICE_ALIAS_DESCRIPTION}"
         )
-        self.description += f" {DEVICE_ALIAS_DESCRIPTION}"
         self.parameters = _schema(fields)
         self.annotations = ToolAnnotations(
-            read_only=not request,
+            read_only=True,
             destructive=False,
-            idempotent=not request,
+            idempotent=True,
             open_world=False,
         )
-        self.request = request
 
     async def async_call(self, hass, tool_input, llm_context) -> ToolResult:
-        from .workflows.orchestrator import WorkflowOrchestrator, bounded_result
+        from .workflows.orchestrator import WorkflowOrchestrator
 
         try:
             args = self.parameters(dict(tool_input.tool_args))
@@ -560,22 +557,9 @@ class _WorkflowTool(Tool):
                     endpoint_id = entries.pop()
         orchestrator = WorkflowOrchestrator(hass)
         try:
-            if self.request:
-                result = bounded_result(
-                    orchestrator.create_request(
-                        args["original_user_text"],
-                        endpoint_id=endpoint_id,
-                        source_turn_id=args["source_turn_id"],
-                        reason=args["reason"],
-                        route="WORKFLOW_REASONING"
-                        if self.operation == "handoff_workflow_request"
-                        else "COMPLEX_REASONING",
-                    )
-                )
-            else:
-                result = await orchestrator.async_read(
-                    self.operation, args, endpoint_id=endpoint_id
-                )
+            result = await orchestrator.async_read(
+                self.operation, args, endpoint_id=endpoint_id
+            )
         except (ValueError, TypeError):
             return ToolResult(data={"status": "invalid_request"}, error=True)
         except Exception:  # noqa: BLE001 - isolate authority IO from other Assist tools
@@ -633,20 +617,6 @@ def workflow_tools() -> list[Tool]:
             "workflow_recent_voice_links",
             {probatio.Optional("limit"): _integer_range(1, 10)},
         ),
-        *[
-            _WorkflowTool(
-                name,
-                {
-                    probatio.Required("original_user_text"): probatio.All(
-                        str, probatio.Length(min=1, max=4000)
-                    ),
-                    probatio.Required("reason"): text,
-                    probatio.Required("source_turn_id"): identity,
-                },
-                request=True,
-            )
-            for name in ("handoff_workflow_request", "delegate_reasoning")
-        ],
     ]
 
 

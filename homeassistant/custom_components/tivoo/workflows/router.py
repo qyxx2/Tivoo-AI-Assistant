@@ -1,4 +1,4 @@
-"""Deterministic transcript routing after STT, outside audio hot paths."""
+"""Deterministic capability routing after STT, outside audio hot paths."""
 
 from __future__ import annotations
 
@@ -13,108 +13,168 @@ def _has(pattern: str, text: str) -> bool:
     return re.search(pattern, text, re.IGNORECASE) is not None
 
 
+_ACTION = (
+    r"打开|关闭|开灯|关灯|开启|关掉|关了|调到|设置|发送|调用|播放|暂停|"
+    r"提醒|通知|turn on|turn off|send|call|play|set"
+)
+_EXACT_TIME = r"(?:\d{1,2}(?::\d{2}|点(?:半|\d{1,2}分)?|时)|[零一二两三四五六七八九十]{1,3}点(?:半)?)"
+
+
 @dataclass(frozen=True, slots=True)
-class ComplexityFeatureV1:
-    persistent_intent: bool
+class RoutingFeaturesV1:
+    """Small explainable capability facts; never a generic complexity score."""
+
+    persistent_or_future: bool
     workflow_reference: bool
-    action_count: int
-    condition_count: int
-    has_wait_or_timeout: bool
-    capability_domain_count: int
-    external_connector_needed: bool
-    code_generation_needed: bool
-    explicit_deep_reasoning: bool
+    workflow_mutation: bool
+    workflow_read: bool
+    workflow_manage: bool
+    has_condition: bool
+    has_wait_or_multistep: bool
+    draft_reference: bool
+    draft_interaction: str | None
+    ambiguous_future_action: bool
     active_task_state: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class RouteDecision:
     route: str
-    features: ComplexityFeatureV1
+    features: RoutingFeaturesV1
     reason: str
-    duration_ms: float
+    route_ms: float
+    clarification: str | None = None
+
+    @property
+    def duration_ms(self) -> float:
+        """Compatibility alias for older diagnostics/tests."""
+        return self.route_ms
 
 
 class ConversationRouter:
-    """Explainable hard rules; never generate IR or invoke a provider."""
+    """Pure local capability router; never invokes providers, MCP or HA writes."""
 
     def route(self, text: str, endpoint_state: Mapping[str, Any]) -> RouteDecision:
         started = perf_counter()
-        workflow = _has(r"工作流|自动化|自动任务|定时任务|workflow", text)
-        persistent = _has(
-            r"每天|每晚|每早|每周|定时|当.+(?:时|就)|如果.+就|(?:明天|后天|今晚|\d+[点:]).{0,24}(?:提醒|打开|关闭|播放|发送)|every (day|week)|schedule|\bwhen\b.+\b(turn on|turn off|send|play)\b",
-            text,
-        )
-        code = _has(
-            r"(生成|编写|写|构建).{0,24}(代码|脚本|程序|工具)|\b(build|generate|write)\b.{0,24}\b(code|script|tool)\b",
-            text,
-        )
-        deep = _has(
-            r"深入分析|深度分析|架构.*(分析|取舍|设计)|分析.*架构|\b(deep analysis|analy[sz]e.*architecture)\b",
-            text,
-        )
-        pending = endpoint_state.get("pending_interaction")
-        features = ComplexityFeatureV1(
-            persistent,
-            workflow,
-            len(
-                re.findall(
-                    r"打开|关闭|开灯|关灯|发送|调用|播放|提醒|\b(?:turn on|turn off|send|call|play)\b",
-                    text,
-                    re.IGNORECASE,
-                )
-            ),
-            len(
-                re.findall(
-                    r"如果|当.+?时|除非|\b(?:if|unless|when)\b", text, re.IGNORECASE
-                )
-            ),
-            _has(r"等.{0,8}(秒|分钟|小时)|等待|超时|\b(wait|timeout)\b", text),
-            sum(
-                _has(pattern, text)
-                for pattern in (
-                    r"灯|light",
-                    r"音乐|播放|music",
-                    r"天气|weather",
-                    r"API|接口|connector",
-                )
-            ),
-            _has(r"外部|API|接口|connector", text),
-            code,
-            deep,
-            str(pending) if pending else endpoint_state.get("active_task_state"),
-        )
-        mutation = _has(
-            r"创建|新建|建(?:一个|个)|做(?:一个|个)|添加|修改|改成|改为|调整|缩短|延长|增加|减少|移除|删除|启用|停用|禁用|\b(create|add|revise|change|update|delete|enable|disable)\b",
-            text,
-        )
+        text = text.strip()
+
+        workflow_reference = _has(r"工作流|自动化|自动任务|定时任务|workflow|automation", text)
         read = _has(
-            r"有哪些|列出|查询|查看|状态|完成了|成功了|执行结果|运行记录|下次|最近|刚刚|\b(list|search|status|recent|completed|next run)\b",
+            r"有哪些|列出|查询|查看|状态|是否启用|完成了|成功了|失败了|"
+            r"执行结果|运行记录|下次|最近|刚刚.*(?:完成|成功|失败)|"
+            r"list|search|status|recent|completed|next run|trace",
             text,
         )
-        execute_request = _has(
-            r"^(请|帮我|立即|马上|手动|现在)*(?:运行|执行)|^(please )?run\b", text
+        create_or_revise = _has(
+            r"创建|新建|添加|建(?:一个|个)|做(?:一个|个)|修改|改成|改为|"
+            r"调整|缩短|延长|增加|减少|移除|create|add|revise|change|update",
+            text,
         )
-        if pending:
-            route, reason = "WORKFLOW_REASONING", "pending_interaction"
+        manage = _has(
+            r"删除|启用|开启这个|停用|禁用|手动运行|立即运行|马上运行|"
+            r"^(?:请|帮我|现在|立即|马上|手动)*\s*(?:运行|执行)|"
+            r"delete|enable|disable|^\s*(?:please\s+)?run\b",
+            text,
+        )
+        condition = _has(
+            r"如果|当.+?(?:时|就)|除非|\bif\b|\bunless\b|\bwhen\b", text
+        )
+        wait_or_multistep = _has(
+            r"等待|等.{0,8}(?:秒|分钟|小时)|超时|然后|接着|之后|"
+            r"\bwait\b|\btimeout\b|\bthen\b",
+            text,
+        )
+        action = _has(_ACTION, text)
+        recurring = _has(
+            r"每天|每晚|每早|每周|每月|每隔|定时|周期|重复|"
+            r"every\s+(?:day|week|month)|on\s+weekdays",
+            text,
+        )
+        exact_future = (
+            action
+            and (
+                _has(
+                    rf"(?:明天|后天|今晚|明早|今天晚上|明天早上).{{0,16}}{_EXACT_TIME}",
+                    text,
+                )
+                or _has(rf"{_EXACT_TIME}.{{0,24}}(?:{_ACTION})", text)
+            )
+        )
+        condition_future = condition and action and _has(r"就|则|then|when|if", text)
+        persistent_or_future = recurring or exact_future or condition_future
+
+        vague_period = _has(r"今晚|晚上|明早|明天早上|早上|下午|夜里", text)
+        ambiguous_future_action = (
+            action
+            and vague_period
+            and not recurring
+            and not exact_future
+            and not condition_future
+            and not workflow_reference
+        )
+
+        active_state = endpoint_state.get("active_task_state")
+        pending = endpoint_state.get("pending_interaction")
+        has_active_draft = bool(active_state or pending)
+        draft_revise = has_active_draft and _has(
+            r"^(?:把)?(?:它|那个|这个|刚才那个)?\s*(?:改成|改为|调整|换成|"
+            r"增加|减少|去掉)|^改成|^改为",
+            text,
+        )
+        draft_interaction = has_active_draft and _has(
+            r"^(?:确认|确定|是的|对|就这样|取消|不要了|算了)$|"
+            r"第[一二三四五六七八九十\d]+个|"
+            r"刚才那个(?:任务|工作流|自动化)|这个(?:任务|工作流)|那个(?:任务|工作流)",
+            text,
+        )
+
+        features = RoutingFeaturesV1(
+            persistent_or_future=persistent_or_future,
+            workflow_reference=workflow_reference,
+            workflow_mutation=create_or_revise or (persistent_or_future and action),
+            workflow_read=read,
+            workflow_manage=manage,
+            has_condition=condition,
+            has_wait_or_multistep=wait_or_multistep,
+            draft_reference=draft_interaction or draft_revise,
+            draft_interaction="revise"
+            if draft_revise
+            else "interaction"
+            if draft_interaction
+            else None,
+            ambiguous_future_action=ambiguous_future_action,
+            active_task_state=str(active_state or pending) if (active_state or pending) else None,
+        )
+
+        clarification = None
+        if draft_revise:
+            route, reason = "WORKFLOW_PLAN", "draft_revise"
+        elif draft_interaction:
+            route, reason = "WORKFLOW_MANAGE", "draft_interaction"
+        elif workflow_reference and read and not create_or_revise and not manage:
+            route, reason = "WORKFLOW_READ", "workflow_read"
+        elif workflow_reference and manage:
+            route, reason = "WORKFLOW_MANAGE", "workflow_manage"
+        elif workflow_reference and create_or_revise:
+            route = "WORKFLOW_PLAN"
+            reason = "workflow_revise" if _has(
+                r"修改|改成|改为|调整|缩短|延长|增加|减少|移除|revise|change|update",
+                text,
+            ) else "workflow_plan"
+        elif persistent_or_future and action:
+            route, reason = "WORKFLOW_PLAN", "workflow_plan"
+        elif ambiguous_future_action:
+            route, reason = "CLARIFY", "ambiguous_future_action"
+            clarification = "你是想现在执行，还是创建一个稍后自动执行的任务？"
         elif endpoint_state.get("local_intent_matched"):
             route, reason = "LOCAL", "local_intent"
-        elif (workflow and read and not mutation and not execute_request) or _has(
-            r"刚刚.*(完成|成功|失败)|最近完成|just.*(complete|finish)", text
-        ):
-            route, reason = "WORKFLOW_READ", "workflow_read"
-        elif (
-            (workflow and (mutation or execute_request))
-            or (
-                persistent
-                and (features.action_count > 0 or _has(r"定时|schedule", text))
-            )
-            or code
-        ):
-            route = "WORKFLOW_REASONING"
-            reason = "capability_build" if code else "workflow_request"
-        elif deep:
-            route, reason = "COMPLEX_REASONING", "complex_analysis"
         else:
             route, reason = "FAST", "ordinary_conversation"
-        return RouteDecision(route, features, reason, (perf_counter() - started) * 1000)
+
+        return RouteDecision(
+            route=route,
+            features=features,
+            reason=reason,
+            route_ms=(perf_counter() - started) * 1000,
+            clarification=clarification,
+        )

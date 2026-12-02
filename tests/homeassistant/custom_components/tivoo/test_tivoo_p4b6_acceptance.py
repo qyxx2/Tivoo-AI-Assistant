@@ -135,9 +135,7 @@ async def test_tivoo_actions_are_explicit_tools_and_do_not_accept_entity_targets
             "tivoo__workflow_recent_runs",
             "tivoo__workflow_run_get",
             "tivoo__workflow_recent_voice_links",
-            "tivoo__handoff_workflow_request",
-            "tivoo__delegate_reasoning",
-        }
+                }
         assert "homeassistant__call_action" not in {tool.name for tool in tools.tools}
 
         result = await session.call_tool(

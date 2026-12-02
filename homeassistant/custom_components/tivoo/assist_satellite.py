@@ -549,18 +549,24 @@ class AudioSessionCoordinator:
         return LocalRouteResult(False, "", False)
 
     async def _async_route_transcript(self, turn: _Turn) -> LocalRouteResult:
-        """Pending state precedes local actions; a local miss gets hard routing."""
+        """Gate workflow/future intent before side-effecting local matching."""
         orchestrator = WorkflowOrchestrator(self.entity.hass)
         state = await orchestrator.endpoint_state(self.entity.unique_id)
         if self._turn is not turn or turn.error:
             return LocalRouteResult(True, "", False)
+
+        router = ConversationRouter()
+        decision = router.route(turn.transcript or "", state)
         local = LocalRouteResult(False, "", False)
-        if not state.get("pending_interaction"):
+        # FAST means no workflow capability claimed the utterance. Only then may
+        # the existing local matcher perform an immediate device action.
+        if decision.route == "FAST":
             local = await self._async_route_local_transcript(turn)
-        if self._turn is not turn or turn.error:
-            return LocalRouteResult(True, "", False)
-        state["local_intent_matched"] = local.handled
-        decision = ConversationRouter().route(turn.transcript or "", state)
+            if self._turn is not turn or turn.error:
+                return LocalRouteResult(True, "", False)
+            state["local_intent_matched"] = local.handled
+            decision = router.route(turn.transcript or "", state)
+
         turn.workflow_route = decision
         # Only bounded route/features/timing; no transcript or PCM in diagnostics.
         self._technical(
@@ -570,7 +576,9 @@ class AudioSessionCoordinator:
             return local
         if decision.route == "FAST":
             return local
-        if decision.route == "WORKFLOW_READ":
+        if decision.route == "CLARIFY":
+            speech = decision.clarification or "请说明你是想现在执行，还是创建自动任务。"
+        elif decision.route == "WORKFLOW_READ":
             facts = await orchestrator.async_handle_read(
                 turn.transcript,
                 endpoint_id=self.entity.unique_id,
