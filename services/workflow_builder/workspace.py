@@ -6,8 +6,12 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import stat
+import threading
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -37,6 +41,7 @@ class WorkspaceManager:
         self.templates_root = Path(templates_root)
         self.terminal_ttl = terminal_ttl
         self.uid_isolation = uid_isolation and os.geteuid() == 0
+        self._owner_lock = threading.RLock()
         self.root.mkdir(parents=True, exist_ok=True)
         self._state_root = self.root / ".state"
         self._owner_root = self.root / ".owners"
@@ -60,12 +65,16 @@ class WorkspaceManager:
     def _session_dir(self, task_session_id: str, *, create: bool = False) -> Path:
         task_session_id = self._validate_task_session_id(task_session_id)
         path = self.root / task_session_id
+        if path.is_symlink():
+            raise WorkspaceAccessError("task root cannot be a symlink")
         if create and not path.exists():
-            path.mkdir(mode=0o700)
-            if self.uid_isolation:
-                uid = self._session_uid(task_session_id)
-                os.chown(path, uid, uid)
-                os.chmod(path, 0o700)
+            with self._owner_lock:
+                if not path.exists():
+                    path.mkdir(mode=0o700)
+                    if self.uid_isolation:
+                        uid = self._session_uid(task_session_id)
+                        os.chown(path, uid, uid)
+                        os.chmod(path, 0o700)
         return path
 
     def _mapping_path(self, task_session_id: str) -> Path:
@@ -73,6 +82,10 @@ class WorkspaceManager:
         return self._owner_root / f"{digest}.json"
 
     def _session_uid(self, task_session_id: str) -> int:
+        with self._owner_lock:
+            return self._allocate_session_uid(task_session_id)
+
+    def _allocate_session_uid(self, task_session_id: str) -> int:
         mapping = self._mapping_path(task_session_id)
         if mapping.is_file():
             payload = json.loads(mapping.read_text(encoding="utf-8"))
@@ -130,46 +143,128 @@ class WorkspaceManager:
             raise WorkspaceAccessError("path escapes task workspace")
         return resolved
 
-    def _chown_for_session(self, task_session_id: str, path: Path) -> None:
-        if not self.uid_isolation:
-            return
-        uid = self._session_uid(task_session_id)
-        current = path
-        base = self._session_dir(task_session_id).resolve()
-        while current != base and base in current.parents:
-            os.chown(current, uid, uid)
-            current = current.parent
-        os.chown(base, uid, uid)
+    @contextmanager
+    def _directory_fd(self, task: str, parts: tuple[str, ...], *, create: bool = False):
+        """Pin each directory; never resolve and later reopen a mutable path."""
+        fd = os.open(
+            self.session_dir(task), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+        try:
+            for part in parts:
+                if part in {"", ".", ".."}:
+                    raise WorkspaceAccessError("invalid path component")
+                created = False
+                if create:
+                    try:
+                        os.mkdir(part, mode=0o700, dir_fd=fd)
+                        created = True
+                    except FileExistsError:
+                        pass
+                child = os.open(
+                    part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
+                )
+                os.close(fd)
+                fd = child
+                if self.uid_isolation:
+                    uid = self._session_uid(task)
+                    if created:
+                        os.fchown(fd, uid, uid)
+                    elif os.fstat(fd).st_uid != uid:
+                        raise WorkspaceAccessError("directory is not owned by task")
+            yield fd
+        except OSError as exc:
+            raise WorkspaceAccessError("unsafe or missing workspace directory") from exc
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _file_parts(relative_path: str) -> tuple[str, ...]:
+        if (
+            not isinstance(relative_path, str)
+            or not relative_path
+            or "\x00" in relative_path
+        ):
+            raise WorkspaceAccessError("path is required")
+        path = Path(relative_path)
+        if path.is_absolute() or not path.parts or ".." in path.parts:
+            raise WorkspaceAccessError("path escapes task workspace")
+        return path.parts
 
     def materialize(self, task_session_id: str, refs: Mapping[str, str]) -> Path:
         base = self._session_dir(task_session_id, create=True)
         for directory in ("plan", "src", "tests", "artifacts", "logs"):
-            path = base / directory
-            path.mkdir(exist_ok=True)
-            self._chown_for_session(task_session_id, path)
+            with self._directory_fd(task_session_id, (directory,), create=True):
+                pass
         for relative_path, content in refs.items():
             self.write_text(task_session_id, relative_path, content)
         self._state_path(task_session_id).unlink(missing_ok=True)
         return base
 
     def read_text(self, task_session_id: str, relative_path: str) -> str:
-        path = self.resolve_path(task_session_id, relative_path, must_exist=True)
-        if not path.is_file():
-            raise WorkspaceAccessError("path is not a file")
-        if path.stat().st_size > _MAX_FILE_BYTES:
+        parts = self._file_parts(relative_path)
+        with self._directory_fd(task_session_id, parts[:-1]) as parent:
+            try:
+                fd = os.open(
+                    parts[-1],
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=parent,
+                )
+            except OSError as exc:
+                raise WorkspaceAccessError("unsafe or missing workspace file") from exc
+            with os.fdopen(fd, "rb") as stream:
+                self._check_file(task_session_id, os.fstat(fd))
+                content = stream.read(_MAX_FILE_BYTES + 1)
+        if len(content) > _MAX_FILE_BYTES:
             raise WorkspaceAccessError("file exceeds read limit")
-        return path.read_text(encoding="utf-8")
+        return content.decode("utf-8")
 
     def write_text(
         self, task_session_id: str, relative_path: str, content: str
     ) -> None:
         if not isinstance(content, str) or len(content.encode()) > _MAX_FILE_BYTES:
             raise WorkspaceAccessError("content exceeds write limit")
-        path = self.resolve_path(task_session_id, relative_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._chown_for_session(task_session_id, path.parent)
-        path.write_text(content, encoding="utf-8")
-        self._chown_for_session(task_session_id, path)
+        parts = self._file_parts(relative_path)
+        with self._directory_fd(task_session_id, parts[:-1], create=True) as parent:
+            temporary = f".builder-{secrets.token_hex(16)}"
+            try:
+                # Inspect the old entry without following it or opening devices.
+                try:
+                    old = os.open(parts[-1], os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+                else:
+                    try:
+                        self._check_file(task_session_id, os.fstat(old))
+                    finally:
+                        os.close(old)
+                fd = os.open(
+                    temporary,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=parent,
+                )
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    stream.write(content)
+                    stream.flush()
+                    if self.uid_isolation:
+                        uid = self._session_uid(task_session_id)
+                        os.fchown(fd, uid, uid)
+                # Never truncate a task-controlled inode: another link may have
+                # appeared after inspection. Replace only this directory entry.
+                os.replace(temporary, parts[-1], src_dir_fd=parent, dst_dir_fd=parent)
+            except OSError as exc:
+                raise WorkspaceAccessError("unsafe workspace file") from exc
+            finally:
+                try:
+                    os.unlink(temporary, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+
+    def _check_file(self, task: str, metadata: os.stat_result) -> None:
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+            raise WorkspaceAccessError("file must be regular and not hardlinked")
+        if self.uid_isolation and metadata.st_uid != self._session_uid(task):
+            raise WorkspaceAccessError("file is not owned by task")
 
     def patch_text(
         self, task_session_id: str, relative_path: str, old: str, new: str
@@ -223,6 +318,7 @@ class WorkspaceManager:
                 continue
             shutil.rmtree(self._session_dir(task_session_id), ignore_errors=True)
             state_path.unlink(missing_ok=True)
-            self._mapping_path(task_session_id).unlink(missing_ok=True)
+            # Retain UID tombstones: an escaped old process must never acquire
+            # the identity of a different future task after workspace expiry.
             removed.append(task_session_id)
         return tuple(removed)

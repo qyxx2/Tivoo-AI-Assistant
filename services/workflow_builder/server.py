@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
+import stat
 import urllib.request
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -161,6 +163,7 @@ def build_manifest(
     superpowers_version: str,
     resource_facts: Mapping[str, Any],
     network_facts: Mapping[str, Any],
+    provider_fingerprint: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build BuilderCapabilityManifestV1 from measured qualification evidence only."""
     qualified_tools = _records_by_id(_read_records(qualification_root / "tools.json"))
@@ -198,6 +201,18 @@ def build_manifest(
         {"builder_image": image_digest, "superpowers": superpowers_version},
     )
     provider_records = _read_records(qualification_root / "provider.json")
+    if provider_fingerprint and all(
+        provider_fingerprint.get(key) for key in ("provider_model", "provider_endpoint")
+    ):
+        _invalidate_stale_records(provider_records, provider_fingerprint)
+    else:
+        for record in provider_records:
+            if record.get("status") in _USABLE:
+                record["status"] = "unverified"
+                record["limitations"] = [
+                    *record.get("limitations", []),
+                    "current_provider_binding_unavailable",
+                ]
     by_tool = _records_by_id(tool_records)
     by_skill = _records_by_id(skill_records)
     by_provider = _records_by_id(provider_records)
@@ -258,8 +273,12 @@ def create_server(
     workspace: WorkspaceManager,
     tools: BuilderTools,
     manifest: Mapping[str, Any],
+    *,
+    control_token: str | None = None,
 ) -> ThreadingHTTPServer:
     """Create the loopback/internal Builder HTTP server."""
+
+    token = control_token or secrets.token_urlsafe(48)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -302,6 +321,13 @@ def create_server(
             self._send(404, {"ok": False, "error": "not_found"})
 
         def do_POST(self) -> None:
+            authorization = self.headers.get("Authorization", "")
+            if not secrets.compare_digest(
+                authorization.encode(), f"Bearer {token}".encode()
+            ):
+                self.close_connection = True
+                self._send(401, {"ok": False, "error": "unauthorized"})
+                return
             try:
                 payload = self._body()
                 if self.path == "/v1/call":
@@ -355,6 +381,10 @@ def create_server(
 
 
 def _environment() -> tuple[WorkspaceManager, BuilderTools, dict[str, Any]]:
+    if os.geteuid() != 0:
+        raise RuntimeError(
+            "Builder requires root supervisor for per-task UID isolation"
+        )
     workspace = WorkspaceManager(
         Path(os.environ.get("WORKFLOW_BUILDER_WORKSPACE_ROOT", "/workspace")),
         skills_root=Path(os.environ.get("WORKFLOW_BUILDER_SKILLS_ROOT", "/skills")),
@@ -402,6 +432,12 @@ def _environment() -> tuple[WorkspaceManager, BuilderTools, dict[str, Any]]:
         superpowers_version=os.environ.get("WORKFLOW_BUILDER_SUPERPOWERS_VERSION", ""),
         resource_facts=resource_facts,
         network_facts=network_facts,
+        provider_fingerprint={
+            "provider_model": os.environ.get("WORKFLOW_BUILDER_PROVIDER_MODEL", ""),
+            "provider_endpoint": os.environ.get(
+                "WORKFLOW_BUILDER_PROVIDER_ENDPOINT_FINGERPRINT", ""
+            ),
+        },
     )
     return workspace, tools, manifest
 
@@ -440,6 +476,41 @@ def _healthcheck(port: int) -> int:
     return 0 if payload.get("ok") is True else 1
 
 
+def _create_control_token(directory: Path) -> str:
+    """Rotate the internal transport credential without exposing it to tasks."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(48)
+    parent = None
+    try:
+        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        if os.fstat(parent).st_uid != os.geteuid():
+            raise RuntimeError("unsafe control credential directory")
+        os.fchmod(parent, 0o700)
+        fd = os.open(
+            "control-token",
+            os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o600,
+            dir_fd=parent,
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            metadata = os.fstat(stream.fileno())
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_nlink != 1
+                or metadata.st_uid != os.geteuid()
+            ):
+                raise RuntimeError("unsafe control credential file")
+            os.fchmod(stream.fileno(), 0o600)
+            stream.truncate(0)
+            stream.write(token)
+    except OSError as exc:
+        raise RuntimeError("unsafe control credential path") from exc
+    finally:
+        if parent is not None:
+            os.close(parent)
+    return token
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--healthcheck", action="store_true")
@@ -449,7 +520,8 @@ def main(argv: list[str] | None = None) -> int:
         return _healthcheck(port)
     workspace, tools, manifest = _environment()
     host = os.environ.get("WORKFLOW_BUILDER_HOST", "127.0.0.1")
-    server = create_server(host, port, workspace, tools, manifest)
+    token = _create_control_token(Path("/run/workflow-builder"))
+    server = create_server(host, port, workspace, tools, manifest, control_token=token)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

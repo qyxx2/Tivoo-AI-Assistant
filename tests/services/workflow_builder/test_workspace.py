@@ -79,3 +79,102 @@ def test_terminal_workspace_ttl_is_24h_and_missing_workspace_rebuilds_from_refs(
         == refs["current-draft.json"]
     )
     assert workspaces.read_text("task-a", "request.json") == refs["request.json"]
+
+
+def test_materialize_rejects_symlink_in_standard_directory(tmp_path: Path) -> None:
+    workspaces = manager(tmp_path)
+    victim = workspaces.materialize("victim", {"private.txt": "private"})
+    attacker = workspaces.session_dir("attacker")
+    (attacker / "src").symlink_to(victim, target_is_directory=True)
+    with pytest.raises(WorkspaceAccessError):
+        workspaces.materialize("attacker", {})
+    assert workspaces.read_text("victim", "private.txt") == "private"
+
+
+def test_task_root_symlink_is_rejected(tmp_path: Path) -> None:
+    workspaces = manager(tmp_path)
+    victim = workspaces.materialize("victim", {"private.txt": "private"})
+    (workspaces.root / "attacker").symlink_to(victim, target_is_directory=True)
+    with pytest.raises(WorkspaceAccessError):
+        workspaces.read_text("attacker", "private.txt")
+
+
+def test_workspace_write_rejects_hardlinked_files(tmp_path: Path) -> None:
+    import os
+
+    workspaces = manager(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private")
+    os.link(outside, workspaces.session_dir("attacker") / "alias.txt")
+    with pytest.raises(WorkspaceAccessError):
+        workspaces.write_text("attacker", "alias.txt", "tampered")
+    assert outside.read_text() == "private"
+
+
+def test_workspace_read_rejects_hardlinked_files(tmp_path: Path) -> None:
+    import os
+
+    workspaces = manager(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private")
+    os.link(outside, workspaces.session_dir("attacker") / "alias.txt")
+    with pytest.raises(WorkspaceAccessError):
+        workspaces.read_text("attacker", "alias.txt")
+
+
+def test_write_does_not_modify_inode_linked_after_validation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    workspaces = manager(tmp_path)
+    workspaces.write_text("task", "data.txt", "original")
+    target = workspaces.session_dir("task") / "data.txt"
+    outside = tmp_path / "outside.txt"
+    original_fstat = os.fstat
+    original_inode = target.stat().st_ino
+    linked = False
+
+    def link_after_stat(fd):
+        nonlocal linked
+        metadata = original_fstat(fd)
+        if metadata.st_ino == original_inode and not linked:
+            os.link(target, outside)
+            linked = True
+        return metadata
+
+    monkeypatch.setattr(os, "fstat", link_after_stat)
+    workspaces.write_text("task", "data.txt", "updated")
+    assert linked
+    assert outside.read_text() == "original"
+    assert target.read_text() == "updated"
+
+
+def test_parent_replacement_cannot_redirect_workspace_write(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    workspaces = manager(tmp_path)
+    workspaces.write_text("task", "src/data.txt", "original")
+    base = workspaces.session_dir("task")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "data.txt").write_text("private")
+    original_open = os.open
+    replaced = False
+
+    def swap_parent(path, flags, *args, **kwargs):
+        nonlocal replaced
+        fd = original_open(path, flags, *args, **kwargs)
+        if path == "src" and not replaced:
+            (base / "src").rename(base / "saved")
+            (base / "src").symlink_to(outside, target_is_directory=True)
+            replaced = True
+        return fd
+
+    monkeypatch.setattr(os, "open", swap_parent)
+    workspaces.write_text("task", "src/data.txt", "updated")
+    assert replaced
+    assert (outside / "data.txt").read_text() == "private"
+    assert (base / "saved/data.txt").read_text() == "updated"

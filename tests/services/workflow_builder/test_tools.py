@@ -419,7 +419,9 @@ def test_http_service_exposes_only_builder_calls_workspace_lifecycle_and_manifes
         "skill_records": [],
         "provider_records": [],
     }
-    server = create_server("127.0.0.1", 0, tools.workspace, tools, manifest)
+    server = create_server(
+        "127.0.0.1", 0, tools.workspace, tools, manifest, control_token="test-control"
+    )
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -429,6 +431,7 @@ def test_http_service_exposes_only_builder_calls_workspace_lifecycle_and_manifes
         req = Request(base + path, data=data, method=method)
         if data is not None:
             req.add_header("Content-Type", "application/json")
+            req.add_header("Authorization", "Bearer test-control")
         with urlopen(req, timeout=2) as response:
             return response.status, json.load(response)
 
@@ -474,11 +477,155 @@ def test_http_service_exposes_only_builder_calls_workspace_lifecycle_and_manifes
                 },
             )
         assert err.value.code == 400
+        err.value.close()
 
         with pytest.raises(HTTPError) as err:
             request("GET", "/v1/registry")
         assert err.value.code == 404
+        err.value.close()
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_output_collection_memory_is_bounded(tmp_path: Path) -> None:
+    import tracemalloc
+
+    tools = _tools(tmp_path, timeout=5, output_limit=32)
+    tools.workspace.write_text(
+        "task-a",
+        "spam.py",
+        "import os\nfor _ in range(1024): os.write(1, b'x'*8192); os.write(2, b'y'*8192)\n",
+    )
+    tracemalloc.start()
+    try:
+        result = tools.call(
+            "task-a", "workspace_exec", {"command": "python_file", "path": "spam.py"}
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result["stdout"] == "x" * 32
+    assert result["stderr"] == "y" * 32
+    assert result["truncated"] is True
+    assert peak < 2_000_000
+
+
+def test_detached_pipe_holder_does_not_extend_deadline(tmp_path: Path) -> None:
+    import time
+
+    tools = _tools(tmp_path, timeout=0.05)
+    tools.workspace.write_text(
+        "task-a",
+        "detach.py",
+        "import os,time\nif os.fork() == 0:\n os.setsid()\n time.sleep(0.8)\n os._exit(0)\ntime.sleep(2)\n",
+    )
+    started = time.monotonic()
+    with pytest.raises(ToolExecutionError, match="timeout"):
+        tools.call(
+            "task-a", "workspace_exec", {"command": "python_file", "path": "detach.py"}
+        )
+    assert time.monotonic() - started < 0.5
+
+
+def test_provider_qualification_requires_current_binding_fingerprint(
+    tmp_path: Path,
+) -> None:
+    from workflow_builder.server import build_manifest
+
+    tools = _tools(tmp_path)
+    qualification = tmp_path / "qualification"
+    qualification.mkdir()
+    (qualification / "provider.json").write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "capability_id": "reasoning.provider.function_tools",
+                        "status": "verified",
+                        "environment_fingerprint": {
+                            "provider_model": "old-model",
+                            "provider_endpoint": "old-endpoint",
+                        },
+                    }
+                ]
+            }
+        )
+    )
+    manifest = build_manifest(
+        tools,
+        qualification_root=qualification,
+        environment_id="test",
+        image_digest="sha256:test",
+        superpowers_version="7.0.1",
+        resource_facts={},
+        network_facts={},
+    )
+    record = manifest["provider_records"][0]
+    assert record["status"] == "unverified"
+    assert "current_provider_binding_unavailable" in record["limitations"]
+
+
+@pytest.mark.parametrize("status", ["verified", "degraded"])
+@pytest.mark.parametrize(
+    "current,recorded,expected",
+    [
+        (None, {"provider_model": "m", "provider_endpoint": "ep"}, "unverified"),
+        (
+            {"provider_model": "m"},
+            {"provider_model": "m", "provider_endpoint": "ep"},
+            "unverified",
+        ),
+        ({"provider_model": "m", "provider_endpoint": "ep"}, {}, "unverified"),
+        (
+            {"provider_model": "changed", "provider_endpoint": "ep"},
+            {"provider_model": "m", "provider_endpoint": "ep"},
+            "unverified",
+        ),
+        (
+            {"provider_model": "m", "provider_endpoint": "changed"},
+            {"provider_model": "m", "provider_endpoint": "ep"},
+            "unverified",
+        ),
+        (
+            {"provider_model": "m", "provider_endpoint": "ep"},
+            {"provider_model": "m", "provider_endpoint": "ep"},
+            None,
+        ),
+    ],
+)
+def test_provider_binding_preserves_only_matching_qualifications(
+    tmp_path: Path, status, current, recorded, expected
+) -> None:
+    from workflow_builder.server import build_manifest
+
+    tools = _tools(tmp_path)
+    qualification = tmp_path / "qualification"
+    qualification.mkdir()
+    (qualification / "provider.json").write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "capability_id": "reasoning.provider.runtime_binding",
+                        "status": status,
+                        "environment_fingerprint": recorded,
+                    }
+                ]
+            }
+        )
+    )
+    manifest = build_manifest(
+        tools,
+        qualification_root=qualification,
+        environment_id="test",
+        image_digest="sha256:test",
+        superpowers_version="7.0.1",
+        resource_facts={},
+        network_facts={},
+        provider_fingerprint=current,
+    )
+    record = manifest["provider_records"][0]
+    assert record["status"] == (expected or status)
+    assert manifest["ready"] is False

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
@@ -167,6 +170,7 @@ class BuilderTools:
         self.workspace = workspace
         self.timeout_seconds = timeout_seconds
         self.output_limit = output_limit
+        self._execution_lock = threading.RLock()
 
     def call(
         self, task_session_id: str, tool: str, arguments: Mapping[str, Any]
@@ -303,6 +307,11 @@ class BuilderTools:
         self._run(task, ["git", "config", "user.name", "Tivoo Workflow Builder"])
 
     def _run(self, task: str, argv: list[str]) -> dict[str, Any]:
+        # One process tree at a time on the shared NAS; cleanup owns this UID.
+        with self._execution_lock:
+            return self._execute(task, argv)
+
+    def _execute(self, task: str, argv: list[str]) -> dict[str, Any]:
         base = self.workspace.session_dir(task)
         uid = self.workspace.session_uid(task)
 
@@ -325,21 +334,83 @@ class BuilderTools:
             start_new_session=True,
             **identity,
         )
+        deadline = time.monotonic() + self.timeout_seconds
+        captured = {"stdout": bytearray(), "stderr": bytearray()}
+        truncated = False
         try:
-            stdout, stderr = process.communicate(timeout=self.timeout_seconds)
+            with selectors.DefaultSelector() as selector:
+                for name, stream in (
+                    ("stdout", process.stdout),
+                    ("stderr", process.stderr),
+                ):
+                    os.set_blocking(stream.fileno(), False)
+                    selector.register(stream, selectors.EVENT_READ, name)
+                while selector.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(argv, self.timeout_seconds)
+                    for key, _ in selector.select(remaining):
+                        chunk = os.read(key.fd, 8192)
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                            continue
+                        buffer = captured[key.data]
+                        available = max(0, self.output_limit - len(buffer))
+                        buffer.extend(chunk[:available])
+                        truncated |= len(chunk) > available
+                process.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.communicate()
             raise ToolExecutionError("workspace command timeout") from exc
-        raw_out = stdout or b""
-        raw_err = stderr or b""
-        truncated = len(raw_out) > self.output_limit or len(raw_err) > self.output_limit
+        finally:
+            try:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                if uid is not None:
+                    self._kill_session_processes(uid)
+            finally:
+                # A containment failure must not skip reaping or leave pipe
+                # handles open, nor fall back to an unbounded communicate().
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                    try:
+                        process.wait(timeout=1)
+                    except subprocess.TimeoutExpired as exc:
+                        raise ToolExecutionError("process cleanup timeout") from exc
+                finally:
+                    process.stdout.close()
+                    process.stderr.close()
         return {
             "returncode": process.returncode,
-            "stdout": raw_out[: self.output_limit].decode("utf-8", "replace"),
-            "stderr": raw_err[: self.output_limit].decode("utf-8", "replace"),
+            "stdout": captured["stdout"].decode("utf-8", "replace"),
+            "stderr": captured["stderr"].decode("utf-8", "replace"),
             "truncated": truncated,
         }
+
+    @staticmethod
+    def _kill_session_processes(uid: int) -> None:
+        """Reap escaped sessions too; dedicated task UIDs are never recycled."""
+        # A killed process can no longer fork; repeat to catch children created
+        # during the first /proc snapshot. No host processes share this PID ns.
+        deadline = time.monotonic() + 1
+        while True:
+            found = False
+            for entry in Path("/proc").iterdir():
+                if not entry.name.isdecimal():
+                    continue
+                try:
+                    if entry.stat().st_uid != uid:
+                        continue
+                    status = (entry / "status").read_text()
+                    if "State:\tZ" in status:
+                        continue
+                    os.kill(int(entry.name), signal.SIGKILL)
+                    found = True
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+            if not found:
+                return
+            if time.monotonic() >= deadline:
+                raise ToolExecutionError("session process cleanup incomplete")
