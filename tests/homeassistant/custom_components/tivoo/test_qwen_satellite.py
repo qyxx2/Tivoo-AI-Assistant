@@ -846,12 +846,15 @@ async def test_b3_generic_deep_question_stays_on_fast_qwen_lane(qwen_satellite):
 
 
 async def test_b3_active_draft_does_not_block_unrelated_local_intent(qwen_satellite):
-    from custom_components.tivoo.const import WORKFLOW_RUNTIME_DATA
+    from custom_components.tivoo.workflows.orchestrator import (
+        _NATIVE_ORCHESTRATOR_DATA,
+        WorkflowOrchestrator,
+    )
 
     entity, manager, _stop, bridge = qwen_satellite
-    entity.hass.data[WORKFLOW_RUNTIME_DATA] = SimpleNamespace(
-        status="loaded",
-        read_service=None,
+    entity.hass.data[_NATIVE_ORCHESTRATOR_DATA] = WorkflowOrchestrator(
+        entity.hass,
+        native_client=object(),
         drafts=SimpleNamespace(
             async_foreground=AsyncMock(
                 return_value=SimpleNamespace(

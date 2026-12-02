@@ -19,7 +19,7 @@ from functools import wraps
 from typing import Any
 from uuid import uuid4
 
-from .command import WorkflowCommandError
+from .errors import WorkflowCommandError
 from .models import StepSpecV1
 
 _LOGGER = logging.getLogger(__name__)

@@ -5,8 +5,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from custom_components.tivoo.workflows.command import WorkflowCommandError
 from custom_components.tivoo.workflows.drafts import DraftStore
+from custom_components.tivoo.workflows.errors import WorkflowCommandError
 from custom_components.tivoo.workflows.native_client import (
     NativeWorkflowError,
     WorkflowAgentClient,
@@ -377,3 +377,58 @@ async def test_http_client_supports_native_read_manage_without_planner(
     assert detail["enabled"] is False
     assert run["status"] == "accepted"
     assert deleted["status"] == "succeeded"
+
+
+class NativeReadClient:
+    async def async_list(self):
+        return [
+            {
+                "entity_id": "automation.morning",
+                "alias": "早安",
+                "enabled": True,
+                "config_hash": "h1",
+            }
+        ]
+
+    async def async_get(self, entity_id):
+        assert entity_id == "automation.morning"
+        return {
+            "entity_id": entity_id,
+            "config": {
+                "alias": "早安",
+                "triggers": [{"trigger": "time", "at": "07:00:00"}],
+                "conditions": [],
+                "actions": [],
+            },
+            "config_hash": "h1",
+            "enabled": True,
+            "validation": {"valid": True},
+            "references": {},
+        }
+
+    async def async_traces(self, entity_id, *, limit=10):
+        assert entity_id == "automation.morning"
+        assert limit >= 1
+        return [{"run_id": "run-1", "state": "stopped", "timestamp": "2026-12-02T12:00:00+00:00"}]
+
+
+async def test_b6_native_read_does_not_require_legacy_runtime(hass):
+    orchestrator = WorkflowOrchestrator(hass, native_client=NativeReadClient())
+
+    listed = await orchestrator.async_read("workflow_list", {})
+    assert listed["status"] == "ok"
+    assert listed["items"][0]["workflow_id"] == "automation.morning"
+    assert listed["items"][0]["name"] == "早安"
+    assert listed["items"][0]["enabled"] is True
+
+    detail = await orchestrator.async_read(
+        "workflow_get", {"workflow_id": "automation.morning"}
+    )
+    assert detail["status"] == "ok"
+    assert detail["item"]["config_hash"] == "h1"
+
+    runs = await orchestrator.async_read(
+        "workflow_recent_runs", {"workflow_id": "automation.morning", "limit": 5}
+    )
+    assert runs["status"] == "ok"
+    assert runs["items"][0]["run_id"] == "run-1"

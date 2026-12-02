@@ -128,7 +128,6 @@ async def test_p4b4_media_tools_are_registered_for_assist(
         "tivoo__workflow_list",
         "tivoo__workflow_recent_runs",
         "tivoo__workflow_run_get",
-        "tivoo__workflow_recent_voice_links",
     }
     for name in MEDIA_TOOLS:
         tool = media_tools[name]

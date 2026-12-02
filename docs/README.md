@@ -24,7 +24,8 @@
 - [Tivoo Control Center 合同矩阵](superpowers/specs/2026-11-26-tivoo-control-center-contract-matrix.md)：冻结 turn 身份、总耗时/分段耗时、本地与 Qwen 工具事实来源、健康状态、持久化、筛选、前端与性能边界。
 - [Tivoo HA-Native Natural-Language Workflow 设计](superpowers/specs/2026-12-02-tivoo-ha-native-workflow-design.md)：**当前工作流活动设计**。Home Assistant 原生 Automation/Script 为唯一事实与执行权威，直接整合 HA-MCP、bundled HA Agent Skills、OpenAI Agents SDK 与 OpenAI-compatible 模型；Tivoo 只维护 Router/Draft/确认/语音/Control Center。
 - [Tivoo HA-Native Workflow 合同矩阵](superpowers/specs/2026-12-02-tivoo-ha-native-workflow-contract-matrix.md)：冻结 HA authority、ownership Label、read-only Planner、deterministic commit、config_hash、Control Center/Voice 与故障隔离边界。
-- [Tivoo HA-Native Workflow 活动实施计划](superpowers/plans/2026-12-02-tivoo-ha-native-workflow-implementation-plan.md)：当前 `feature/tivoo-autonomous-workflows` 的 B0–B5 主计划；优先资格并直接复用 HA-MCP/Agents SDK，不继续旧 B12–B21 平台化路线。
+- [Tivoo HA-Native Workflow 实施计划](superpowers/plans/2026-12-02-tivoo-ha-native-workflow-implementation-plan.md)：`feature/tivoo-autonomous-workflows` 的 B0–B6 已完成计划；生产已切换为 HA Automation/Script 唯一执行权威，旧 WorkflowRuntime/Builder 已退出。
+- [Tivoo HA-Native Workflow V1 验收](superpowers/reports/2026-12-02-ha-native-workflow-v1-acceptance.md)：B6 最终 **PASS**；记录真实迁移清单、切换前后 NAS/HA 验收、故障隔离、版本/耗时、legacy 删除和最终回归。
 - [Autonomous Workflow 旧路线归档与重设计交接](superpowers/reports/2026-12-02-autonomous-workflow-redesign-archive.md)：记录原 B0–B11.1 已实现内容、B12–B21 被取代的原因、旧代码复用/退出策略。
 - [旧 Autonomous Workflow 外部前置资格报告](superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md)：旧平台路线的真实 NAS/HA/provider/Qwen/TTS 资格证据，保留作历史参考；新 HA-native 路径以新 B0 资格为准。
 - [旧 Autonomous Workflow Qualification 清单](superpowers/reports/evidence/autonomous-workflow-qualification.json)：旧平台 Runtime/Builder 等资格历史清单；不再作为新 HA-native 架构的生产门禁。
@@ -46,7 +47,7 @@ homeassistant/custom_components/astrbot/ 与相关 P3/P4 资料保留用于历�
 
 ## 活动计划与计划归档
 
-当前活动计划是 [Tivoo HA-Native Workflow 实施计划](superpowers/plans/2026-12-02-tivoo-ha-native-workflow-implementation-plan.md)。原 [Autonomous Workflow B0–B21 计划](superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md) 已于 2026-12-02 归档：B0–B11.1 保留实现/证据参考，B12–B21 不再是 backlog。除明确列在 `plans/README.md`“当前活动计划”中的文件外，[superpowers/plans/](superpowers/plans/) 下旧计划统一按归档语义处理。归档策略：
+当前没有继续执行中的 Workflow 批次计划；[Tivoo HA-Native Workflow 实施计划](superpowers/plans/2026-12-02-tivoo-ha-native-workflow-implementation-plan.md) 已完成 B0–B6，并以 [V1 验收报告](superpowers/reports/2026-12-02-ha-native-workflow-v1-acceptance.md) 收尾。原 [Autonomous Workflow B0–B21 计划](superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md) 已于 2026-12-02 归档：B0–B11.1 保留实现/证据参考，B12–B21 不再是 backlog。除明确列在 `plans/README.md`“当前活动计划”中的文件外，[superpowers/plans/](superpowers/plans/) 下旧计划统一按归档语义处理。归档策略：
 
 - [x]：后来能够由实现提交、测试、验收报告或生产证据确认完成。
 - [ ]：历史上没有执行/没有完整验收，或已被后续架构替代。

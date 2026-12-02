@@ -147,6 +147,7 @@ async def test_config_entry_setup_and_unload_follow_service_lifecycle(
     assert hass.services.has_service(DOMAIN, "play_animation")
     assert set(hass.services.async_services()[DOMAIN]) == EXPECTED_SERVICES
     runtime = hass.data[DOMAIN][entry.entry_id]
+    assert "tivoo_workflow_runtime" not in hass.data
     manager = runtime["audio_session_manager"]
     session_id = "11111111-1111-4111-8111-111111111111"
     await manager.async_start_session(

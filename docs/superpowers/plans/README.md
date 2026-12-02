@@ -2,7 +2,7 @@
 
 ## 当前活动计划
 
-- [2026-12-02-tivoo-ha-native-workflow-implementation-plan.md](2026-12-02-tivoo-ha-native-workflow-implementation-plan.md)：`feature/tivoo-autonomous-workflows` 当前 B0–B5 主计划。继续该分支的新会话应先读取 [HA-Native Workflow 设计](../specs/2026-12-02-tivoo-ha-native-workflow-design.md)、[合同矩阵](../specs/2026-12-02-tivoo-ha-native-workflow-contract-matrix.md)、本计划，以及 [旧路线归档交接](../reports/2026-12-02-autonomous-workflow-redesign-archive.md)。新路线先真实资格 HA-MCP + OpenAI Agents SDK + OpenAI-compatible provider，再接入 Tivoo；原 B12–B21 不再执行。
+当前无继续执行中的 Workflow 批次计划。HA-native V1 已完成 B0–B6；后续新增能力或真实故障应建立新的专用计划，不继续扩展本计划。
 
 ## 历史计划归档
 
@@ -17,6 +17,10 @@
 - 当前架构入口见 [docs/README.md](../../README.md)。
 
 ## 归档索引
+
+### HA-Native Workflow V1
+
+- [2026-12-02-tivoo-ha-native-workflow-implementation-plan.md](2026-12-02-tivoo-ha-native-workflow-implementation-plan.md)：B0–B6 已完成并停止；最终状态见 [HA-Native Workflow V1 验收](../reports/2026-12-02-ha-native-workflow-v1-acceptance.md)。
 
 ### Autonomous Workflow 旧平台路线
 

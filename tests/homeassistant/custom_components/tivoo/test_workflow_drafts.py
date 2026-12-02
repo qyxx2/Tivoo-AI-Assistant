@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-from custom_components.tivoo.workflows.command import WorkflowCommandError
 from custom_components.tivoo.workflows.drafts import DraftStore
+from custom_components.tivoo.workflows.errors import WorkflowCommandError
 from custom_components.tivoo.workflows.interaction import ForegroundTaskState
 
 

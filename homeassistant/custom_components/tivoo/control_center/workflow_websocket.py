@@ -10,7 +10,7 @@ import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from ..workflows.command import WorkflowCommandError
+from ..workflows.errors import WorkflowCommandError
 from ..workflows.native_client import NativeWorkflowError
 from ..workflows.orchestrator import WorkflowOrchestrator
 

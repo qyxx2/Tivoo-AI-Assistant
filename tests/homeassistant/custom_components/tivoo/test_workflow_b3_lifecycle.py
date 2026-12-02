@@ -6,8 +6,8 @@ import asyncio
 from copy import deepcopy
 
 import pytest
-from custom_components.tivoo.workflows.command import WorkflowCommandError
 from custom_components.tivoo.workflows.drafts import DraftStore
+from custom_components.tivoo.workflows.errors import WorkflowCommandError
 from custom_components.tivoo.workflows.orchestrator import WorkflowOrchestrator
 
 

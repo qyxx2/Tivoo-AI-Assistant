@@ -240,35 +240,24 @@ Bridge 返回 `QwenResult`，保留精确最终文本和 turn/response identity�
 只有未来 B8.6 的授权调用者可以设置该标志；当前 Satellite 不解析问号，不发 0x27。
 旧 owner 的重复 close 不关闭已保留的连接；超时、异常及 unload 均关闭。
 
-## Autonomous Workflow B10（代码交付，未部署）
+## HA-native Workflow 工具（当前）
 
-B10 在现有 HA Assist 工具面增加以下原始工具名候选，继续使用同一 MCP server：
+当前 HA Assist/Qwen 工具面只保留五个工作流只读工具：
 
 - `tivoo__workflow_search` / `tivoo__workflow_get` / `tivoo__workflow_list`
 - `tivoo__workflow_recent_runs` / `tivoo__workflow_run_get`
-- `tivoo__workflow_recent_voice_links`
-- `tivoo__handoff_workflow_request` / `tivoo__delegate_reasoning`
 
-前六个工具只读取当前 HA 全局 WorkflowRuntime 的 Registry/Run Journal 或同 endpoint 的
-Interaction Link 权威回读，不读取某个 ConfigEntry 的 first-entry 缓存。查询不调用 Deep
-Reasoner，也不返回完整 IR、动作参数、Journal、输出大对象或其他 endpoint 的 pending。
-缺少 runtime/Journal/Link/endpoint identity 时返回 `unavailable`；事实缺失保留 null/unknown。
-search/list/recent_runs/voice_links 的 limit 分别为 10/50/20/10；run history 支持
-`before`（前页最后一个 run/event ID）。结果按 UTF-8 序列化限制 32 KiB，裁剪显式标记
-`truncated`，分页游标跟随最后实际返回的行。list/search 受现有 ReadService 上限约束，
-不声称可翻阅完整 Registry。多候选只提供 presentation，不授权模型自行选择，后续选择
-交互由后端负责。B9 Link 尚未装配时，recent_voice_links 明确不可用，不虚构记录。
+这些工具通过 HA-native workflow-agent 读取 Home Assistant Automation 配置与 HA Trace 事实；
+不再读取 Tivoo 自建 WorkflowRuntime、Registry、Run Journal 或 Interaction Link。查询不调用
+Planner/provider，不返回完整动作参数或原始 Trace 大对象；失败时返回明确
+`unavailable/not_found/unknown`，不会把空结果伪装成成功。结果仍按 UTF-8 32 KiB 上限裁剪，
+多候选只返回 presentation，模型不能自行猜选内部 ID。
 
-handoff/delegate 只接受 original_user_text、reason、source_turn_id，不接受 IR、candidate、
-expected_revision 或 mutation；B10 仅返回带 request_id 的明确不可用占位，尚未受理云端任务、
-创建正式 Draft 或提交工作流。完整状态机与 Reasoner 装配属于后续 owning batches。
+工作流创建/修改由本地 capability router 直接进入后台 workflow-agent Planner，Qwen 不作为
+路由权威，也不直接创建工作流。启用/停用/运行/删除和确认提交走确定性 HA-native 管理路径。
+`workflow_recent_voice_links`、旧 `handoff_workflow_request` / `delegate_reasoning` 已随
+legacy Runtime/B10 平台路线退出，不应加入 allowlist。
 
-STT 后 pending 交互优先，其次现有确定性 local intent、WORKFLOW_READ、工作流创建/修改、
-深度分析，剩余走原 Qwen FAST。route/features/duration_ms 附着当前 turn，并进入既有
-Control Center technical log，不进入 PCM 热路径。WORKFLOW_READ 由 Python 直接读权威数据；
-由于冻结资格仍未证明 Qwen 单轮禁工具/verbatim，使用确定性文本和现有 HA 本地 TTS owner，
-不将权威 facts 交给有工具权限的 Qwen 重新规划；不把生成文本视为播放完成。
-
-生产仍需后续批次按实际 NAS `tools/list` 核对 exact names、现有总工具数及 64-policy 上限，
-然后更新明确 allowlist。保留 32 KiB result、每工具每轮 2 次等既有限制，不能用通配绕过。
-本批没有修改 NAS allowlist、Prompt、Token、环境变量，未部署或重启服务，未进行有声测试。
+LOCAL/FAST 请求继续沿既有本地/Qwen 路径；WORKFLOW_READ/MANAGE 不调用 Planner；
+WORKFLOW_PLAN 的 Planner 延迟与语音 ACK 分离。现有 MCP 工具总数测试和明确 allowlist
+必须以当前代码发现结果为准，不使用通配符扩大权限。

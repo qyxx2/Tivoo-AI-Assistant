@@ -7,48 +7,16 @@ import json
 import os
 import re
 import stat
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
-from ..const import WORKFLOW_RUNTIME_DATA
-from .command import WorkflowCommandError
-from .interaction import PendingSelectionV1
+from .errors import WorkflowCommandError
 
 MAX_RESULT_BYTES = 32 * 1024
 _NATIVE_ORCHESTRATOR_DATA = "tivoo_ha_native_workflow_orchestrator"
-_SUMMARY_FIELDS = (
-    "workflow_id",
-    "revision",
-    "name",
-    "enabled",
-    "lifecycle",
-    "runtime_status",
-    "registration_status",
-    "next_run_at",
-    "next_run_reason",
-    "active_run_count",
-    "recent_run_summary",
-    "audit_health",
-)
-_RUN_FIELDS = (
-    "run_id",
-    "event_id",
-    "workflow_id",
-    "workflow_revision",
-    "workflow_name_snapshot",
-    "started_at",
-    "finished_at",
-    "status",
-    "duration_ms",
-    "step_count",
-    "completed_count",
-    "result_summary",
-    "error",
-    "announcement_status",
-)
 
 
 def bounded_result(data: dict[str, Any]) -> dict[str, Any]:
@@ -1124,24 +1092,13 @@ class WorkflowOrchestrator:
             await self._native_drafts.async_update(draft_id, status="committed")
         return result
 
-    @property
-    def runtime(self):
-        runtime = self._hass.data.get(WORKFLOW_RUNTIME_DATA)
-        return runtime if runtime and runtime.status == "loaded" else None
-
     async def endpoint_state(self, endpoint_id: str) -> dict[str, Any]:
-        runtime = None
         drafts = self._native_drafts
-        if drafts is None:
-            runtime = self.runtime
-            drafts = getattr(runtime, "drafts", None)
         if drafts is None:
             return {}
         try:
             draft = await drafts.async_foreground(endpoint_id)
         except Exception:  # noqa: BLE001 - fail closed before local side effects
-            return {"pending_interaction": "unavailable"}
-        if runtime is not None and self.runtime is not runtime:
             return {"pending_interaction": "unavailable"}
         if draft is None:
             return {}
@@ -1177,178 +1134,160 @@ class WorkflowOrchestrator:
             "reason": "reasoner_not_connected",
         }
 
+    @staticmethod
+    def _native_summary(row: dict[str, Any]) -> dict[str, Any]:
+        config = row.get("config") if isinstance(row.get("config"), dict) else {}
+        return {
+            "workflow_id": row.get("entity_id"),
+            "name": config.get("alias") or row.get("alias") or row.get("entity_id"),
+            "enabled": row.get("enabled"),
+            "runtime_status": "ready",
+            "config_hash": row.get("config_hash"),
+            "validation": row.get("validation"),
+            "references": row.get("references"),
+            "recent_run_summary": None,
+            "next_run_at": None,
+        }
+
+    @staticmethod
+    def _native_trace(row: dict[str, Any], *, name: str | None = None) -> dict[str, Any]:
+        state = row.get("state")
+        status = {
+            "running": "running",
+            "stopped": "accepted_unverified",
+            "failed": "failed",
+            "error": "failed",
+            "cancelled": "cancelled",
+        }.get(state, "unknown")
+        return {
+            "run_id": row.get("run_id"),
+            "workflow_name_snapshot": name,
+            "status": status,
+            "timestamp": row.get("timestamp"),
+        }
+
     async def async_read(
         self, operation: str, args: dict[str, Any], *, endpoint_id: str | None = None
     ) -> dict[str, Any]:
-        runtime = self.runtime
-        reads = getattr(runtime, "read_service", None)
-        if reads is None:
-            return {"status": "unavailable", "reason": "read_service_unavailable"}
+        del endpoint_id
+        client = self._native_client
+        if client is None:
+            return {"status": "unavailable", "reason": "workflow_agent_unavailable"}
         try:
-            if operation == "workflow_list":
-                rows = await reads.async_list(**args)
-                data = {"status": "ok", "items": [self._summary(row) for row in rows]}
-            elif operation == "workflow_search":
-                rows = await reads.async_search(args["query"], limit=10)
-                multiple = len(rows) > 1
-                limit = args.get("limit", 10)
-                data = {
-                    "status": "ok",
-                    "selection_required": multiple,
-                    "truncated": len(rows) >= 10 or len(rows) > limit,
-                    "items": [
-                        {
-                            "presentation_id": str(index + 1),
-                            "display_summary": {
-                                "name": row["name"],
-                                "runtime_status": row["runtime_status"],
-                            },
-                        }
-                        for index, row in enumerate(rows[:limit])
-                    ]
-                    if multiple
-                    else [self._summary(row) for row in rows],
-                }
-            elif operation == "workflow_get":
-                row = await reads.async_get(**args)
-                definition = row["definition"]
-                data = {
-                    "status": "ok",
-                    "item": self._summary(
-                        {
-                            **definition,
-                            **{
-                                key: value
-                                for key, value in row.items()
-                                if key != "definition"
-                            },
-                        }
-                    ),
-                }
-            elif operation in {"workflow_recent_runs", "workflow_run_get"}:
-                journal = getattr(runtime, "run_journal", None)
-                if journal is None:
-                    return {
-                        "status": "unavailable",
-                        "reason": "run_journal_unavailable",
-                    }
-                if operation == "workflow_recent_runs":
-                    filters = {
-                        key: args[key]
-                        for key in ("workflow_id", "status")
-                        if key in args
-                    }
-                    rows = await journal.async_recent_runs(
-                        filters, limit=args.get("limit", 20), before=args.get("before")
-                    )
+            if operation in {"workflow_list", "workflow_search"}:
+                rows = await client.async_list()
+                summaries = [self._native_summary(row) for row in rows]
+                if operation == "workflow_list":
+                    enabled = args.get("enabled")
+                    if enabled is not None:
+                        summaries = [
+                            row for row in summaries if row.get("enabled") is enabled
+                        ]
+                    requested_status = args.get("runtime_status")
+                    if requested_status is not None and requested_status != "ready":
+                        summaries = []
+                    limit = args.get("limit", 50)
                     data = {
                         "status": "ok",
-                        "items": [self._run(row) for row in rows],
-                        "next_before": (rows[-1].run_id or rows[-1].event_id)
-                        if rows
-                        else None,
+                        "items": summaries[:limit],
+                        "truncated": len(summaries) > limit,
                     }
                 else:
-                    detail = await journal.async_run_detail(args["run_id"])
-                    data = (
-                        {
-                            "status": "ok",
-                            "item": self._run(detail.summary),
-                            "items": [
+                    query = args["query"].casefold()
+                    matches = [
+                        row
+                        for row in summaries
+                        if query in str(row.get("name") or "").casefold()
+                        or query in str(row.get("workflow_id") or "").casefold()
+                    ]
+                    limit = args.get("limit", 10)
+                    multiple = len(matches) > 1
+                    data = {
+                        "status": "ok",
+                        "selection_required": multiple,
+                        "truncated": len(matches) > limit,
+                        "items": (
+                            [
                                 {
-                                    "step_id": event.step_id,
-                                    "event_type": event.event_type,
-                                    **{
-                                        key: event.payload[key]
-                                        for key in ("status", "result_summary", "error")
-                                        if key in event.payload
+                                    "presentation_id": str(index + 1),
+                                    "display_summary": {
+                                        "name": row["name"],
+                                        "enabled": row["enabled"],
                                     },
                                 }
-                                for event in detail.events
-                                if event.step_id is not None
-                            ],
-                            "truncated": detail.truncated,
-                        }
-                        if detail
-                        else {"status": "not_found"}
-                    )
-                if getattr(journal, "audit_health", "unknown") != "healthy":
-                    return {"status": "unavailable", "reason": "journal_audit_degraded"}
-            elif operation == "workflow_recent_voice_links":
-                data = await self._recent_reference(endpoint_id)
-                if "items" in data:
-                    data["truncated"] = len(data["items"]) > args.get("limit", 10)
-                    data["items"] = data["items"][: args.get("limit", 10)]
+                                for index, row in enumerate(matches[:limit])
+                            ]
+                            if multiple
+                            else matches[:limit]
+                        ),
+                    }
+            elif operation == "workflow_get":
+                detail = await client.async_get(args["workflow_id"])
+                data = {"status": "ok", "item": self._native_summary(detail)}
+            elif operation == "workflow_recent_runs":
+                if args.get("before") is not None:
+                    return {"status": "invalid_request"}
+                limit = args.get("limit", 20)
+                workflow_id = args.get("workflow_id")
+                if workflow_id:
+                    targets = [await client.async_get(workflow_id)]
+                else:
+                    targets = await client.async_list()
+                traces: list[dict[str, Any]] = []
+                for target in targets:
+                    entity_id = target.get("entity_id")
+                    if not isinstance(entity_id, str):
+                        continue
+                    name = (
+                        target.get("config", {}).get("alias")
+                        if isinstance(target.get("config"), dict)
+                        else target.get("alias")
+                    ) or entity_id
+                    for trace in await client.async_traces(entity_id, limit=min(limit, 50)):
+                        item = self._native_trace(trace, name=str(name))
+                        if args.get("status") is None or item["status"] == args["status"]:
+                            traces.append(item)
+                traces.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
+                data = {
+                    "status": "ok",
+                    "items": traces[:limit],
+                    "truncated": len(traces) > limit,
+                }
+            elif operation == "workflow_run_get":
+                run_id = args["run_id"]
+                found = None
+                for target in await client.async_list():
+                    entity_id = target.get("entity_id")
+                    if not isinstance(entity_id, str):
+                        continue
+                    name = target.get("alias") or entity_id
+                    for trace in await client.async_traces(entity_id, limit=50):
+                        if trace.get("run_id") == run_id:
+                            found = self._native_trace(trace, name=str(name))
+                            break
+                    if found is not None:
+                        break
+                data = (
+                    {"status": "ok", "item": found, "items": []}
+                    if found is not None
+                    else {"status": "not_found"}
+                )
             else:
                 return {"status": "invalid_request"}
-        except WorkflowCommandError as err:
-            return {"status": err.code}
-        except (ValueError, TypeError):
-            return {"status": "invalid_request"}
-        except Exception:  # noqa: BLE001 - preserve read failure as unavailable
+        except Exception as err:  # noqa: BLE001 - safe public failure boundary
+            code = getattr(err, "code", None)
+            if code == "not_found":
+                return {"status": "not_found"}
+            if isinstance(err, (ValueError, TypeError)):
+                return {"status": "invalid_request"}
             return {"status": "unavailable", "reason": "authority_read_failed"}
-        if self.runtime is not runtime:
-            return {"status": "unavailable", "reason": "runtime_changed"}
         return bounded_result(data)
-
-    async def _recent_reference(self, endpoint_id):
-        runtime = self.runtime
-        links = getattr(runtime, "interaction_links", None)
-        if links is None or endpoint_id is None:
-            return {"status": "unavailable", "reason": "interaction_links_unavailable"}
-        resolved = await links.resolve_recent(endpoint_id, "最近")
-        if self.runtime is not runtime:
-            return {"status": "unavailable", "reason": "runtime_changed"}
-        if links.degraded:
-            return {"status": "unavailable", "reason": "interaction_links_degraded"}
-        if isinstance(resolved, str) and resolved == "no_match":
-            return {"status": "not_found"}
-        if isinstance(resolved, PendingSelectionV1):
-            return {
-                "status": "ok",
-                "selection_required": True,
-                "items": resolved.presentations(),
-            }
-        if isinstance(resolved, dict) and "definition" in resolved:
-            return {
-                "status": "ok",
-                "item": self._summary(
-                    {
-                        **resolved["definition"],
-                        **{
-                            key: value
-                            for key, value in resolved.items()
-                            if key != "definition"
-                        },
-                    }
-                ),
-            }
-        if hasattr(resolved, "summary"):
-            return {"status": "ok", "item": self._run(resolved.summary)}
-        return {"status": "unknown"}
-
-    @staticmethod
-    def _summary(row):
-        result = {key: row.get(key) for key in _SUMMARY_FIELDS}
-        recent = result["recent_run_summary"]
-        result["recent_run_summary"] = (
-            WorkflowOrchestrator._run(recent) if isinstance(recent, dict) else None
-        )
-        return result
-
-    @staticmethod
-    def _run(row):
-        data = row if isinstance(row, dict) else asdict(row)
-        return {key: data[key] for key in _RUN_FIELDS if key in data}
 
     async def async_handle_read(
         self, text: str, *, endpoint_id: str
     ) -> AuthoritativeSpeechFacts:
         if re.search(r"刚刚|刚才|just now", text, re.IGNORECASE):
-            try:
-                data = bounded_result(await self._recent_reference(endpoint_id))
-            except Exception:  # noqa: BLE001 - never infer facts after IO failure
-                data = {"status": "unavailable", "reason": "authority_read_failed"}
+            data = {"status": "unknown", "reason": "explicit_workflow_name_required"}
         elif re.search(r"运行记录|最近.*(完成|运行)|recent.*run", text, re.IGNORECASE):
             args = {}
             query = self._name_query(text)

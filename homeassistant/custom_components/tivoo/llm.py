@@ -77,7 +77,6 @@ from .const import (
     SERVICE_SHOW_VISUALIZATION,
     SERVICE_START_COUNTDOWN,
     SERVICE_STOP_COUNTDOWN,
-    WORKFLOW_RUNTIME_DATA,
 )
 from .device_commands import AUDIO_SOURCES, GAME_CONTROLS, WEATHER_CODES
 from .rendering import FONT_NAMES
@@ -546,16 +545,13 @@ class _WorkflowTool(Tool):
         if llm_context.device_id:
             device = dr.async_get(hass).async_get(llm_context.device_id)
             if device:
-                runtime = hass.data.get(WORKFLOW_RUNTIME_DATA)
-                endpoints = getattr(runtime, "endpoint_registry", None)
+                loaded = hass.data.get(DOMAIN, {})
                 entries = {
-                    entry
-                    for entry in device.config_entries
-                    if endpoints and endpoints.get(entry)
+                    entry for entry in device.config_entries if entry in loaded
                 }
                 if len(entries) == 1:
                     endpoint_id = entries.pop()
-        orchestrator = WorkflowOrchestrator(hass)
+        orchestrator = await WorkflowOrchestrator.async_from_hass(hass)
         try:
             result = await orchestrator.async_read(
                 self.operation, args, endpoint_id=endpoint_id
@@ -613,10 +609,6 @@ def workflow_tools() -> list[Tool]:
             },
         ),
         _WorkflowTool("workflow_run_get", {probatio.Required("run_id"): identity}),
-        _WorkflowTool(
-            "workflow_recent_voice_links",
-            {probatio.Optional("limit"): _integer_range(1, 10)},
-        ),
     ]
 
 

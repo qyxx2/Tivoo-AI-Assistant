@@ -677,11 +677,11 @@ git commit -m "feat(control-center): manage ha-native tivoo workflows"
 - Create: `docs/superpowers/reports/2026-12-02-ha-native-workflow-v1-acceptance.md`
 - Update: `docs/README.md`, `docs/superpowers/plans/README.md`
 
-- [ ] **Step 1: Inventory legacy production data**
+- [x] **Step 1: Inventory legacy production data**
 
 Read real old Registry before shutdown. Record count and IDs. Do not assume it is empty.
 
-- [ ] **Step 2: Pre-cutover real functional acceptance with isolated Helpers**
+- [x] **Step 2: Pre-cutover real functional acceptance with isolated Helpers**
 
 At minimum:
 - time trigger + condition + multiple actions;
@@ -700,11 +700,11 @@ At minimum:
 
 Keep the legacy runtime recoverable. Pass these functional gates before changing any existing user workflow.
 
-- [ ] **Step 3: Migrate and cut over one workflow at a time**
+- [x] **Step 3: Migrate and cut over one workflow at a time**
 
 Record each original enabled state. Stage and verify the HA config and Label without enabling a second trigger path; if staging disabled is unavailable, disable the old definition before creating the replacement. Restore the original enabled state on the new side. On failure disable the replacement before restoring the old side. Record an empty inventory as a no-op.
 
-- [ ] **Step 4: RED double-runtime protection**
+- [x] **Step 4: RED double-runtime protection**
 
 ```python
 async def test_new_mode_does_not_start_legacy_scheduler():
@@ -714,31 +714,31 @@ async def test_new_mode_does_not_start_legacy_scheduler():
 
 Only flip this after migration evidence is complete.
 
-- [ ] **Step 5: Stop legacy runtime initialization**
+- [x] **Step 5: Stop legacy runtime initialization**
 
 Retain reused router/drafts/interaction. Remove imports/startup of Registry/Compiler/Runner/Scheduler/Run Journal.
 
-- [ ] **Step 6: Post-cutover real acceptance**
+- [x] **Step 6: Post-cutover real acceptance**
 
 Verify the old scheduler stays stopped after HA restart; a single Helper trigger causes one action and originally disabled rules stay disabled. Test provider-only and gateway outages separately against C046/C047, including management UI status, ordinary voice and an existing HA Automation. Resolve failed cutover checks before removing legacy components.
 
-- [ ] **Step 7: Provider portability smoke**
+- [x] **Step 7: Provider portability smoke**
 
 Change only model configuration to a second available OpenAI-compatible endpoint/model if one exists in the environment; otherwise record single-provider qualification without inventing portability evidence.
 
-- [ ] **Step 8: Full relevant regression**
+- [x] **Step 8: Full relevant regression**
 
 Run workflow_agent, Tivoo workflow/router/Draft, Control Center, local-intent, Qwen/satellite focused suites; compile/lint/diff checks.
 
-- [ ] **Step 9: Remove unused legacy code and retire Builder**
+- [x] **Step 9: Remove unused legacy code and retire Builder**
 
 After the preceding checks pass, search production imports and deployment consumers. Remove only unused modules and the unused Builder deployment; preserve migration data. Rerun the focused regressions after cleanup.
 
-- [ ] **Step 10: Write acceptance report**
+- [x] **Step 10: Write acceptance report**
 
 Explicit PASS/DEGRADED/UNAVAILABLE; record upstream HA-MCP/Agents SDK/provider/HA versions, whether optional local classifier was required, and measured stage latencies.
 
-- [ ] **Step 11: Commit**
+- [x] **Step 11: Commit**
 
 ```bash
 git add homeassistant services deploy tests docs
