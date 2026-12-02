@@ -1,5 +1,10 @@
 # Tivoo Autonomous Workflow Implementation Plan
 
+> **ARCHIVED / SUPERSEDED — 2026-12-02**
+> B0-B11.1 已有实现/资格证据，保留作为复用与历史参考；B12-B21 被 HA-native 新设计取代，未执行 checkbox 不再是当前 backlog。
+> 当前计划：`docs/superpowers/plans/2026-12-02-tivoo-ha-native-workflow-implementation-plan.md`。
+> 归档交接：`docs/superpowers/reports/2026-12-02-autonomous-workflow-redesign-archive.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (- [ ]) syntax for tracking.
 >
 > **Execution rule:** 按 B0 → B21 顺序执行。每个 Batch 必须在一个独立上下文中完成“读取设计/合同与 owning code → 必要的真实资格探测 → RED → 最小实现 → 聚焦测试 → 必要回归 → diff 复核 → 单独提交”，随后停止；不得在同一上下文顺手进入下一 Batch。

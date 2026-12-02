@@ -22,11 +22,12 @@
 - [B8.8 local-first 合同矩阵](superpowers/specs/2026-11-25-p6-8-b8-8-stt-local-intent-qwen-text-contract-matrix.md)：当前 STT/local/Qwen 路由合同。
 - [Tivoo Control Center 高层设计](superpowers/specs/2026-11-26-tivoo-control-center-design.md)：项目健康状态、对话/工具流水账、每轮与分链路耗时、Tivoo 基础控制及低开销观测边界。
 - [Tivoo Control Center 合同矩阵](superpowers/specs/2026-11-26-tivoo-control-center-contract-matrix.md)：冻结 turn 身份、总耗时/分段耗时、本地与 Qwen 工具事实来源、健康状态、持久化、筛选、前端与性能边界。
-- [Tivoo Autonomous Workflow 自主工作流设计](superpowers/specs/2026-11-30-tivoo-autonomous-workflow-design.md)：定义 Control Center 权威工作流管理、Registry/Run Journal 真实数据源、自然语言编排、复杂 HA/连接器/生成代码扩展以及 Qwen 主动播报边界。
-- [Tivoo Autonomous Workflow 合同矩阵](superpowers/specs/2026-11-30-tivoo-autonomous-workflow-contract-matrix.md)：冻结当前自主工作流实现必须遵守的 Registry、Runner、Builder、Reasoner、Connector、Announcement 与 Control Center 合同。
-- [Tivoo Autonomous Workflow 活动实施计划](superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md)：当前 `feature/tivoo-autonomous-workflows` 的 B0–B21 主计划；新会话继续本分支时以此确定当前批次和边界。
-- [Autonomous Workflow 外部前置资格报告](superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md)：记录真实 NAS/HA/provider/Qwen/TTS 外部能力、真实接口与已冻结 fallback。
-- [Autonomous Workflow Qualification 权威清单](superpowers/reports/evidence/autonomous-workflow-qualification.json)：**运行时资格状态的单一权威 manifest**。B0/Post-B0 详细 probe JSON 仅是证据来源；不得从旧 probe 单独推导当前资格状态。新会话若涉及 Builder/Reasoner/Connector/Announcement/HA Script 能力是否可用，应读取此文件并结合主计划。
+- [Tivoo HA-Native Natural-Language Workflow 设计](superpowers/specs/2026-12-02-tivoo-ha-native-workflow-design.md)：**当前工作流活动设计**。Home Assistant 原生 Automation/Script 为唯一事实与执行权威，直接整合 HA-MCP、bundled HA Agent Skills、OpenAI Agents SDK 与 OpenAI-compatible 模型；Tivoo 只维护 Router/Draft/确认/语音/Control Center。
+- [Tivoo HA-Native Workflow 合同矩阵](superpowers/specs/2026-12-02-tivoo-ha-native-workflow-contract-matrix.md)：冻结 HA authority、ownership Label、read-only Planner、deterministic commit、config_hash、Control Center/Voice 与故障隔离边界。
+- [Tivoo HA-Native Workflow 活动实施计划](superpowers/plans/2026-12-02-tivoo-ha-native-workflow-implementation-plan.md)：当前 `feature/tivoo-autonomous-workflows` 的 B0–B5 主计划；优先资格并直接复用 HA-MCP/Agents SDK，不继续旧 B12–B21 平台化路线。
+- [Autonomous Workflow 旧路线归档与重设计交接](superpowers/reports/2026-12-02-autonomous-workflow-redesign-archive.md)：记录原 B0–B11.1 已实现内容、B12–B21 被取代的原因、旧代码复用/退出策略。
+- [旧 Autonomous Workflow 外部前置资格报告](superpowers/reports/2026-11-30-autonomous-workflow-external-prerequisite-qualification.md)：旧平台路线的真实 NAS/HA/provider/Qwen/TTS 资格证据，保留作历史参考；新 HA-native 路径以新 B0 资格为准。
+- [旧 Autonomous Workflow Qualification 清单](superpowers/reports/evidence/autonomous-workflow-qualification.json)：旧平台 Runtime/Builder 等资格历史清单；不再作为新 HA-native 架构的生产门禁。
 - [Tivoo Control Center 实施计划](superpowers/plans/2026-11-26-tivoo-control-center-implementation-plan.md)：B1–B10 已收尾并归档；每批独立测试、复核和提交。
 - [Tivoo Control Center B10 验收](superpowers/reports/2026-11-26-tivoo-control-center-acceptance.md)：195 项专项通过，103 条合同映射、同环境基线回归对照、性能边界及浏览器/全量测试 GAP。
 - [Wake-Anchored Target Activity Guard V1 设计](superpowers/specs/2026-11-27-target-speaker-guard-v1-design.md)：以本次唤醒为临时 speaker anchor，在电视/多人声干扰下做 target activity 判定；不引入永久声纹身份。
@@ -45,7 +46,7 @@ homeassistant/custom_components/astrbot/ 与相关 P3/P4 资料保留用于历�
 
 ## 活动计划与计划归档
 
-当前活动计划是 [Tivoo Autonomous Workflow 实施计划](superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md)。除明确列在 `plans/README.md`“当前活动计划”中的文件外，[superpowers/plans/](superpowers/plans/) 下截至 2026-11-26 的旧计划统一归档。归档策略：
+当前活动计划是 [Tivoo HA-Native Workflow 实施计划](superpowers/plans/2026-12-02-tivoo-ha-native-workflow-implementation-plan.md)。原 [Autonomous Workflow B0–B21 计划](superpowers/plans/2026-11-30-tivoo-autonomous-workflow-implementation-plan.md) 已于 2026-12-02 归档：B0–B11.1 保留实现/证据参考，B12–B21 不再是 backlog。除明确列在 `plans/README.md`“当前活动计划”中的文件外，[superpowers/plans/](superpowers/plans/) 下旧计划统一按归档语义处理。归档策略：
 
 - [x]：后来能够由实现提交、测试、验收报告或生产证据确认完成。
 - [ ]：历史上没有执行/没有完整验收，或已被后续架构替代。

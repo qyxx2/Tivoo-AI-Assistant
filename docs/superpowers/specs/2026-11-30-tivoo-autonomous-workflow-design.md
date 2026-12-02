@@ -1,5 +1,9 @@
 # Tivoo Autonomous Workflow 自主工作流设计
 
+> **ARCHIVED / SUPERSEDED — 2026-12-02**
+> 本文描述原“自建自主工作流平台”路线，保留作为 B0-B11.1 已实现代码与历史决策参考；不再是活动设计，原 B12-B21 不再继续执行。
+> 当前设计：`docs/superpowers/specs/2026-12-02-tivoo-ha-native-workflow-design.md`。
+
 > 日期：2026-11-30
 > 基线：`main@e7e6cf5`
 > 功能分支：`feature/tivoo-autonomous-workflows`

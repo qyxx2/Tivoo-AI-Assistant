@@ -1,5 +1,9 @@
 # Tivoo Autonomous Workflow 自主工作流合同矩阵
 
+> **ARCHIVED / SUPERSEDED — 2026-12-02**
+> 本合同矩阵只用于解释 B0-B11.1 历史实现与测试；不再约束后续开发，原 B12-B21 合同不再构成 backlog。
+> 当前合同：`docs/superpowers/specs/2026-12-02-tivoo-ha-native-workflow-contract-matrix.md`。
+
 日期：2026-11-30
 分支：feature/tivoo-autonomous-workflows
 上位设计：docs/superpowers/specs/2026-11-30-tivoo-autonomous-workflow-design.md
