@@ -1,0 +1,183 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-02T15:46:53+08:00",
+  "scope": "HA-native workflow B0 qualification only",
+  "status": "verified",
+  "environment": {
+    "branch": "feature/tivoo-autonomous-workflows",
+    "baseline_head": "d8e08c7a040dd8abeb08b7ce12846b78030c320a",
+    "nas": "Synology DS920",
+    "production_ha_core": "2026.11.0",
+    "production_ha_image": "ghcr.io/home-assistant/home-assistant:2026.11.0"
+  },
+  "ha_mcp": {
+    "upstream": "homeassistant-ai/ha-mcp",
+    "upstream_version": "9.3.0",
+    "upstream_source_commit": "3f34d3f4c72e85a9ec7fd596efe66bcfe32d08d9",
+    "production_in_process_integration_installed": false,
+    "production_write_qualification_performed": false,
+    "in_process_credential_requirement": "long-lived Home Assistant access token belonging to an active administrator",
+    "existing_candidate_credential": {
+      "source": "existing HA_MCP_AUTHORIZATION used by qwen-audio-agent",
+      "value_recorded": false,
+      "websocket_authentication": "verified",
+      "is_admin": false,
+      "qualification_for_administrative_writes": "rejected"
+    },
+    "standalone_read_probe": {
+      "status": "verified",
+      "transport": "streamable_http",
+      "ha_mcp_endpoint": "loopback-only ephemeral http://127.0.0.1:18086/mcp",
+      "home_assistant_path": "SSH loopback tunnel to production HA",
+      "tool_count": 77,
+      "skill_guide": "verified",
+      "skill_guide_chars": 23749,
+      "entity_search": "verified",
+      "query": "tivoo"
+    },
+    "isolated_admin_crud": {
+      "status": "verified",
+      "ha_image": "ghcr.io/home-assistant/home-assistant:2026.11.0",
+      "ha_mcp_endpoint": "loopback-only ephemeral http://127.0.0.1:18087/mcp",
+      "administrator_credential_created": true,
+      "administrator_credential_ttl_days": 1,
+      "administrator_credential_value_recorded": false,
+      "helper_entity_id": "input_boolean.tivoo_b0_probe",
+      "label_id": "tivoo_workflow_b0_probe",
+      "automation_entity_id": "automation.tivoo_b0_probe",
+      "label_assignment_verified": true,
+      "false_condition_helper_actions": 0,
+      "false_trace_state": "stopped",
+      "false_trace_script_execution": "failed_conditions",
+      "initial_config_hash_present": true,
+      "update_with_config_hash_verified": true,
+      "stale_config_hash_rejected": true,
+      "stale_error_code": "SERVICE_CALL_FAILED",
+      "config_hash_changed_after_update": true,
+      "true_condition_helper_action_verified": true,
+      "true_trace_verified": true,
+      "true_trace_state": "stopped",
+      "true_trace_script_execution": "finished",
+      "delete_not_found_verified": true,
+      "label_read_verified": true
+    },
+    "in_process_integration": {
+      "status": "verified",
+      "location": "disposable same-version Home Assistant on the real NAS",
+      "custom_component_installed": true,
+      "server_port": 9584,
+      "connection_url_template": "http://127.0.0.1:9584/<secret-path>",
+      "exact_secret_path_recorded": false,
+      "direct_access_scope": "loopback",
+      "transport": "streamable_http",
+      "internal_home_assistant_authentication": "disposable administrator LLAT",
+      "administrator_credential_value_recorded": false,
+      "tool_count": 77,
+      "required_tool_catalog": "verified",
+      "skill_guide": "verified",
+      "skill_guide_chars": 23749
+    },
+    "required_tool_names_live_catalog_verified": [
+      "ha_get_skill_guide",
+      "ha_search",
+      "ha_get_state",
+      "ha_config_get_automation",
+      "ha_config_set_automation",
+      "ha_config_remove_automation",
+      "ha_get_automation_traces",
+      "ha_config_get_label",
+      "ha_config_set_label",
+      "ha_set_entity"
+    ],
+    "skill_guide": "verified",
+    "entity_search": "verified",
+    "automation_crud": "verified",
+    "traces": "verified",
+    "labels": "verified",
+    "run_semantics": {
+      "config_set_run_actions_skips_conditions": true,
+      "qualified_condition_respecting_run": "ha_call_service(domain=automation, service=trigger, data.skip_condition=false)",
+      "false_condition_zero_helper_actions_verified": true,
+      "true_condition_helper_action_verified": true
+    },
+    "write_best_practice_gate": {
+      "status": "verified",
+      "behavior": "strict write calls require the current BestPracticeKey after reading the relevant skill guide",
+      "key_value_recorded": false
+    },
+    "disposable_automation_created": true,
+    "leftover_disposable_automation": false
+  },
+  "provider": {
+    "openai_compatible": "verified",
+    "base_url_fingerprint": {
+      "host": "dashscope.aliyuncs.com",
+      "sha256_12": "5891aed827c4"
+    },
+    "model": "qwen3.8-flash",
+    "credential_present": true,
+    "credential_value_recorded": false,
+    "chat_completions_mcp_tool_loop": "verified",
+    "responses_mcp_tool_loop": "verified",
+    "selected_api_mode": "responses",
+    "selected_api_mode_reason": "Exact provider/model completed an Agents SDK Responses run that invoked the live read-only HA-MCP ha_search tool and returned JSON; no write tool was visible."
+  },
+  "planner": {
+    "openai_agents_sdk_version": "0.26.2",
+    "openai_python_version": "3.62.2",
+    "mcp_python_version": "2.3.0",
+    "mcp_server_streamable_http_api": "verified",
+    "static_tool_filter_api": "verified",
+    "agents_sdk_provider": "verified",
+    "read_only_tool_filter": "verified",
+    "mcp_read_tool_loop": "verified",
+    "write_tools_excluded_from_live_agent_catalog": "verified",
+    "visible_tools": [
+      "ha_get_skill_guide",
+      "ha_get_state",
+      "ha_search"
+    ],
+    "chat_completions_tool_calls": [
+      "ha_search"
+    ],
+    "responses_tool_calls": [
+      "ha_search"
+    ]
+  },
+  "isolated_environment": {
+    "same_ha_image_started_on_real_nas": true,
+    "ha_mcp_custom_component_copied": true,
+    "memory_limit_mib": 768,
+    "maximum_observed_memory_mib": 435.1,
+    "isolated_ha_restarts": 2,
+    "temporary_ipv6_ssh_proxy_used_for_dependency_install": true,
+    "production_proxy_configuration_changed": false,
+    "household_integrations_or_devices_operated": false,
+    "cleanup_requested": true,
+    "cleanup_verified": true,
+    "container_present_after_cleanup": false,
+    "temporary_directory_present_after_cleanup": false
+  },
+  "safety": {
+    "avr_operated": false,
+    "tivoo_audio_played": false,
+    "household_entity_operated": false,
+    "production_ha_restarted": false,
+    "nas_stress_tested": false,
+    "secrets_recorded_in_evidence": false
+  },
+  "warnings": [
+    {
+      "id": "HA-MCP-AUTHLIB-COMPAT",
+      "status": "non_blocking_for_b0",
+      "observation": "Installing ha-mcp 9.3.0 into the disposable Home Assistant image pulled authlib 1.9.10 while the image also contains pysenz 1.1.2 declaring authlib<1.8.0. The in-process HA-MCP server still started and passed its MCP/tool probe.",
+      "production_note": "Do not manually pip-inject HA-MCP into production. Use the integration's supported requirement path and separately verify compatibility first if the production HA uses an integration that depends on pysenz."
+    }
+  ],
+  "blockers": [],
+  "development_baseline": {
+    "full_pytest": "environment_failure",
+    "error": "RuntimeError: httpx was already imported; call alias_httpx() before any import httpx",
+    "action": "Not modified in B0 because this is a pre-existing test-environment import-order failure unrelated to the qualification implementation."
+  }
+}
