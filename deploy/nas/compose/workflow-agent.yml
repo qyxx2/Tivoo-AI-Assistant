@@ -1,0 +1,24 @@
+services:
+  workflow-agent:
+    build:
+      context: ../../../services/workflow_agent
+    image: "${WORKFLOW_AGENT_IMAGE:-local/tivoo-workflow-agent:b1}"
+    restart: unless-stopped
+    cpu_shares: 128
+    mem_limit: 256m
+    environment:
+      WORKFLOW_AGENT_HOST: "0.0.0.0"
+      WORKFLOW_AGENT_PORT: "8081"
+      WORKFLOW_AGENT_TOKEN: "${WORKFLOW_AGENT_TOKEN:?Set WORKFLOW_AGENT_TOKEN}"
+      HA_MCP_URL: "${HA_MCP_URL:?Set HA_MCP_URL}"
+      HA_MCP_AUTHORIZATION: "${HA_MCP_AUTHORIZATION:-}"
+      HA_MCP_TIMEOUT_SECONDS: "${HA_MCP_TIMEOUT_SECONDS:-15}"
+    expose:
+      - "8081"
+    networks:
+      - ha
+
+networks:
+  ha:
+    external: true
+    name: "${HA_DOCKER_NETWORK:?Set HA_DOCKER_NETWORK to the dedicated internal Docker network}"
