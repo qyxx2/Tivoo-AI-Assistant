@@ -1,5 +1,7 @@
 # Autonomous Workflow B11 Builder Qualification
 
+> **B11.1 更正（2026-12-02）：** 本报告保留 B11 当时的历史验收记录，但其中“live Manifest `ready=true` / skills 11 verified / tools 10/10 即足以代表完整 Builder ready”的结论已被 B11.1 实机复核推翻。当前权威结论见 [B11.1 qualification correction](2026-12-02-autonomous-workflow-b11-1-qualification-correction.md)：Manifest 固定覆盖 22 个 canonical tools，当前 10 verified + 12 unavailable/planned_b12，skills 4 verified + 10 unverified + 1 unavailable，最终 live `ready=false`。B11 的 workspace/security/provider 基础事实仍有效，资源数值与 image digest 已由 B11.1 新实测快照替换。
+
 - 日期：2026-12-02（Asia/Shanghai）。
 - 分支：`feature/tivoo-autonomous-workflows`；基线：`f638650`（B10）。
 - 范围：仅 B11。建立 Workflow Builder service / task workspace、完成 tool / skill / provider / resource / network 真实资格并生成 Builder Manifest；没有进入 B12 Broker，也没有让 Deep Reasoner 创建或发布正式 workflow。

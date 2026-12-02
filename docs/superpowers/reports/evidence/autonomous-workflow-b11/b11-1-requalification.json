@@ -1,0 +1,89 @@
+{
+  "task_session_id": "b11-1-final-qualification",
+  "tools": {
+    "skill_list": {
+      "ok": true,
+      "count": 15
+    },
+    "skill_read": {
+      "ok": true,
+      "verified_refs": [
+        "superpowers/using-superpowers",
+        "superpowers/test-driven-development",
+        "superpowers/executing-plans",
+        "superpowers/verification-before-completion"
+      ]
+    },
+    "workspace_write_test": {
+      "bytes": 68
+    },
+    "workspace_test_red": {
+      "returncode": 2
+    },
+    "workspace_write_impl": {
+      "bytes": 30
+    },
+    "workspace_patch": {
+      "patched": true
+    },
+    "workspace_read": {
+      "ok": true,
+      "content": "def add(a, b):\n    return a + b\n"
+    },
+    "workspace_test_green": {
+      "returncode": 0
+    },
+    "workspace_exec": {
+      "returncode": 0
+    },
+    "workspace_git_status": {
+      "returncode": 0,
+      "stdout": "?? src/\n?? tests/\n"
+    },
+    "workspace_git_diff": {
+      "returncode": 0
+    },
+    "workspace_git_commit": {
+      "returncode": 0
+    }
+  },
+  "skills": {
+    "superpowers/using-superpowers": {
+      "loader_verified": true,
+      "content_bytes": 3192
+    },
+    "superpowers/test-driven-development": {
+      "loader_verified": true,
+      "content_bytes": 9578
+    },
+    "superpowers/executing-plans": {
+      "loader_verified": true,
+      "content_bytes": 18103
+    },
+    "superpowers/verification-before-completion": {
+      "loader_verified": true,
+      "content_bytes": 3646
+    }
+  },
+  "qualified_direct_tool_ids": [
+    "workspace_read",
+    "workspace_write",
+    "workspace_patch",
+    "workspace_exec",
+    "workspace_test",
+    "workspace_git_status",
+    "workspace_git_diff",
+    "workspace_git_commit",
+    "skill_list",
+    "skill_read"
+  ],
+  "verified_skill_refs": [
+    "superpowers/using-superpowers",
+    "superpowers/test-driven-development",
+    "superpowers/executing-plans",
+    "superpowers/verification-before-completion"
+  ],
+  "result": "pass",
+  "validated_at": "2026-12-02T02:40:02.109715Z",
+  "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+}

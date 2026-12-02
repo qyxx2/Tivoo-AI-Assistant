@@ -129,12 +129,12 @@ async def test_idempotency_survives_reload_and_later_update(system):
     )
     from custom_components.tivoo.workflows.registry import WorkflowRegistry
 
-    service, _registry, adapter, events, reconciles, _, _ = system
+    service, _registry, adapter, events, reconciles, _, clock = system
     request = rid()
     first = await service.async_create(_workflow(), request, "control_center")
     await service.async_update(first.workflow_id, 1, {"name": "new"}, rid(), "voice")
     reloaded = WorkflowRegistry(await adapter.async_load())
-    restarted = WorkflowCommandService(reloaded, adapter)
+    restarted = WorkflowCommandService(reloaded, adapter, now=lambda: clock[0])
     replay = await restarted.async_create(_workflow(), request, "control_center")
     assert replay.committed_revision == 1
     assert replay.committed_workflow.name == "persisted"
@@ -345,7 +345,7 @@ async def test_disabled_missing_requirements_need_explicit_user_consent(system):
 
 
 async def test_receipts_keep_only_latest_512(system):
-    service, registry, adapter, *_ = system
+    service, registry, adapter, *_rest, clock = system
     # Seed through the production serializer to avoid 513 executor writes.
     first_request = rid()
     first = await service.async_create(_workflow(), first_request, "voice")
@@ -360,7 +360,7 @@ async def test_receipts_keep_only_latest_512(system):
     loaded = RegistrySnapshotV1.from_dict(snapshot)
     await adapter.async_commit(loaded)
     restored = WorkflowRegistry(await adapter.async_load())
-    service = WorkflowCommandService(restored, adapter)
+    service = WorkflowCommandService(restored, adapter, now=lambda: clock[0])
     await service.async_delete(first.workflow_id, 1, rid(), "voice")
     assert len(restored.snapshot.recent_mutation_receipts) == 512
     assert first_request not in restored.snapshot.recent_mutation_receipts
@@ -465,7 +465,7 @@ async def test_replay_preserves_complete_acknowledgement_with_failed_observers(s
     from custom_components.tivoo.workflows.command import WorkflowCommandService
     from custom_components.tivoo.workflows.registry import WorkflowRegistry
 
-    service, _registry, adapter, *_ = system
+    service, _registry, adapter, *_rest, clock = system
     first = await create(system)
 
     async def fail(*args):
@@ -477,7 +477,9 @@ async def test_replay_preserves_complete_acknowledgement_with_failed_observers(s
     replay = await service.async_delete(first.workflow_id, 1, request, "voice")
     assert replay == original
     restored = WorkflowCommandService(
-        WorkflowRegistry(await adapter.async_load()), adapter
+        WorkflowRegistry(await adapter.async_load()),
+        adapter,
+        now=lambda: clock[0],
     )
     assert (
         await restored.async_delete(first.workflow_id, 1, request, "voice") == original

@@ -245,7 +245,7 @@ def test_manifest_ready_uses_only_qualified_records_and_contains_no_secret_value
         network_facts={"mode": "internal", "public_egress": False},
     )
 
-    assert manifest["ready"] is True
+    assert manifest["ready"] is False
     assert manifest["builder_image"] == "sha256:test"
     assert manifest["environment_id"] == "test-builder"
     assert manifest["resource_facts"]["pids_limit"] is None
@@ -253,6 +253,40 @@ def test_manifest_ready_uses_only_qualified_records_and_contains_no_secret_value
     assert manifest["resource_facts"]["observed_test_pids"] == 2
     assert manifest["network_facts"]["public_egress"] is False
     by_tool = {row["capability_id"]: row for row in manifest["tool_records"]}
+    canonical = {
+        "builder.tool.skill_list",
+        "builder.tool.skill_read",
+        "builder.tool.workspace_read",
+        "builder.tool.workspace_write",
+        "builder.tool.workspace_patch",
+        "builder.tool.workspace_exec",
+        "builder.tool.workspace_test",
+        "builder.tool.workspace_git_status",
+        "builder.tool.workspace_git_diff",
+        "builder.tool.workspace_git_commit",
+        "builder.tool.workflow_search",
+        "builder.tool.workflow_get",
+        "builder.tool.workflow_runs",
+        "builder.tool.capability_search",
+        "builder.tool.capability_get_schema",
+        "builder.tool.ha_entity_search",
+        "builder.tool.ha_service_schema",
+        "builder.tool.connector_schema",
+        "builder.tool.credential_availability",
+        "builder.tool.docs_search",
+        "builder.tool.docs_read",
+        "builder.tool.validation_run",
+    }
+    assert set(by_tool) == canonical
+    for capability_id in (
+        "builder.tool.workflow_search",
+        "builder.tool.capability_search",
+        "builder.tool.validation_run",
+    ):
+        assert by_tool[capability_id]["status"] == "unavailable"
+        assert "planned_b12" in by_tool[capability_id]["limitations"]
+        assert "input_schema" in by_tool[capability_id]
+        assert "output_schema" in by_tool[capability_id]
     assert by_tool["builder.tool.workspace_read"]["input_schema"] == {
         "type": "object",
         "properties": {"path": {"type": "string"}},

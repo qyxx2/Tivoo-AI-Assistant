@@ -1,5 +1,5 @@
 {
-  "validated_at": "2026-12-02T02:05:00+08:00",
+  "validated_at": "2026-12-02T02:40:02.109715Z",
   "environment": {
     "nas": "192.168.3.94",
     "docker": "20.10.3",
@@ -8,7 +8,7 @@
     "host_memory_bytes": 3984138240
   },
   "builder": {
-    "image_digest": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+    "image_digest": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
     "container_status": "running",
     "health": "healthy",
     "memory_limit_bytes": 536870912,
@@ -17,9 +17,9 @@
     "cpu_hard_limit_supported": false,
     "pids_limit_supported": false,
     "pids_limit_runtime_value": null,
-    "observed_idle_memory_mib": 29.1,
-    "observed_test_peak_memory_mib": 100.6,
-    "observed_test_peak_cpu_percent": 100,
+    "observed_idle_memory_mib": 29.83,
+    "observed_test_peak_memory_mib": 78.46,
+    "observed_test_peak_cpu_percent": 97.58,
     "observed_test_pids_via_docker_top": 3,
     "docker_stats_pids_reliable": false
   },
@@ -44,8 +44,9 @@
     "provider_secret_exposed_to_builder": false
   },
   "live_probes": {
-    "manifest_ready": true,
+    "manifest_ready": false,
     "tools_verified": 10,
+    "tools_unavailable": 12,
     "cross_task_uid_read_blocked": true,
     "path_traversal_blocked": true,
     "non_allowlisted_exec_blocked": true,
@@ -53,7 +54,9 @@
     "skill_process_red_returncode": 2,
     "skill_process_green_returncode": 0,
     "skill_process_compile_and_commit": true,
-    "final_digest_resource_test_returncode": 0
+    "final_digest_resource_test_returncode": 0,
+    "final_digest_tool_skill_requalification": true,
+    "final_digest_requalification_evidence": "b11-1-requalification.json"
   },
   "provider_recheck": {
     "post_b0_endpoint_match": true,
@@ -66,13 +69,35 @@
     "runtime_binding_limitation": "persistent_reasoning_gateway_wiring_owned_by_b13"
   },
   "skill_ruling": {
-    "verified": 11,
-    "unverified": 3,
+    "verified": 4,
+    "unverified": 10,
     "unavailable": 1,
+    "verified_skills": [
+      "using-superpowers",
+      "test-driven-development",
+      "executing-plans",
+      "verification-before-completion"
+    ],
+    "downgraded_without_independent_simulation": [
+      "brainstorming",
+      "finishing-a-development-branch",
+      "receiving-code-review",
+      "systematic-debugging",
+      "using-git-worktrees",
+      "writing-plans",
+      "writing-skills"
+    ],
     "requesting_code_review": "unavailable_without_reviewer_subagent_dispatch"
   },
   "fingerprint_ruling": {
     "stale_tool_and_skill_records_are_downgraded": true,
-    "final_builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+    "final_builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+  },
+  "b11_1_ready_ruling": {
+    "ready": false,
+    "reason": "canonical discovery and validation tools owned by B12 remain unavailable",
+    "canonical_tool_records": 22,
+    "verified_direct_builder_tools": 10,
+    "planned_b12_unavailable_tools": 12
   }
 }

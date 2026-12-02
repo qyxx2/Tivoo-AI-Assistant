@@ -4,22 +4,24 @@
       "capability_id": "builder.skill.brainstorming",
       "skill_ref": "superpowers/brainstorming",
       "uri": "superpowers://7.0.1/brainstorming",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "workflow_create",
         "workflow_revise",
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/brainstorming"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -36,9 +38,9 @@
         "not_qualified_in_b11"
       ],
       "evidence_refs": [],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -55,9 +57,9 @@
         "not_qualified_in_b11"
       ],
       "evidence_refs": [],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -74,11 +76,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/executing-plans"
+        "evidence://b11.1/final-requalification#skill/executing-plans"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -86,20 +88,22 @@
       "capability_id": "builder.skill.finishing-a-development-branch",
       "skill_ref": "superpowers/finishing-a-development-branch",
       "uri": "superpowers://7.0.1/finishing-a-development-branch",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/finishing-a-development-branch"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -107,20 +111,22 @@
       "capability_id": "builder.skill.receiving-code-review",
       "skill_ref": "superpowers/receiving-code-review",
       "uri": "superpowers://7.0.1/receiving-code-review",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/receiving-code-review"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -141,9 +147,9 @@
       "evidence_refs": [
         "builder://b11/skill/requesting-code-review/dependency-check"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -160,9 +166,9 @@
         "not_qualified_in_b11"
       ],
       "evidence_refs": [],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -170,20 +176,22 @@
       "capability_id": "builder.skill.systematic-debugging",
       "skill_ref": "superpowers/systematic-debugging",
       "uri": "superpowers://7.0.1/systematic-debugging",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/systematic-debugging"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -200,11 +208,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/test-driven-development"
+        "evidence://b11.1/final-requalification#skill/test-driven-development"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -212,20 +220,22 @@
       "capability_id": "builder.skill.using-git-worktrees",
       "skill_ref": "superpowers/using-git-worktrees",
       "uri": "superpowers://7.0.1/using-git-worktrees",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/using-git-worktrees"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -242,11 +252,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/using-superpowers"
+        "evidence://b11.1/final-requalification#skill/using-superpowers"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -263,11 +273,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/verification-before-completion"
+        "evidence://b11.1/final-requalification#skill/verification-before-completion"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -275,20 +285,22 @@
       "capability_id": "builder.skill.writing-plans",
       "skill_ref": "superpowers/writing-plans",
       "uri": "superpowers://7.0.1/writing-plans",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/writing-plans"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -296,20 +308,22 @@
       "capability_id": "builder.skill.writing-skills",
       "skill_ref": "superpowers/writing-skills",
       "uri": "superpowers://7.0.1/writing-skills",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/writing-skills"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     }

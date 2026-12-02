@@ -16,10 +16,51 @@ from .tools import BuilderTools, ToolExecutionError, ToolPolicyError
 from .workspace import WorkspaceAccessError, WorkspaceManager
 
 _USABLE = {"verified", "degraded"}
+_CANONICAL_TOOL_NAMES = (
+    "skill_list",
+    "skill_read",
+    "workspace_read",
+    "workspace_write",
+    "workspace_patch",
+    "workspace_exec",
+    "workspace_test",
+    "workspace_git_status",
+    "workspace_git_diff",
+    "workspace_git_commit",
+    "workflow_search",
+    "workflow_get",
+    "workflow_runs",
+    "capability_search",
+    "capability_get_schema",
+    "ha_entity_search",
+    "ha_service_schema",
+    "connector_schema",
+    "credential_availability",
+    "docs_search",
+    "docs_read",
+    "validation_run",
+)
 _REQUIRED_TOOLS = {
-    "builder.tool.workspace_read",
-    "builder.tool.workspace_write",
-    "builder.tool.workspace_test",
+    f"builder.tool.{name}"
+    for name in (
+        "skill_list",
+        "skill_read",
+        "workspace_read",
+        "workspace_write",
+        "workspace_patch",
+        "workspace_test",
+        "workflow_search",
+        "workflow_get",
+        "capability_search",
+        "capability_get_schema",
+        "ha_entity_search",
+        "ha_service_schema",
+        "connector_schema",
+        "credential_availability",
+        "docs_search",
+        "docs_read",
+        "validation_run",
+    )
 }
 _REQUIRED_PROVIDER = {
     "reasoning.provider.function_tools",
@@ -123,22 +164,31 @@ def build_manifest(
 ) -> dict[str, Any]:
     """Build BuilderCapabilityManifestV1 from measured qualification evidence only."""
     qualified_tools = _records_by_id(_read_records(qualification_root / "tools.json"))
+    direct_specs = tools.tool_specs()
     tool_records: list[dict[str, Any]] = []
-    for name, spec in sorted(tools.tool_specs().items()):
+    for name in _CANONICAL_TOOL_NAMES:
         capability_id = f"builder.tool.{name}"
+        spec = direct_specs.get(name)
         record = {
             "capability_id": capability_id,
-            "status": "unverified",
+            "status": "unverified" if spec is not None else "unavailable",
             "version": "",
-            "limitations": ["not_qualified"],
+            "input_schema": {},
+            "output_schema": {},
+            "limitations": ["not_qualified"] if spec is not None else ["planned_b12"],
             "evidence_refs": [],
             "validated_at": "",
             "environment_fingerprint": {},
-            **spec,
         }
+        if spec is not None:
+            record.update(spec)
         record.update(qualified_tools.get(capability_id, {}))
-        record["input_schema"] = spec["input_schema"]
-        record["output_schema"] = spec["output_schema"]
+        if spec is not None:
+            record["input_schema"] = spec["input_schema"]
+            record["output_schema"] = spec["output_schema"]
+        else:
+            record.setdefault("input_schema", {})
+            record.setdefault("output_schema", {})
         tool_records.append(record)
     _invalidate_stale_records(tool_records, {"builder_image": image_digest})
 

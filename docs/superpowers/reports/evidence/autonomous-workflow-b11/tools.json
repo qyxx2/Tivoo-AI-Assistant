@@ -6,11 +6,11 @@
       "version": "b11-v1",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_read"
+        "evidence://b11.1/final-requalification#tool/workspace_read"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -19,11 +19,11 @@
       "version": "b11-v1",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_write"
+        "evidence://b11.1/final-requalification#tool/workspace_write"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -32,11 +32,11 @@
       "version": "b11-v1",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_patch"
+        "evidence://b11.1/final-requalification#tool/workspace_patch"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -45,11 +45,11 @@
       "version": "python-3.11",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_exec"
+        "evidence://b11.1/final-requalification#tool/workspace_exec"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -58,11 +58,11 @@
       "version": "pytest-9.0.2",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_test"
+        "evidence://b11.1/final-requalification#tool/workspace_test"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -71,11 +71,11 @@
       "version": "git-2.39.5",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_git_status"
+        "evidence://b11.1/final-requalification#tool/workspace_git_status"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -84,11 +84,11 @@
       "version": "git-2.39.5",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_git_diff"
+        "evidence://b11.1/final-requalification#tool/workspace_git_diff"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -97,11 +97,11 @@
       "version": "git-2.39.5",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_git_commit"
+        "evidence://b11.1/final-requalification#tool/workspace_git_commit"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -110,11 +110,11 @@
       "version": "superpowers-7.0.1",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/skill_list"
+        "evidence://b11.1/final-requalification#tool/skill_list"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
@@ -123,18 +123,199 @@
       "version": "superpowers-7.0.1",
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/skill_read"
+        "evidence://b11.1/final-requalification#tool/skill_read"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workflow_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workflow_get",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workflow_runs",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.capability_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.capability_get_schema",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.ha_entity_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.ha_service_schema",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.connector_schema",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.credential_availability",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.docs_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.docs_read",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.validation_run",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     }
   ],
   "summary": {
     "verified": 10,
-    "total": 10,
-    "all_verified": true,
-    "builder_image": "sha256:cbbaaeb284369380a6890489d8c430145deb3db3c1310e8c6b4d01ba7b5a0c3d"
+    "unavailable": 12,
+    "total": 22,
+    "all_verified": false,
+    "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
   }
 }

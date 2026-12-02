@@ -53,7 +53,27 @@ def test_manifest_ready_requires_using_superpowers_workspace_and_provider_gates(
         "tool_records": [
             {"capability_id": "builder.tool.workspace_read", "status": "verified"},
             {"capability_id": "builder.tool.workspace_write", "status": "verified"},
+            {"capability_id": "builder.tool.workspace_patch", "status": "verified"},
             {"capability_id": "builder.tool.workspace_test", "status": "verified"},
+            {"capability_id": "builder.tool.skill_list", "status": "verified"},
+            {"capability_id": "builder.tool.skill_read", "status": "verified"},
+            {"capability_id": "builder.tool.workflow_search", "status": "verified"},
+            {"capability_id": "builder.tool.workflow_get", "status": "verified"},
+            {"capability_id": "builder.tool.capability_search", "status": "verified"},
+            {
+                "capability_id": "builder.tool.capability_get_schema",
+                "status": "verified",
+            },
+            {"capability_id": "builder.tool.ha_entity_search", "status": "verified"},
+            {"capability_id": "builder.tool.ha_service_schema", "status": "verified"},
+            {"capability_id": "builder.tool.connector_schema", "status": "verified"},
+            {
+                "capability_id": "builder.tool.credential_availability",
+                "status": "verified",
+            },
+            {"capability_id": "builder.tool.docs_search", "status": "verified"},
+            {"capability_id": "builder.tool.docs_read", "status": "verified"},
+            {"capability_id": "builder.tool.validation_run", "status": "verified"},
         ],
         "skill_records": [
             {
@@ -79,6 +99,10 @@ def test_manifest_ready_requires_using_superpowers_workspace_and_provider_gates(
         ],
     }
     assert builder_manifest_ready(manifest) is True
+
+    manifest["tool_records"][-1]["status"] = "unavailable"
+    assert builder_manifest_ready(manifest) is False
+    manifest["tool_records"][-1]["status"] = "verified"
 
     manifest["skill_records"][0]["simulation_verified"] = False
     assert builder_manifest_ready(manifest) is False

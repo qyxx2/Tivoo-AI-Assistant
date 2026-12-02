@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "environment_id": "nas-builder",
-  "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+  "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
   "workspace_root": "/workspace",
   "superpowers_version": "7.0.1",
   "tool_records": [
@@ -9,14 +9,6 @@
       "capability_id": "builder.tool.skill_list",
       "status": "verified",
       "version": "superpowers-7.0.1",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/skill_list"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
       "input_schema": {
         "type": "object",
         "additionalProperties": false
@@ -35,20 +27,20 @@
           "skills"
         ],
         "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/skill_list"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
       "capability_id": "builder.tool.skill_read",
       "status": "verified",
       "version": "superpowers-7.0.1",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/skill_read"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
       "input_schema": {
         "type": "object",
         "properties": {
@@ -76,20 +68,144 @@
           "content"
         ],
         "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workspace_read",
+      "status": "verified",
+      "version": "b11-v1",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/workspace_read"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workspace_write",
+      "status": "verified",
+      "version": "b11-v1",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "bytes"
+        ],
+        "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/workspace_write"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workspace_patch",
+      "status": "verified",
+      "version": "b11-v1",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "old": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "old",
+          "new"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "patched": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "patched"
+        ],
+        "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/workspace_patch"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
       "capability_id": "builder.tool.workspace_exec",
       "status": "verified",
       "version": "python-3.11",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/workspace_exec"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
       "input_schema": {
         "type": "object",
         "properties": {
@@ -145,233 +261,20 @@
           "truncated"
         ],
         "additionalProperties": false
-      }
-    },
-    {
-      "capability_id": "builder.tool.workspace_git_commit",
-      "status": "verified",
-      "version": "git-2.39.5",
+      },
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_git_commit"
+        "evidence://b11.1/final-requalification#tool/workspace_exec"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
-      "input_schema": {
-        "type": "object",
-        "properties": {
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "message"
-        ],
-        "additionalProperties": false
-      },
-      "output_schema": {
-        "type": "object",
-        "properties": {
-          "returncode": {
-            "type": "integer"
-          },
-          "stdout": {
-            "type": "string"
-          },
-          "stderr": {
-            "type": "string"
-          },
-          "truncated": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "returncode",
-          "stdout",
-          "stderr",
-          "truncated"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "capability_id": "builder.tool.workspace_git_diff",
-      "status": "verified",
-      "version": "git-2.39.5",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/workspace_git_diff"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
-      "input_schema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "output_schema": {
-        "type": "object",
-        "properties": {
-          "returncode": {
-            "type": "integer"
-          },
-          "stdout": {
-            "type": "string"
-          },
-          "stderr": {
-            "type": "string"
-          },
-          "truncated": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "returncode",
-          "stdout",
-          "stderr",
-          "truncated"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "capability_id": "builder.tool.workspace_git_status",
-      "status": "verified",
-      "version": "git-2.39.5",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/workspace_git_status"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
-      "input_schema": {
-        "type": "object",
-        "additionalProperties": false
-      },
-      "output_schema": {
-        "type": "object",
-        "properties": {
-          "returncode": {
-            "type": "integer"
-          },
-          "stdout": {
-            "type": "string"
-          },
-          "stderr": {
-            "type": "string"
-          },
-          "truncated": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "returncode",
-          "stdout",
-          "stderr",
-          "truncated"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "capability_id": "builder.tool.workspace_patch",
-      "status": "verified",
-      "version": "b11-v1",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/workspace_patch"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
-      "input_schema": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "old": {
-            "type": "string"
-          },
-          "new": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "old",
-          "new"
-        ],
-        "additionalProperties": false
-      },
-      "output_schema": {
-        "type": "object",
-        "properties": {
-          "patched": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "patched"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "capability_id": "builder.tool.workspace_read",
-      "status": "verified",
-      "version": "b11-v1",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/workspace_read"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
-      "input_schema": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "additionalProperties": false
-      },
-      "output_schema": {
-        "type": "object",
-        "properties": {
-          "content": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "content"
-        ],
-        "additionalProperties": false
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
       "capability_id": "builder.tool.workspace_test",
       "status": "verified",
       "version": "pytest-9.0.2",
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/tool/workspace_test"
-      ],
-      "validated_at": "2026-12-01T17:52:32Z",
-      "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
-      },
       "input_schema": {
         "type": "object",
         "properties": {
@@ -408,48 +311,325 @@
           "truncated"
         ],
         "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/workspace_test"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     },
     {
-      "capability_id": "builder.tool.workspace_write",
+      "capability_id": "builder.tool.workspace_git_status",
       "status": "verified",
-      "version": "b11-v1",
+      "version": "git-2.39.5",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "returncode": {
+            "type": "integer"
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "returncode",
+          "stdout",
+          "stderr",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/tool/workspace_write"
+        "evidence://b11.1/final-requalification#tool/workspace_git_status"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb"
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workspace_git_diff",
+      "status": "verified",
+      "version": "git-2.39.5",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
       },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "returncode": {
+            "type": "integer"
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "returncode",
+          "stdout",
+          "stderr",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/workspace_git_diff"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workspace_git_commit",
+      "status": "verified",
+      "version": "git-2.39.5",
       "input_schema": {
         "type": "object",
         "properties": {
-          "path": {
-            "type": "string"
-          },
-          "content": {
+          "message": {
             "type": "string"
           }
         },
         "required": [
-          "path",
-          "content"
+          "message"
         ],
         "additionalProperties": false
       },
       "output_schema": {
         "type": "object",
         "properties": {
-          "bytes": {
-            "type": "integer",
-            "minimum": 0
+          "returncode": {
+            "type": "integer"
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
           }
         },
         "required": [
-          "bytes"
+          "returncode",
+          "stdout",
+          "stderr",
+          "truncated"
         ],
         "additionalProperties": false
+      },
+      "limitations": [],
+      "evidence_refs": [
+        "evidence://b11.1/final-requalification#tool/workspace_git_commit"
+      ],
+      "validated_at": "2026-12-02T02:40:02.109715Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workflow_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workflow_get",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.workflow_runs",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.capability_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.capability_get_schema",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.ha_entity_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.ha_service_schema",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.connector_schema",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.credential_availability",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.docs_search",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.docs_read",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
+      }
+    },
+    {
+      "capability_id": "builder.tool.validation_run",
+      "status": "unavailable",
+      "version": "",
+      "input_schema": {},
+      "output_schema": {},
+      "limitations": [
+        "planned_b12"
+      ],
+      "evidence_refs": [],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
+      "environment_fingerprint": {
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a"
       }
     }
   ],
@@ -458,22 +638,24 @@
       "capability_id": "builder.skill.brainstorming",
       "skill_ref": "superpowers/brainstorming",
       "uri": "superpowers://7.0.1/brainstorming",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "workflow_create",
         "workflow_revise",
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/brainstorming"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -490,9 +672,9 @@
         "not_qualified_in_b11"
       ],
       "evidence_refs": [],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -509,9 +691,9 @@
         "not_qualified_in_b11"
       ],
       "evidence_refs": [],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -528,11 +710,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/executing-plans"
+        "evidence://b11.1/final-requalification#skill/executing-plans"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -540,20 +722,22 @@
       "capability_id": "builder.skill.finishing-a-development-branch",
       "skill_ref": "superpowers/finishing-a-development-branch",
       "uri": "superpowers://7.0.1/finishing-a-development-branch",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/finishing-a-development-branch"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -561,20 +745,22 @@
       "capability_id": "builder.skill.receiving-code-review",
       "skill_ref": "superpowers/receiving-code-review",
       "uri": "superpowers://7.0.1/receiving-code-review",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/receiving-code-review"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -595,9 +781,9 @@
       "evidence_refs": [
         "builder://b11/skill/requesting-code-review/dependency-check"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -614,9 +800,9 @@
         "not_qualified_in_b11"
       ],
       "evidence_refs": [],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -624,20 +810,22 @@
       "capability_id": "builder.skill.systematic-debugging",
       "skill_ref": "superpowers/systematic-debugging",
       "uri": "superpowers://7.0.1/systematic-debugging",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/systematic-debugging"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -654,11 +842,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/test-driven-development"
+        "evidence://b11.1/final-requalification#skill/test-driven-development"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -666,20 +854,22 @@
       "capability_id": "builder.skill.using-git-worktrees",
       "skill_ref": "superpowers/using-git-worktrees",
       "uri": "superpowers://7.0.1/using-git-worktrees",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/using-git-worktrees"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -696,11 +886,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/using-superpowers"
+        "evidence://b11.1/final-requalification#skill/using-superpowers"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -717,11 +907,11 @@
       ],
       "limitations": [],
       "evidence_refs": [
-        "builder://b11/skill/verification-before-completion"
+        "evidence://b11.1/final-requalification#skill/verification-before-completion"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "validated_at": "2026-12-02T02:40:02.109715Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -729,20 +919,22 @@
       "capability_id": "builder.skill.writing-plans",
       "skill_ref": "superpowers/writing-plans",
       "uri": "superpowers://7.0.1/writing-plans",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/writing-plans"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     },
@@ -750,20 +942,22 @@
       "capability_id": "builder.skill.writing-skills",
       "skill_ref": "superpowers/writing-skills",
       "uri": "superpowers://7.0.1/writing-skills",
-      "status": "verified",
+      "status": "unverified",
       "version": "7.0.1",
       "loader_verified": true,
-      "simulation_verified": true,
+      "simulation_verified": false,
       "compatible_modes": [
         "capability_build"
       ],
-      "limitations": [],
-      "evidence_refs": [
-        "builder://b11/skill/writing-skills"
+      "limitations": [
+        "b11_1_no_independent_simulation_evidence"
       ],
-      "validated_at": "2026-12-01T17:52:32Z",
+      "evidence_refs": [
+        "builder://b11/tool/skill_read"
+      ],
+      "validated_at": "2026-12-02T02:27:49.889569Z",
       "environment_fingerprint": {
-        "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+        "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
         "superpowers": "7.0.1"
       }
     }
@@ -841,9 +1035,9 @@
     "memory_limit_bytes": 536870912,
     "pids_limit_supported": false,
     "pids_limit": null,
-    "observed_idle_memory_mib": 29.1,
-    "observed_test_peak_memory_mib": 100.6,
-    "observed_test_peak_cpu_percent": 100.0,
+    "observed_idle_memory_mib": 29.83,
+    "observed_test_peak_memory_mib": 78.46,
+    "observed_test_peak_cpu_percent": 97.58,
     "observed_test_pids": 3,
     "host_cpu_count": 2,
     "host_memory_bytes": 3984138240
@@ -854,13 +1048,25 @@
     "subnet": "172.25.0.0/24",
     "builder_ip": "172.25.0.2"
   },
-  "generated_at": "2026-12-01T17:54:28.322180Z",
+  "generated_at": "2026-12-02T02:40:42.525104Z",
   "environment_fingerprint": {
-    "builder_image": "sha256:5a0a13695c266571799eafc94b9023b4b3ed1e4ae3ea6e7cb940ddc9db4aacfb",
+    "builder_image": "sha256:893fe02672c27ad4abfea67da8cb7b5fddf55bbe280d412c5bdd41560674351a",
     "superpowers": "7.0.1",
     "tools": {
+      "builder.tool.capability_get_schema": "",
+      "builder.tool.capability_search": "",
+      "builder.tool.connector_schema": "",
+      "builder.tool.credential_availability": "",
+      "builder.tool.docs_read": "",
+      "builder.tool.docs_search": "",
+      "builder.tool.ha_entity_search": "",
+      "builder.tool.ha_service_schema": "",
       "builder.tool.skill_list": "superpowers-7.0.1",
       "builder.tool.skill_read": "superpowers-7.0.1",
+      "builder.tool.validation_run": "",
+      "builder.tool.workflow_get": "",
+      "builder.tool.workflow_runs": "",
+      "builder.tool.workflow_search": "",
       "builder.tool.workspace_exec": "python-3.11",
       "builder.tool.workspace_git_commit": "git-2.39.5",
       "builder.tool.workspace_git_diff": "git-2.39.5",
@@ -894,5 +1100,5 @@
       "reasoning.provider.strict_json_schema": "qwen3.8-flash@dashscope-compatible-v1"
     }
   },
-  "ready": true
+  "ready": false
 }

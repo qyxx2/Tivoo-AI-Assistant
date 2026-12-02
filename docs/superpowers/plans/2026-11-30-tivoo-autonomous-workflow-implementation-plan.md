@@ -533,13 +533,33 @@ Code Asset Runner：
 - [x] Step 3: RED 容器无 Docker socket、无 HA /config write mount、无 business secret env。
 - [x] Step 4: RED terminal workspace TTL 24h + recreate from Draft refs。
 - [x] Step 5: 构建并在真实 NAS 启动 Builder；记录实际 image digest/CPU/memory/pids/network，不在计划中预设数值。
-- [x] Step 6: 真实验证 using-superpowers loader + 最小模拟；再逐项验证 brainstorming/writing-plans/TDD/executing-plans/verification/requesting-review 等候选 skill。
+- [x] Step 6: 真实验证 using-superpowers loader + Builder 最小 RED→GREEN→compile→commit 模拟；B11.1 按实际证据重新裁定逐项 skill 状态，只有确有模拟证据的项目保持 verified，其余保持 unverified/unavailable。
 - [x] Step 7: 消费并在 Builder 目标环境复核 Post-B0 provider 资格：已知可用基线为 DashScope OpenAI-compatible `/chat/completions` + `qwen3.8-flash`，function tool calling 与 strict `json_schema` 已实测通过；若生产模型/endpoint 改变则对该精确组合重跑资格，失败时退回该已验证组合。现有 NAS `/volume1/docker/qwen-audio-agent/config/config.env`（0600）已确认包含所需 API key/base URL/model，HA 容器也已用选择性注入完成 HTTP 200 provider probe；部署使用 Compose 1.28.5 `--env-file` 做插值，只映射三个命名值到 trusted Gateway 的 `TIVOO_REASONING_PROVIDER_*`，禁止 shell `source` 该 env file，且不把整份 qwen env 或任何 provider secret 暴露给 Builder。
 - [x] Step 8: 生成 Builder Manifest；未资格 tool/skill 不进入 verified/degraded。
 - [x] Step 9: GREEN service/client tests + evidence review。
 - [x] Step 10: Commit: git commit -m "feat(workflows): add qualified builder workspace"
 
-**B11 记录：** [Builder 容器 / tool-skill-provider 真实资格 / Manifest / NAS 实测](../reports/2026-11-30-autonomous-workflow-b11-builder-qualification.md)。仅完成本批，后续从 B12 开始。
+**B11 记录：** [Builder 容器 / tool-skill-provider 真实资格 / Manifest / NAS 实测](../reports/2026-11-30-autonomous-workflow-b11-builder-qualification.md)。B11.1 已更正原报告中的完整 ready 与 skill 资格过度声明，当前结论以 B11.1 报告为准。
+
+**Stop after this commit.**
+
+---
+
+## B11.1: Builder Qualification Gate 与证据更正
+
+**本批目标：** 不实现 B12 Broker；只纠正 BuilderCapabilityManifestV1 的完整能力权威、ready gate 和 skill 资格证据，使当前真实缺口 fail-closed。
+
+**Steps:**
+- [x] Step 1: TDD 证明旧实现会在缺少 canonical discovery/validation tools 时错误 `ready=true`。
+- [x] Step 2: Manifest 固定枚举合同 §24.1 的 22 个 canonical Builder Tool；B12 尚未实现的 12 项显式 `unavailable/planned_b12`，不伪造 schema/evidence。
+- [x] Step 3: Builder 与 HA client 的 create/revise ready gate 同时要求必要 discovery/validation tool；当前 live Manifest 正确 `ready=false`。
+- [x] Step 4: 重新审计 AW-C196；仅 `using-superpowers`、TDD、executing-plans、verification-before-completion 保持 verified，其余无独立模拟证据者降为 unverified，requesting-code-review 继续 unavailable。
+- [x] Step 5: 在真实 NAS 对新 image digest 重新构建、部署、资源/网络/egress/secret 探测并更新 evidence。
+- [x] Step 6: 修正三个重启型 CommandService 测试没有继承 fixture clock 导致的 24h receipt TTL 日期漂移；仅改测试时钟注入，不改生产 TTL。
+- [x] Step 7: focused / workflow regression / lint / compile / diff verification；记录 B8 两个既有固定日期 Scheduler 失败。
+- [x] Step 8: Commit `fix(workflows): correct builder qualification gate`。
+
+**B11.1 记录：** [Builder 完整 ready gate / canonical Manifest / skill 证据更正 / NAS 复验](../reports/2026-12-02-autonomous-workflow-b11-1-qualification-correction.md)。当前 Builder 基础设施 healthy，但完整 Deep Reasoner Builder **尚未 ready**；B12 完成并真实资格 canonical discovery/validation tools 后才能重新计算为 ready。
 
 **Stop after this commit.**
 
@@ -568,7 +588,7 @@ Code Asset Runner：
 - [ ] Step 4: RED capability_build 前 capability_search evidence required。
 - [ ] Step 5: RED tool result redaction：token/header/credential value 在返回模型/trace 前删除。
 - [ ] Step 6: RED skill selection：using-superpowers 是 ready gate；其它 skill 只从 qualified records 选择。
-- [ ] Step 7: 实现 broker/skill resolver；selection_reason 可追溯。
+- [ ] Step 7: 实现 broker/skill resolver，并接通/资格合同 §24.1 中当前 `planned_b12` 的 workflow/capability/HA/connector/docs/validation read tools；更新 Builder Manifest qualification records，selection_reason 可追溯。
 - [ ] Step 8: GREEN focused tests。
 - [ ] Step 9: Commit: git commit -m "feat(workflows): enforce builder tool and skill policy"
 

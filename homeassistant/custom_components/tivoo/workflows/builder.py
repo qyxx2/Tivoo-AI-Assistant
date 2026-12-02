@@ -78,7 +78,7 @@ class WorkflowBuilderClient:
 
 
 def builder_manifest_ready(manifest: Mapping[str, Any]) -> bool:
-    """Apply B11's minimum ready gate without promoting missing records."""
+    """Apply the full create/revise Builder ready gate without promoting gaps."""
     if manifest.get("ready") is not True:
         return False
 
@@ -96,9 +96,23 @@ def builder_manifest_ready(manifest: Mapping[str, Any]) -> bool:
     skills = by_id("skill_records")
     providers = by_id("provider_records")
     required_tools = (
+        "builder.tool.skill_list",
+        "builder.tool.skill_read",
         "builder.tool.workspace_read",
         "builder.tool.workspace_write",
+        "builder.tool.workspace_patch",
         "builder.tool.workspace_test",
+        "builder.tool.workflow_search",
+        "builder.tool.workflow_get",
+        "builder.tool.capability_search",
+        "builder.tool.capability_get_schema",
+        "builder.tool.ha_entity_search",
+        "builder.tool.ha_service_schema",
+        "builder.tool.connector_schema",
+        "builder.tool.credential_availability",
+        "builder.tool.docs_search",
+        "builder.tool.docs_read",
+        "builder.tool.validation_run",
     )
     required_providers = (
         "reasoning.provider.function_tools",
