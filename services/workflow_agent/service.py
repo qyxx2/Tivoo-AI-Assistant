@@ -9,6 +9,7 @@ from .models import (
     AutomationSummary,
     CommitResult,
     ManageResult,
+    PlannerContext,
     TraceSummary,
     WorkflowAgentError,
     WorkflowConflict,
@@ -17,8 +18,16 @@ from .models import (
 
 
 class WorkflowAgentService:
-    def __init__(self, gateway: HaMcpGateway) -> None:
+    def __init__(self, gateway: HaMcpGateway, *, planner: Any = None) -> None:
         self.gateway = gateway
+        self.planner = planner
+
+    async def plan(self, text: str, context: PlannerContext) -> WorkflowProposalV2:
+        if self.planner is None:
+            raise WorkflowAgentError(
+                "workflow planner unavailable", code="planner_unavailable"
+            )
+        return await self.planner.plan(text, context)
 
     async def list_owned(self) -> list[AutomationSummary]:
         return await self.gateway.list_owned()
@@ -26,9 +35,7 @@ class WorkflowAgentService:
     async def get(self, entity_id: str) -> AutomationDetail:
         return await self.gateway.get(entity_id)
 
-    async def create(
-        self, config: Mapping[str, Any], request_id: str
-    ) -> CommitResult:
+    async def create(self, config: Mapping[str, Any], request_id: str) -> CommitResult:
         try:
             detail = await self.gateway.create(config, request_id)
         except WorkflowAgentError as exc:
@@ -76,18 +83,21 @@ class WorkflowAgentService:
     async def delete(self, entity_id: str, config_hash: str) -> CommitResult:
         current = await self.gateway.get(entity_id)
         if current.config_hash != config_hash:
-            raise WorkflowConflict(
-                f"{entity_id} changed since delete confirmation"
-            )
+            raise WorkflowConflict(f"{entity_id} changed since delete confirmation")
         await self.gateway.delete(entity_id)
         return CommitResult(status="succeeded", entity_id=entity_id)
 
-    async def set_enabled(
-        self, entity_id: str, enabled: bool
-    ) -> AutomationDetail:
+    async def set_enabled(self, entity_id: str, enabled: bool) -> AutomationDetail:
         return await self.gateway.set_enabled(entity_id, enabled)
 
     async def commit(self, proposal: WorkflowProposalV2) -> CommitResult:
+        if proposal.ambiguities or proposal.requires_confirmation is not True:
+            return CommitResult(
+                status="failed",
+                error_code="invalid_proposal",
+                message="proposal requires resolved explicit confirmation",
+                request_id=proposal.request_id,
+            )
         if proposal.operation == "create":
             if proposal.automation_config is None:
                 return CommitResult(
@@ -118,10 +128,7 @@ class WorkflowAgentService:
             )
 
         if proposal.operation == "delete":
-            if (
-                proposal.target_entity_id is None
-                or proposal.source_config_hash is None
-            ):
+            if proposal.target_entity_id is None or proposal.source_config_hash is None:
                 return CommitResult(
                     status="failed",
                     error_code="invalid_proposal",

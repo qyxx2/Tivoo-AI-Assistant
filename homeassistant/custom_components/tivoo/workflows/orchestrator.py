@@ -92,8 +92,151 @@ class AuthoritativeSpeechFacts:
 class WorkflowOrchestrator:
     """Resolve the current global authority for every call, including unload."""
 
-    def __init__(self, hass) -> None:
+    def __init__(self, hass, *, native_client=None, drafts=None) -> None:
         self._hass = hass
+        self._native_client = native_client
+        self._native_drafts = drafts
+
+    async def async_plan_native(
+        self,
+        text: str,
+        *,
+        endpoint_id: str,
+        request_id: str,
+        source_turn_id: str,
+        target_entity_id: str | None = None,
+        entity_query: str | None = None,
+    ):
+        """B2 application seam; B3 owns background task/voice routing wiring."""
+        from .native_client import NativeWorkflowError
+
+        if self._native_client is None or self._native_drafts is None:
+            raise NativeWorkflowError("unavailable")
+        context = {
+            "request_id": request_id,
+            "operation": "update" if target_entity_id else "create",
+            "target_entity_id": target_entity_id,
+            "entity_query": entity_query,
+        }
+        draft = await self._native_drafts.async_create(
+            request_id=request_id,
+            operation=context["operation"],
+            input_data={"text": text, "context": context},
+            base_workflow_id=target_entity_id,
+            origin_endpoint_id=endpoint_id,
+            source_turn_id=source_turn_id,
+        )
+        # A retried transport must not call the model again or revive a terminal Draft.
+        if draft.current_candidate is not None or draft.status != "editing":
+            return draft
+        draft = await self._native_drafts.async_update(
+            draft.draft_id,
+            native_plan_input={"text": text, "context": context},
+            expected_revision=draft.interaction_revision,
+        )
+        return await self._async_plan_into_native_draft(draft, context)
+
+    async def _async_plan_into_native_draft(self, draft, context):
+        from .native_client import NativeWorkflowError
+
+        try:
+            proposal = await self._native_client.async_plan(
+                draft.native_plan_input["text"], context
+            )
+            if (
+                proposal["request_id"] != context["request_id"]
+                or proposal["operation"] != context["operation"]
+                or proposal.get("target_entity_id") != context["target_entity_id"]
+            ):
+                raise NativeWorkflowError("invalid_proposal")
+            return await self._native_drafts.async_stage_proposal(
+                draft.draft_id, proposal, expected_revision=draft.interaction_revision
+            )
+        except Exception:
+            from .command import WorkflowCommandError
+
+            try:
+                await self._native_drafts.async_update(
+                    draft.draft_id,
+                    status="failed",
+                    expected_revision=draft.interaction_revision,
+                )
+            except WorkflowCommandError as exc:
+                if exc.code not in {"stale_interaction", "invalid_state", "not_found"}:
+                    raise
+            raise
+
+    async def async_select_native(
+        self,
+        draft_id: str,
+        presentation_id: str,
+        *,
+        selection_id: str,
+        endpoint_id: str,
+    ):
+        from .interaction import NativeProposalResolver, _error
+
+        if self._native_drafts is None or self._native_client is None:
+            raise _error("unavailable")
+        draft = await self._native_drafts.async_get(draft_id)
+        if (
+            draft is None
+            or draft.current_candidate is None
+            or draft.native_plan_input is None
+        ):
+            raise _error("no_pending_interaction")
+        selected = await self._native_drafts.async_select(
+            draft_id,
+            presentation_id,
+            selection_id=selection_id,
+            endpoint_id=endpoint_id,
+            resolver=NativeProposalResolver(
+                self._native_client,
+                draft.current_candidate,
+                clock=self._native_drafts._clock,
+            ),
+        )
+        context = {
+            **draft.native_plan_input["context"],
+            "selected_entity_id": selected.stable_ref,
+        }
+        context["entity_query"] = context.get("entity_query") or selected.stable_ref
+        # Consume one token, persist the chosen reference, then replan this same Draft.
+        draft = await self._native_drafts.async_update(
+            draft_id,
+            expected_revision=draft.interaction_revision + 1,
+            status="validating",
+            native_plan_input={
+                "text": draft.native_plan_input["text"],
+                "context": context,
+            },
+        )
+        return await self._async_plan_into_native_draft(draft, context)
+
+    async def async_confirm_native(
+        self, draft_id: str, confirmation_id: str, *, endpoint_id: str
+    ):
+        from .interaction import NativeProposalResolver, _error
+
+        if self._native_client is None or self._native_drafts is None:
+            raise _error("unavailable")
+        draft = await self._native_drafts.async_get(draft_id)
+        if draft is None or draft.current_candidate is None:
+            raise _error("no_pending_interaction")
+        # Detached snapshot is exactly what the token digest covers. No model call.
+        proposal = draft.current_candidate
+        await self._native_drafts.async_confirm(
+            draft_id,
+            confirmation_id,
+            endpoint_id=endpoint_id,
+            resolver=NativeProposalResolver(
+                self._native_client, proposal, clock=self._native_drafts._clock
+            ),
+        )
+        result = await self._native_client.async_commit(proposal)
+        if result.get("status") == "succeeded":
+            await self._native_drafts.async_update(draft_id, status="committed")
+        return result
 
     @property
     def runtime(self):

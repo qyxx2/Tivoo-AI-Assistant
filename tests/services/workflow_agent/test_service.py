@@ -131,3 +131,32 @@ async def test_commit_delete_rejects_changed_workflow() -> None:
 
     assert gateway.reads == ["automation.x"]
     assert gateway.deleted is None
+
+
+@pytest.mark.asyncio
+async def test_unresolved_proposal_never_reaches_mutation():
+    gateway = FakeGateway()
+    service = WorkflowAgentService(gateway)
+    result = await service.commit(
+        WorkflowProposalV2(
+            proposal_id="p",
+            request_id="r",
+            operation="create",
+            automation_config={"alias": "Do not commit"},
+            ambiguities=("choose an entity",),
+        )
+    )
+    assert result.status == "failed"
+    assert result.error_code == "invalid_proposal"
+    assert gateway.created is None
+
+
+@pytest.mark.asyncio
+async def test_plan_uses_optional_planner_while_gateway_stays_available():
+    from workflow_agent.models import PlannerContext, WorkflowAgentError
+
+    service = WorkflowAgentService(FakeGateway())
+    with pytest.raises(WorkflowAgentError) as err:
+        await service.plan("test", PlannerContext(request_id="r"))
+    assert err.value.code == "planner_unavailable"
+    assert await service.list_owned() == []

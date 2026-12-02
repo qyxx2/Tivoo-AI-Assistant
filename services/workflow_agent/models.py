@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 
 class WorkflowAgentError(RuntimeError):
@@ -82,3 +83,26 @@ class WorkflowProposalV2:
     warnings: tuple[str, ...] = ()
     requires_confirmation: bool = True
     created_at: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlannerContext:
+    request_id: str
+    operation: str = "create"
+    target_entity_id: str | None = None
+    entity_query: str | None = None
+    selected_entity_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request_id, str) or not 1 <= len(self.request_id) <= 200:
+            raise ValueError("request_id is required")
+        if self.operation not in {"create", "update"}:
+            raise ValueError("planner supports create/update only")
+        if self.operation == "update" and (
+            not isinstance(self.target_entity_id, str)
+            or not self.target_entity_id.startswith("automation.")
+        ):
+            raise ValueError("update requires an automation target")
+        for value in (self.entity_query, self.selected_entity_id):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError("invalid planner context")

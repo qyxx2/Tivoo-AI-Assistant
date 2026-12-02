@@ -6,13 +6,14 @@ import json
 import os
 import secrets
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Mapping
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .mcp import HaMcpGateway, StreamableHaMcpClient
-from .models import WorkflowAgentError, WorkflowProposalV2
+from .models import PlannerContext, WorkflowAgentError, WorkflowProposalV2
 from .service import WorkflowAgentService
 
 _MAX_REQUEST_BYTES = 1_048_576
@@ -165,11 +166,26 @@ def create_server(
                     result = self._run(service.run(parts[2]))
                     self._send(200, {"ok": True, "result": asdict(result)})
                     return
+                if parts == ["v1", "plan"]:
+                    context = PlannerContext(**body.get("context", {}))
+                    text = body.get("text")
+                    if (
+                        not isinstance(text, str)
+                        or not text.strip()
+                        or len(text) > 16000
+                    ):
+                        raise ValueError("text must contain 1..16000 characters")
+                    proposal = self._run(service.plan(text, context))
+                    self._send(200, {"ok": True, "proposal": asdict(proposal)})
+                    return
                 if parts == ["v1", "commit"]:
                     proposal = WorkflowProposalV2(**dict(body))
                     result = self._run(service.commit(proposal))
                     status = 200 if result.status == "succeeded" else 409
-                    self._send(status, {"ok": result.status == "succeeded", "result": asdict(result)})
+                    self._send(
+                        status,
+                        {"ok": result.status == "succeeded", "result": asdict(result)},
+                    )
                     return
                 self._send(404, {"ok": False, "error": "not_found"})
             except (TypeError, ValueError) as exc:
@@ -231,7 +247,37 @@ def main(argv: list[str] | None = None) -> int:
         authorization=os.environ.get("HA_MCP_AUTHORIZATION") or None,
         timeout=float(os.environ.get("HA_MCP_TIMEOUT_SECONDS", "15")),
     )
-    service = WorkflowAgentService(HaMcpGateway(client))
+    gateway = HaMcpGateway(client)
+    # Provider configuration is optional; read/manage/commit stay independent.
+    planner = None
+    if all(
+        os.environ.get(key)
+        for key in (
+            "WORKFLOW_MODEL_BASE_URL",
+            "WORKFLOW_MODEL_API_KEY",
+            "WORKFLOW_MODEL_NAME",
+        )
+    ):
+        from .agent import ProviderSettings, WorkflowPlanner
+
+        planner = WorkflowPlanner(
+            ProviderSettings(
+                base_url=os.environ["WORKFLOW_MODEL_BASE_URL"],
+                api_key=os.environ["WORKFLOW_MODEL_API_KEY"],
+                model=os.environ["WORKFLOW_MODEL_NAME"],
+                api_mode=os.environ.get("WORKFLOW_MODEL_API_MODE", "chat_completions"),
+                responses_qualified=os.environ.get("WORKFLOW_MODEL_RESPONSES_QUALIFIED")
+                == "true",
+                timeout_seconds=float(
+                    os.environ.get("WORKFLOW_MODEL_TIMEOUT_SECONDS", "90")
+                ),
+            ),
+            mcp_url=ha_mcp_url,
+            authorization=os.environ.get("HA_MCP_AUTHORIZATION") or None,
+            facts=client,
+            gateway=gateway,
+        )
+    service = WorkflowAgentService(gateway, planner=planner)
     server = create_server(
         os.environ.get("WORKFLOW_AGENT_HOST", "127.0.0.1"),
         port,

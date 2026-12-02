@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -119,6 +120,9 @@ class PendingConfirmationV1:
     side_effect_class: str
     created_at: str
     expires_at: str
+    proposal_id: str | None = None
+    proposal_digest: str | None = None
+    source_config_hash: str | None = None
 
 
 class ForegroundTaskState:
@@ -494,3 +498,101 @@ class InteractionLinkIndex:
         if len(candidates) > 1:
             return _selection(candidates, "read", self._clock())
         return facts[candidates[0].stable_ref]
+
+
+def proposal_digest(proposal: dict[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            proposal,
+            sort_keys=True,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+
+def proposal_confirmation(
+    proposal: dict[str, Any], now: datetime
+) -> PendingConfirmationV1:
+    """Bind the one-shot token to the complete saved proposal, including its hash."""
+    return PendingConfirmationV1(
+        confirmation_id=str(uuid4()),
+        operation=proposal["operation"],
+        workflow_id=proposal.get("target_entity_id") or proposal["proposal_id"],
+        expected_revision=0,
+        candidate_snapshot_summary={
+            "summary": proposal["summary"],
+            "warnings": proposal["warnings"],
+        },
+        side_effect_class="destructive"
+        if proposal["operation"] == "delete"
+        else "configuration",
+        created_at=_stamp(now),
+        expires_at=_stamp(now + timedelta(minutes=2)),
+        proposal_id=proposal["proposal_id"],
+        proposal_digest=proposal_digest(proposal),
+        source_config_hash=proposal.get("source_config_hash"),
+    )
+
+
+class NativeProposalResolver:
+    """Reuse DraftStore's consumption/CAS/foreground gate with native HA hashes."""
+
+    def __init__(self, client: Any, proposal: dict[str, Any], *, clock=_now) -> None:
+        self._client = client
+        self._proposal = deepcopy(proposal)
+        self._clock = clock
+
+    async def validate_confirmation(
+        self, pending: PendingConfirmationV1
+    ) -> PendingConfirmationV1:
+        if self._clock() >= _date(pending.expires_at):
+            raise _error("interaction_expired")
+        if pending.proposal_id != self._proposal[
+            "proposal_id"
+        ] or pending.proposal_digest != proposal_digest(self._proposal):
+            raise _error("stale_confirmation")
+        if self._proposal["operation"] in {"update", "delete"}:
+            current = await self._client.async_get(pending.workflow_id)
+            if current.get("config_hash") != pending.source_config_hash:
+                raise _error("conflict")
+        return pending
+
+    def selection(self) -> PendingSelectionV1 | None:
+        candidates = []
+        for ambiguity in self._proposal["ambiguities"]:
+            ids = re.findall(r"(?<![\w.])[a-z_]+\.[a-z0-9_]+(?![\w.])", ambiguity)
+            if len(ids) != 1:
+                return None  # General clarifying questions remain awaiting_user.
+            candidates.append(
+                CandidateReferenceV1(
+                    str(len(candidates) + 1), ids[0], None, None, {"name": ambiguity}
+                )
+            )
+        return (
+            _selection(candidates, "native_entity", self._clock())
+            if len(candidates) > 1
+            else None
+        )
+
+    async def validate_selection(
+        self, pending: PendingSelectionV1, presentation_id: str
+    ) -> CandidateReferenceV1:
+        if self._clock() >= _date(pending.expires_at):
+            raise _error("interaction_expired")
+        current = self.selection()
+        if (
+            current is None
+            or current.candidate_set_revision != pending.candidate_set_revision
+        ):
+            raise _error("stale_selection")
+        selected = next(
+            (c for c in pending.candidates if c.presentation_id == presentation_id),
+            None,
+        )
+        if selected is None:
+            raise _error("invalid_selection")
+        # This is only a reference for replanning. The service revalidates discovery
+        # and current entity facts before producing a confirmable proposal.
+        return selected

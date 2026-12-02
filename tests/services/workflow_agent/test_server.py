@@ -173,8 +173,6 @@ def test_manage_and_commit_endpoints_are_deterministic_service_calls() -> None:
     assert ("commit", "create", "request-1") in service.calls
 
 
-
-
 def test_delete_endpoint_requires_confirmed_config_hash() -> None:
     service = FakeService()
     with RunningServer(service) as base:
@@ -199,5 +197,42 @@ def test_deployment_files_pin_b0_stack_without_provider_dependency() -> None:
     assert "workflow_agent.server" in dockerfile
     assert "HA_MCP_URL" in compose
     assert "WORKFLOW_AGENT_TOKEN" in compose
-    assert "WORKFLOW_MODEL_" not in compose
+    assert "${WORKFLOW_MODEL_API_KEY:-}" in compose
     assert "PROVIDER_" not in compose
+
+
+def test_plan_endpoint_uses_validated_context_and_never_commit():
+    from workflow_agent.models import WorkflowProposalV2
+
+    class PlanningService(FakeService):
+        async def plan(self, text, context):
+            self.calls.append(("plan", text, context.request_id, context.operation))
+            return WorkflowProposalV2(
+                proposal_id="p",
+                request_id=context.request_id,
+                operation=context.operation,
+                summary="待确认",
+            )
+
+    service = PlanningService()
+    with RunningServer(service) as base:
+        status, payload = _json(
+            f"{base}/v1/plan",
+            method="POST",
+            body={"text": "每天九点", "context": {"request_id": "r"}},
+        )
+        assert status == 200
+        assert payload["proposal"]["proposal_id"] == "p"
+        try:
+            _json(
+                f"{base}/v1/plan",
+                method="POST",
+                body={
+                    "text": "delete",
+                    "context": {"request_id": "r", "operation": "delete"},
+                },
+            )
+            assert False, "invalid plan operation accepted"
+        except HTTPError as exc:
+            assert exc.code == 400
+    assert service.calls == [("plan", "每天九点", "r", "create")]

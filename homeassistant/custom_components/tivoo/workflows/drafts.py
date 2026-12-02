@@ -23,6 +23,7 @@ from .interaction import (
     _finish_on_cancel,
     _now,
     _stamp,
+    proposal_confirmation,
 )
 
 _ACTIVE = {"editing", "awaiting_user", "validating", "ready"}
@@ -85,6 +86,11 @@ class DraftRecordV1:
     expires_at: str
     interaction_revision: int = 0
     consumed_interaction_ids: tuple[str, ...] = ()
+    native_plan_input: dict[str, Any] | None = None
+
+    @property
+    def proposal_id(self) -> str | None:
+        return (self.current_candidate or {}).get("proposal_id")
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> DraftRecordV1:
@@ -173,7 +179,9 @@ class DraftStore:
         if status in _TERMINAL | {"paused"}:
             changes.update(pending_selection=None, pending_confirmation=None)
         if status in _TERMINAL:
-            changes.update(current_candidate=None, workspace_id=None)
+            changes.update(
+                current_candidate=None, workspace_id=None, native_plan_input=None
+            )
         return replace(draft, **changes)
 
     async def _sweep(self) -> None:
@@ -250,6 +258,7 @@ class DraftStore:
             or operation
             not in {
                 "create",
+                "update",
                 "revise",
                 "delete",
                 "run",
@@ -340,7 +349,9 @@ class DraftStore:
             )
 
     @_finish_on_cancel
-    async def async_update(self, draft_id: str, **changes: Any) -> DraftRecordV1:
+    async def async_update(
+        self, draft_id: str, *, expected_revision: int | None = None, **changes: Any
+    ) -> DraftRecordV1:
         allowed = {
             "status",
             "current_candidate",
@@ -348,6 +359,7 @@ class DraftStore:
             "pending_confirmation",
             "reasoning_trace_ids",
             "workspace_id",
+            "native_plan_input",
         }
         if (
             changes.keys() - allowed
@@ -365,6 +377,11 @@ class DraftStore:
                 and changes.get("status") not in {"discarded", "editing"}
             ):
                 raise _error("invalid_state")
+            if (
+                expected_revision is not None
+                and draft.interaction_revision != expected_revision
+            ):
+                raise _error("stale_interaction")
             updated = replace(draft, **deepcopy(changes))
             updated = self._transition(updated, updated.status, self._clock())
             if updated.pending_selection and updated.pending_confirmation:
@@ -513,4 +530,30 @@ class DraftStore:
         result = await resolver.validate_confirmation(pending)
         return await self._complete_interaction(
             draft_id, revision, endpoint_id, pending, result
+        )
+
+    async def async_stage_proposal(
+        self,
+        draft_id: str,
+        proposal: dict[str, Any],
+        *,
+        expected_revision: int | None = None,
+    ) -> DraftRecordV1:
+        from .interaction import NativeProposalResolver
+        from .native_client import validate_proposal
+
+        validate_proposal(proposal)
+        return await self.async_update(
+            draft_id,
+            expected_revision=expected_revision,
+            status="awaiting_user",
+            current_candidate=proposal,
+            pending_selection=NativeProposalResolver(
+                None, proposal, clock=self._clock
+            ).selection()
+            if proposal["ambiguities"]
+            else None,
+            pending_confirmation=None
+            if proposal["ambiguities"]
+            else proposal_confirmation(proposal, self._clock()),
         )

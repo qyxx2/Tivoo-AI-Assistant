@@ -24,6 +24,8 @@ READ_TOOL_ALLOWLIST = frozenset(
     {
         "ha_get_skill_guide",
         "ha_search",
+        "ha_get_device",
+        "ha_list_floors_areas",
         "ha_get_state",
         "ha_get_entity",
         "ha_config_get_automation",
@@ -46,8 +48,9 @@ class HaMcpToolError(RuntimeError):
 
 
 class ToolClient(Protocol):
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Mapping[str, Any]:
-        ...
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any]
+    ) -> Mapping[str, Any]: ...
 
 
 class StreamableHaMcpClient:
@@ -138,7 +141,7 @@ class HaMcpGateway:
         self._client = client
         self._label_id: str | None = None
 
-    async def _ownership_label_id(self) -> str:
+    async def _ownership_label_id(self, *, initialize_label: bool = True) -> str:
         if self._label_id:
             return self._label_id
         payload = await self._client.call_tool("ha_config_get_label", {})
@@ -156,6 +159,8 @@ class HaMcpGateway:
                 if label_id:
                     self._label_id = label_id
                     return label_id
+        if not initialize_label:
+            raise WorkflowOwnershipError("Tivoo ownership label does not exist")
         created = await self._client.call_tool(
             "ha_config_set_label", {"name": OWNERSHIP_LABEL_NAME}
         )
@@ -172,8 +177,8 @@ class HaMcpGateway:
         self._label_id = label_id
         return label_id
 
-    async def _owned_entity_ids(self) -> set[str]:
-        label_id = await self._ownership_label_id()
+    async def _owned_entity_ids(self, *, initialize_label: bool = True) -> set[str]:
+        label_id = await self._ownership_label_id(initialize_label=initialize_label)
         payload = await self._client.call_tool(
             "ha_config_get_label", {"label_id": label_id}
         )
@@ -209,8 +214,13 @@ class HaMcpGateway:
             )
         return match.group(1)
 
-    async def get(self, entity_id: str) -> AutomationDetail:
-        await self._assert_owned(entity_id)
+    async def get(
+        self, entity_id: str, *, initialize_label: bool = True
+    ) -> AutomationDetail:
+        if entity_id not in await self._owned_entity_ids(
+            initialize_label=initialize_label
+        ):
+            raise WorkflowOwnershipError(f"{entity_id} is not owned by Tivoo")
         return await self._get_unchecked(entity_id)
 
     async def _get_unchecked(self, entity_id: str) -> AutomationDetail:
@@ -383,9 +393,7 @@ class HaMcpGateway:
             code="delete_readback_failed",
         )
 
-    async def set_enabled(
-        self, entity_id: str, enabled: bool
-    ) -> AutomationDetail:
+    async def set_enabled(self, entity_id: str, enabled: bool) -> AutomationDetail:
         await self._assert_owned(entity_id)
         key = await self._best_practice_key()
         await self._client.call_tool(
@@ -423,7 +431,6 @@ class HaMcpGateway:
             message="Home Assistant accepted the run request",
         )
 
-
     async def traces(self, entity_id: str, limit: int) -> list[TraceSummary]:
         await self._assert_owned(entity_id)
         payload = await self._client.call_tool(
@@ -446,9 +453,7 @@ class HaMcpGateway:
                 TraceSummary(
                     run_id=run_id,
                     state=(
-                        str(value["state"])
-                        if value.get("state") is not None
-                        else None
+                        str(value["state"]) if value.get("state") is not None else None
                     ),
                     timestamp=(
                         str(value["timestamp"])

@@ -1,0 +1,62 @@
+{
+  "result": "PASS",
+  "plan_summary": "已按需求生成自动化 “Tivoo B2 Smoke”（当前实例中不存在同名自动化，属新建）：triggers 使用原生 time 触发器在每天 09:00:00 触发；conditions 为恒假（template 渲染 false）；actions 仅有一步 input_boolean.turn_on，目标为已核实的实体 input_boolean.tivoo_b2_probe（friendly_name “Tivoo B2 Probe”，当前状态 off，未发明任何 ID）；mode 设为 single（一次性、不重叠）。由于条件恒为 false，正常触发时不会打开该开关，只会记录一次被条件拦停的运行。",
+  "proposal_id": "e6a77fb4-8692-45bb-a325-c2ad990385f8",
+  "entity_id": "automation.tivoo_b2_smoke",
+  "plan_to_cleanup_seconds": 47.34,
+  "saved_proposal_confirmed": true,
+  "read_back": true,
+  "deleted": true,
+  "owned_leftovers": 0,
+  "audio_actions": 0,
+  "scope": "B2 only",
+  "ha_version": "2026.11.0",
+  "ha_mcp_version": "9.3.0",
+  "agents_sdk_version": "0.26.2",
+  "openai_version": "3.62.2",
+  "mcp_version": "2.3.0",
+  "provider_model": "qwen3.8-flash",
+  "api_mode": "responses",
+  "chat_completions_structured_proposal": "rejected_invalid_output_before_write",
+  "read_api_qualification": {
+    "ha_list_floors_areas": {
+      "success": true,
+      "response_keys": [
+        "area_count",
+        "floor_count",
+        "floors",
+        "message",
+        "orphaned_areas",
+        "orphaned_count",
+        "success",
+        "unassigned_areas",
+        "unassigned_count"
+      ]
+    },
+    "ha_get_device": {
+      "missing_device_error": "RESOURCE_NOT_FOUND"
+    }
+  },
+  "nas_memory_limits_mib": {
+    "ha": 640,
+    "agent": 384
+  },
+  "production_ha_restarted": false,
+  "temporary_nas_containers_removed": true,
+  "temporary_nas_files_removed": true,
+  "ssh_tunnels_stopped": true,
+  "temporary_credentials_removed": true,
+  "container_oom_killed": false,
+  "tests": {
+    "service_passed": 47,
+    "ha_focused_passed": 46,
+    "ha_full_passed": 1572,
+    "ha_full_baseline_failures": 2,
+    "baseline_failures": [
+      "test_interval_recovery_only_latest_once_across_restart[0-missed]",
+      "test_interval_recovery_only_latest_once_across_restart[120-verified_success]"
+    ],
+    "baseline_reproduced_on": "5635c25"
+  },
+  "independent_review_findings_fixed": true
+}

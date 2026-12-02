@@ -2,7 +2,7 @@ services:
   workflow-agent:
     build:
       context: ../../../services/workflow_agent
-    image: "${WORKFLOW_AGENT_IMAGE:-local/tivoo-workflow-agent:b1}"
+    image: "${WORKFLOW_AGENT_IMAGE:-local/tivoo-workflow-agent:b2}"
     restart: unless-stopped
     cpu_shares: 128
     mem_limit: 256m
@@ -10,6 +10,12 @@ services:
       WORKFLOW_AGENT_HOST: "0.0.0.0"
       WORKFLOW_AGENT_PORT: "8081"
       WORKFLOW_AGENT_TOKEN: "${WORKFLOW_AGENT_TOKEN:?Set WORKFLOW_AGENT_TOKEN}"
+      WORKFLOW_MODEL_BASE_URL: "${WORKFLOW_MODEL_BASE_URL:-}"
+      WORKFLOW_MODEL_API_KEY: "${WORKFLOW_MODEL_API_KEY:-}"
+      WORKFLOW_MODEL_NAME: "${WORKFLOW_MODEL_NAME:-}"
+      WORKFLOW_MODEL_API_MODE: "${WORKFLOW_MODEL_API_MODE:-chat_completions}"
+      WORKFLOW_MODEL_RESPONSES_QUALIFIED: "${WORKFLOW_MODEL_RESPONSES_QUALIFIED:-false}"
+      WORKFLOW_MODEL_TIMEOUT_SECONDS: "${WORKFLOW_MODEL_TIMEOUT_SECONDS:-90}"
       HA_MCP_URL: "${HA_MCP_URL:?Set HA_MCP_URL}"
       HA_MCP_AUTHORIZATION: "${HA_MCP_AUTHORIZATION:-}"
       HA_MCP_TIMEOUT_SECONDS: "${HA_MCP_TIMEOUT_SECONDS:-15}"
