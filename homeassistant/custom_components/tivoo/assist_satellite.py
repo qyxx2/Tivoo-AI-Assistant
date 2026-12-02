@@ -42,7 +42,7 @@ from .local_pipeline import validate_tivoo_local_pipeline
 from .prompt_audio import PromptSoundPlayer
 from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
-from .workflows.orchestrator import WorkflowOrchestrator
+from .workflows.orchestrator import AuthoritativeSpeechFacts, WorkflowOrchestrator
 from .workflows.router import ConversationRouter, RouteDecision
 
 if TYPE_CHECKING:
@@ -127,6 +127,15 @@ class _Turn:
     qwen_parent_session_id: str | None = None
     workflow_route: RouteDecision | None = None
     workflow_request: dict | None = None
+    stt_final_mono: float | None = None
+
+
+@dataclass(slots=True)
+class _WorkflowNotice:
+    draft_id: str
+    request_id: str
+    speech: str
+    planner_ms: float | None
 
 
 class AudioSessionCoordinator:
@@ -310,6 +319,7 @@ class AudioSessionCoordinator:
 
     @callback
     def on_local_start(self, session_id: str, phrase: str | None) -> None:
+        self.entity.interrupt_workflow_notice()
         self._session_id = session_id
         parent, self._qwen_followup_parent = self._qwen_followup_parent, None
         self._start_turn(
@@ -344,6 +354,7 @@ class AudioSessionCoordinator:
         self._guard("on_activity", session_id, state)
         if self._session_id is None:
             if state == "speech_start":
+                self.entity.interrupt_workflow_notice()
                 self._session_id = session_id
                 self._start_turn(PipelineStage.WAKE_WORD)
                 self.display.begin_candidate(self._turn.context.id)
@@ -550,7 +561,9 @@ class AudioSessionCoordinator:
 
     async def _async_route_transcript(self, turn: _Turn) -> LocalRouteResult:
         """Gate workflow/future intent before side-effecting local matching."""
-        orchestrator = WorkflowOrchestrator(self.entity.hass)
+        orchestrator = self.entity.workflow_orchestrator or WorkflowOrchestrator(
+            self.entity.hass
+        )
         state = await orchestrator.endpoint_state(self.entity.unique_id)
         if self._turn is not turn or turn.error:
             return LocalRouteResult(True, "", False)
@@ -579,20 +592,65 @@ class AudioSessionCoordinator:
         if decision.route == "CLARIFY":
             speech = decision.clarification or "请说明你是想现在执行，还是创建自动任务。"
         elif decision.route == "WORKFLOW_READ":
-            facts = await orchestrator.async_handle_read(
+            facts = await orchestrator.async_handle_native_read(
                 turn.transcript,
                 endpoint_id=self.entity.unique_id,
+                request_id=str(uuid.uuid4()),
+                source_turn_id=turn.context.id,
             )
             speech = facts.speech
-        else:
-            turn.workflow_request = orchestrator.create_request(
+        elif decision.route == "WORKFLOW_MANAGE":
+            managed = await orchestrator.async_handle_native_manage(
                 turn.transcript,
                 endpoint_id=self.entity.unique_id,
+                request_id=str(uuid.uuid4()),
                 source_turn_id=turn.context.id,
-                route=decision.route,
+            )
+            if isinstance(managed, AuthoritativeSpeechFacts):
+                speech = managed.speech
+                commit_ms = managed.data.get("commit_ms")
+                if isinstance(commit_ms, (int, float)):
+                    self._technical(
+                        "tivoo",
+                        "INFO",
+                        "Workflow commit "
+                        + json.dumps(
+                            {"commit_ms": round(commit_ms, 2)},
+                            separators=(",", ":"),
+                        ),
+                        turn,
+                    )
+            else:
+                turn.workflow_request = {
+                    "request_id": managed.request_id,
+                    "draft_id": managed.draft_id,
+                    "task_session_id": managed.task_session_id,
+                    "status": managed.status,
+                    "route_ms": decision.route_ms,
+                }
+                self.entity.watch_workflow_plan(managed)
+                speech = "已选择，正在继续整理。"
+        else:
+            request_id = str(uuid.uuid4())
+            started = await orchestrator.async_start_voice_plan(
+                turn.transcript,
+                endpoint_id=self.entity.unique_id,
+                request_id=request_id,
+                source_turn_id=turn.context.id,
                 reason=decision.reason,
             )
-            speech = "当前深度处理尚未接入，这次请求没有提交或执行。"
+            if isinstance(started, AuthoritativeSpeechFacts):
+                speech = started.speech
+            else:
+                turn.workflow_request = {
+                    "request_id": started.request_id,
+                    "draft_id": started.draft_id,
+                    "task_session_id": started.task_session_id,
+                    "status": started.status,
+                    "route_ms": decision.route_ms,
+                }
+                self.entity.watch_workflow_plan(started)
+                speech = "已接收，正在整理。"
         if self._turn is not turn or turn.error:
             return LocalRouteResult(True, "", False)
         return LocalRouteResult(True, speech, False)
@@ -1166,6 +1224,7 @@ class AudioSessionCoordinator:
                         and text.strip()
                     ):
                         turn.valid_stt = True
+                        turn.stt_final_mono = self.entity.hass.loop.time()
                         self._observe("stt_final", turn, text.strip())
                         if turn.local_mode:
                             turn.transcript = text.strip()
@@ -1213,6 +1272,8 @@ class AudioSessionCoordinator:
     @callback
     def on_playback(self, playback_id: str, state: str) -> None:
         """Use the matching physical playback terminal state."""
+        if self.entity.on_workflow_playback(playback_id, state):
+            return
         if self.entity.qwen_bridge is not None:
             self.entity.qwen_bridge.on_playback(playback_id, state)
         player = self.entity.prompt_player
@@ -1242,6 +1303,33 @@ class AudioSessionCoordinator:
                 turn.playback_completed_mono = self.entity.hass.loop.time()
         elif state == "playing":
             self._observe("playback_state", turn, state)
+            if (
+                turn.workflow_request is not None
+                and turn.stt_final_mono is not None
+                and turn.workflow_route is not None
+                and turn.workflow_route.route == "WORKFLOW_PLAN"
+            ):
+                ack_ms = max(
+                    0.0,
+                    (self.entity.hass.loop.time() - turn.stt_final_mono) * 1000,
+                )
+                self._technical(
+                    "tivoo",
+                    "WARNING" if ack_ms > 5000 else "INFO",
+                    "Workflow ACK "
+                    + json.dumps(
+                        {
+                            "ack_ms": round(ack_ms, 2),
+                            "route_ms": round(
+                                float(turn.workflow_request.get("route_ms") or 0), 2
+                            ),
+                            "budget_ms": 4500,
+                            "hard_ceiling_ms": 5000,
+                        },
+                        separators=(",", ":"),
+                    ),
+                    turn,
+                )
         elif state in {"stopped", "interrupted", "failed"}:
             self._observe(
                 "terminate", turn,
@@ -1363,6 +1451,7 @@ class AudioSessionCoordinator:
                 self._retire_local(turn, prior, reason, cancel_task, self.entity.hass.loop.time()),
                 "Tivoo retire local owner"
             )
+            self.entity.workflow_voice_idle()
             return
         if turn is not None:
             if self.entity.prompt_player is not None and (
@@ -1398,6 +1487,7 @@ class AudioSessionCoordinator:
                     pending.append(self._closing)
                 self._closing = asyncio.gather(*pending, return_exceptions=True)
         self.entity.tts_response_finished()
+        self.entity.workflow_voice_idle()
 
     async def _close_tts(self, turn: _Turn) -> None:
         try:
@@ -1430,6 +1520,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         qwen_bridge: QwenRealtimeBridge | None = None,
         control_center: ControlCenterObserver | None = None,
         target_speaker_guard: TargetSpeakerGuardRuntime | None = None,
+        workflow_orchestrator: WorkflowOrchestrator | None = None,
     ) -> None:
         self._attr_unique_id = entry_id
         self._attr_tts_options = {
@@ -1441,6 +1532,11 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         self.qwen_bridge = qwen_bridge
         self.control_center = control_center
         self.target_speaker_guard = target_speaker_guard
+        self.workflow_orchestrator = workflow_orchestrator
+        self._workflow_watchers: set[asyncio.Task] = set()
+        self._workflow_closing = False
+        self._pending_workflow_notice: _WorkflowNotice | None = None
+        self._workflow_notice_owner: PipelineTtsEvents | None = None
         self.display = display
         self.prompt_player: PromptSoundPlayer | None = None
         self.coordinator = AudioSessionCoordinator(self, ingress, display)
@@ -1449,6 +1545,10 @@ class TivooAssistSatellite(AssistSatelliteEntity):
 
     async def async_added_to_hass(self) -> None:
         """Bind transport callbacks after the entity is ready."""
+        if self.workflow_orchestrator is None:
+            self.workflow_orchestrator = await WorkflowOrchestrator.async_from_hass(
+                self.hass
+            )
         self.prompt_player = PromptSoundPlayer(self.hass, self.adapter)
         self.adapter.register_playback_handler(self.coordinator.on_playback)
         self.coordinator.ingress.on_activity = self.coordinator.on_activity
@@ -1526,6 +1626,188 @@ class TivooAssistSatellite(AssistSatelliteEntity):
                 "tool result",
             )
 
+    def watch_workflow_plan(self, started) -> None:
+        """Observe one background planner request without owning the voice turn."""
+        orchestrator = self.workflow_orchestrator
+        if orchestrator is None or self._workflow_closing:
+            return
+        task = self.hass.async_create_background_task(
+            self._async_watch_workflow_plan(orchestrator, started),
+            f"Tivoo workflow voice {started.draft_id}",
+        )
+        self._workflow_watchers.add(task)
+        task.add_done_callback(self._workflow_watchers.discard)
+
+    async def _async_watch_workflow_plan(self, orchestrator, started) -> None:
+        try:
+            draft = await orchestrator.async_wait_for_plan(
+                started.draft_id, started.request_id
+            )
+            if draft is None:
+                return
+            if draft.status != "failed":
+                current = await orchestrator.async_notice_current(
+                    started.draft_id, started.request_id
+                )
+                if current is None:
+                    return
+            speech = orchestrator.plan_result_speech(draft)
+            if not speech:
+                return
+            self._pending_workflow_notice = _WorkflowNotice(
+                started.draft_id,
+                started.request_id,
+                speech,
+                getattr(draft, "planner_ms", None),
+            )
+            await self._async_maybe_start_workflow_notice()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            _LOGGER.exception("Tivoo workflow planner watcher failed")
+
+    def _spawn_workflow_task(self, coroutine, name: str) -> asyncio.Task | None:
+        if self._workflow_closing:
+            coroutine.close()
+            return None
+        task = self.hass.async_create_background_task(coroutine, name)
+        self._workflow_watchers.add(task)
+        task.add_done_callback(self._workflow_watchers.discard)
+        return task
+
+    def workflow_voice_idle(self) -> None:
+        """Retry a still-current pending summary only after the voice owner is idle."""
+        if self._workflow_closing:
+            return
+
+        async def after_close() -> None:
+            closing = self.coordinator._closing
+            if closing is not None and not closing.done():
+                await asyncio.shield(closing)
+            await self._async_maybe_start_workflow_notice()
+
+        self._spawn_workflow_task(after_close(), "Tivoo workflow voice idle")
+
+    async def _async_notice_is_current(self, notice: _WorkflowNotice) -> bool:
+        orchestrator = self.workflow_orchestrator
+        if orchestrator is None:
+            return False
+        current = await orchestrator.async_notice_current(
+            notice.draft_id, notice.request_id
+        )
+        return current is not None
+
+    async def _async_maybe_start_workflow_notice(self) -> None:
+        notice = self._pending_workflow_notice
+        if (
+            notice is None
+            or self._workflow_notice_owner is not None
+            or self.coordinator._session_id is not None
+            or self.coordinator._turn is not None
+        ):
+            return
+        if not await self._async_notice_is_current(notice):
+            if self._pending_workflow_notice is notice:
+                self._pending_workflow_notice = None
+            return
+        await self._async_play_workflow_notice(notice)
+
+    async def _async_play_workflow_notice(self, notice: _WorkflowNotice) -> None:
+        """Speak one current Planner result through the existing Pipeline TTS owner."""
+        if not await self._async_notice_is_current(notice):
+            return
+        _select_id, pipeline_id = self.validate_local_pipeline()
+        pipeline = async_get_pipeline(self.hass, pipeline_id)
+        context = Context()
+        owner = PipelineTtsEvents(self.hass, self.adapter)
+        self._workflow_notice_owner = owner
+        run = PipelineRun(
+            hass=self.hass,
+            context=context,
+            pipeline=pipeline,
+            start_stage=PipelineStage.TTS,
+            end_stage=PipelineStage.TTS,
+            event_callback=owner,
+            tts_audio_output=self.tts_options,
+        )
+        registry_entry = self.registry_entry
+        try:
+            with chat_session.async_get_chat_session(
+                self.hass, None, context=context
+            ) as session:
+                pipeline_input = PipelineInput(
+                    run=run,
+                    session=session,
+                    tts_input=notice.speech,
+                    device_id=registry_entry.device_id if registry_entry else None,
+                    satellite_id=self.entity_id,
+                )
+                await owner.async_run(pipeline_input.execute(validate=True))
+            if owner.send_failed or owner.playback_id is None:
+                if self._workflow_notice_owner is owner:
+                    self._workflow_notice_owner = None
+                if self._pending_workflow_notice is notice:
+                    self._pending_workflow_notice = None
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if self._workflow_notice_owner is owner:
+                self._workflow_notice_owner = None
+            if self._pending_workflow_notice is notice:
+                self._pending_workflow_notice = None
+            _LOGGER.exception("Tivoo workflow notice TTS failed")
+
+    def on_workflow_playback(self, playback_id: str, state: str) -> bool:
+        """Own physical playback for Planner notices without routing it to Qwen."""
+        owner = self._workflow_notice_owner
+        if owner is None or owner.playback_id != playback_id:
+            return False
+        notice = self._pending_workflow_notice
+        if state == "playing":
+            buffer = getattr(self.control_center, "technical_log", None)
+            if buffer is not None:
+                buffer.append(
+                    "tivoo",
+                    "INFO",
+                    "Workflow planner notice "
+                    + json.dumps(
+                        {
+                            "planner_ms": round(notice.planner_ms, 2)
+                            if notice is not None
+                            and isinstance(notice.planner_ms, (int, float))
+                            else None,
+                        },
+                        separators=(",", ":"),
+                    ),
+                )
+            return True
+        if state not in {"completed", "stopped", "interrupted", "failed"}:
+            return True
+
+        if state in {"completed", "failed"} and self._pending_workflow_notice is notice:
+            self._pending_workflow_notice = None
+        self._workflow_notice_owner = None
+        self._spawn_workflow_task(
+            owner.async_close(), "Tivoo close workflow notice TTS"
+        )
+        return True
+
+    def interrupt_workflow_notice(self) -> None:
+        """Stop only the current notice audio; the authoritative Draft remains."""
+        owner = self._workflow_notice_owner
+        if owner is None:
+            return
+
+        async def stop_notice() -> None:
+            try:
+                await owner.async_stop_playback()
+                await owner.async_close()
+            finally:
+                if self._workflow_notice_owner is owner:
+                    self._workflow_notice_owner = None
+
+        self._spawn_workflow_task(stop_notice(), "Tivoo interrupt workflow notice")
+
     def validate_local_pipeline(self) -> tuple[str, str]:
         """Resolve the same dedicated device pipeline used by health checks."""
         return validate_tivoo_local_pipeline(self.hass, self._attr_unique_id)
@@ -1580,6 +1862,7 @@ class TivooAssistSatellite(AssistSatelliteEntity):
 
     async def async_will_remove_from_hass(self) -> None:
         """Close the upload and wait for its Pipeline before transport unload."""
+        self._workflow_closing = True
         if self._unsubscribe_phase is not None:
             self._unsubscribe_phase()
             self._unsubscribe_phase = None
@@ -1587,6 +1870,20 @@ class TivooAssistSatellite(AssistSatelliteEntity):
             self.target_speaker_guard.set_target_ended_callback(None)
             self.target_speaker_guard.set_no_target_callback(None)
             self.target_speaker_guard.set_guard_event_callback(None)
+        if self._workflow_watchers:
+            for task in tuple(self._workflow_watchers):
+                if not task.done() and not task.cancelling():
+                    task.cancel()
+            await asyncio.gather(*tuple(self._workflow_watchers), return_exceptions=True)
+            self._workflow_watchers.clear()
+        owner = self._workflow_notice_owner
+        self._workflow_notice_owner = None
+        if owner is not None:
+            await owner.async_close()
+        self._pending_workflow_notice = None
+        close_orchestrator = getattr(self.workflow_orchestrator, "async_close", None)
+        if close_orchestrator is not None:
+            await close_orchestrator()
         await self.coordinator.async_shutdown()
         if self._unsubscribe_stop is not None:
             self._unsubscribe_stop()

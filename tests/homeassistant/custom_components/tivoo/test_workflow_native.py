@@ -298,3 +298,82 @@ async def test_selection_plan_failure_releases_foreground_instead_of_stranding(
     assert updated.status == "failed"
     assert updated.pending_selection is None
     assert store.foreground.get("living") is None
+
+
+async def test_http_client_supports_native_read_manage_without_planner(
+    aioclient_mock,
+):
+    import asyncio
+
+    aioclient_mock.get(
+        "http://agent/v1/workflows",
+        json={
+            "ok": True,
+            "workflows": [
+                {
+                    "entity_id": "automation.morning",
+                    "alias": "早安",
+                    "enabled": True,
+                    "config_hash": "h1",
+                }
+            ],
+        },
+    )
+    aioclient_mock.get(
+        "http://agent/v1/workflows/automation.morning/traces?limit=3",
+        json={
+            "ok": True,
+            "traces": [{"run_id": "r1", "state": "stopped", "timestamp": None, "raw": None}],
+        },
+    )
+    aioclient_mock.post(
+        "http://agent/v1/workflows/automation.morning/disable",
+        json={
+            "ok": True,
+            "workflow": {
+                "entity_id": "automation.morning",
+                "config": {"alias": "早安"},
+                "config_hash": "h2",
+                "enabled": False,
+                "validation": None,
+                "references": None,
+                "entity": None,
+            },
+        },
+    )
+    aioclient_mock.post(
+        "http://agent/v1/workflows/automation.morning/run",
+        json={
+            "ok": True,
+            "result": {
+                "status": "accepted",
+                "entity_id": "automation.morning",
+                "message": "requested",
+            },
+        },
+    )
+    aioclient_mock.delete(
+        "http://agent/v1/workflows/automation.morning",
+        json={
+            "ok": True,
+            "result": {
+                "status": "succeeded",
+                "entity_id": "automation.morning",
+                "message": "",
+            },
+        },
+    )
+
+    async with aioclient_mock.create_session(asyncio.get_running_loop()) as session:
+        client = WorkflowAgentClient(session, "http://agent", "internal-token")
+        rows = await client.async_list()
+        traces = await client.async_traces("automation.morning", limit=3)
+        detail = await client.async_set_enabled("automation.morning", False)
+        run = await client.async_run("automation.morning")
+        deleted = await client.async_delete("automation.morning", "h2")
+
+    assert rows[0]["entity_id"] == "automation.morning"
+    assert traces[0]["run_id"] == "r1"
+    assert detail["enabled"] is False
+    assert run["status"] == "accepted"
+    assert deleted["status"] == "succeeded"

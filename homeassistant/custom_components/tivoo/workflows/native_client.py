@@ -105,8 +105,76 @@ class WorkflowAgentClient:
         payload = await self._request("POST", "/v1/commit", json=proposal)
         return payload["result"]
 
+    async def async_list(self) -> list[dict[str, Any]]:
+        payload = await self._request("GET", "/v1/workflows")
+        rows = payload.get("workflows")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise NativeWorkflowError("invalid_response")
+        return rows
+
     async def async_get(self, entity_id: str) -> dict[str, Any]:
         payload = await self._request(
             "GET", "/v1/workflows/" + quote(entity_id, safe="")
         )
-        return payload["workflow"]
+        workflow = payload.get("workflow")
+        if not isinstance(workflow, dict):
+            raise NativeWorkflowError("invalid_response")
+        return workflow
+
+    async def async_traces(
+        self, entity_id: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
+        payload = await self._request(
+            "GET",
+            "/v1/workflows/"
+            + quote(entity_id, safe="")
+            + "/traces?limit="
+            + str(limit),
+        )
+        rows = payload.get("traces")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise NativeWorkflowError("invalid_response")
+        return rows
+
+    async def async_set_enabled(
+        self, entity_id: str, enabled: bool
+    ) -> dict[str, Any]:
+        payload = await self._request(
+            "POST",
+            "/v1/workflows/"
+            + quote(entity_id, safe="")
+            + ("/enable" if enabled else "/disable"),
+            json={},
+        )
+        workflow = payload.get("workflow")
+        if not isinstance(workflow, dict):
+            raise NativeWorkflowError("invalid_response")
+        return workflow
+
+    async def async_run(self, entity_id: str) -> dict[str, Any]:
+        payload = await self._request(
+            "POST",
+            "/v1/workflows/" + quote(entity_id, safe="") + "/run",
+            json={},
+        )
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            raise NativeWorkflowError("invalid_response")
+        return result
+
+    async def async_delete(
+        self, entity_id: str, config_hash: str
+    ) -> dict[str, Any]:
+        if not isinstance(config_hash, str) or not config_hash:
+            raise ValueError("config_hash is required")
+        payload = await self._request(
+            "DELETE",
+            "/v1/workflows/" + quote(entity_id, safe=""),
+            json={"config_hash": config_hash},
+        )
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            raise NativeWorkflowError("invalid_response")
+        return result

@@ -901,3 +901,371 @@ async def test_b3_route_features_reach_real_control_center_log(qwen_satellite):
     assert record["route"] == "FAST"
     assert record["route_ms"] >= 0
     assert record["features"]["persistent_or_future"] is False
+
+
+class _B4VoiceOrchestrator:
+    def __init__(self):
+        self.plan_calls = []
+        self.read_calls = []
+        self.manage_calls = []
+        self.wait_started = asyncio.Event()
+        self.release_plan = asyncio.Event()
+
+    async def endpoint_state(self, endpoint_id):
+        return {}
+
+    async def async_start_voice_plan(
+        self, text, *, endpoint_id, request_id, source_turn_id, reason
+    ):
+        from custom_components.tivoo.workflows.orchestrator import PlanningStartResult
+
+        self.plan_calls.append((text, endpoint_id, request_id, source_turn_id, reason))
+        return PlanningStartResult(
+            "planning_started", "draft-b4", "task-b4", request_id
+        )
+
+    async def async_wait_for_plan(self, draft_id, request_id):
+        self.wait_started.set()
+        await self.release_plan.wait()
+        return SimpleNamespace(
+            draft_id=draft_id,
+            planning_request_id=request_id,
+            status="awaiting_user",
+            planner_ms=5000.0,
+            current_candidate={
+                "summary": "每天七点打开饮水机",
+                "warnings": [],
+                "ambiguities": [],
+            },
+            pending_selection=None,
+            pending_confirmation=SimpleNamespace(confirmation_id="confirm-b4"),
+        )
+
+    async def async_notice_current(self, draft_id, request_id):
+        if getattr(self, "notice_current", True) is False:
+            return None
+        return SimpleNamespace(
+            draft_id=draft_id,
+            planning_request_id=request_id,
+            status="awaiting_user",
+        )
+
+    @staticmethod
+    def plan_result_speech(draft):
+        if draft is None:
+            return None
+        return "规划好了：每天七点打开饮水机。请确认。"
+
+    async def async_handle_native_read(
+        self, text, *, endpoint_id, request_id=None, source_turn_id=None
+    ):
+        from custom_components.tivoo.workflows.orchestrator import (
+            AuthoritativeSpeechFacts,
+        )
+
+        self.read_calls.append((text, endpoint_id))
+        return AuthoritativeSpeechFacts(
+            {"status": "ok", "items": [{"entity_id": "automation.morning"}]},
+            "你有一个 Tivoo 自动化。",
+        )
+
+    async def async_handle_native_manage(
+        self, text, *, endpoint_id, request_id, source_turn_id
+    ):
+        from custom_components.tivoo.workflows.orchestrator import (
+            AuthoritativeSpeechFacts,
+        )
+
+        self.manage_calls.append((text, endpoint_id, request_id, source_turn_id))
+        return AuthoritativeSpeechFacts(
+            {"status": "ok", "operation": "run"},
+            "已请求运行早安自动化。",
+        )
+
+
+async def test_b4_workflow_plan_voice_acks_without_waiting_for_planner(qwen_satellite):
+    entity, manager, _stop, bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    entity.workflow_orchestrator = orchestrator
+    bridge.stt_text = "每天七点打开饮水机"
+    speech = AsyncMock()
+    entity.coordinator._async_run_local_tts = speech
+
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+    await asyncio.wait_for(orchestrator.wait_started.wait(), 1)
+
+    assert len(orchestrator.plan_calls) == 1
+    assert orchestrator.release_plan.is_set() is False
+    speech.assert_awaited_once_with(turn, "已接收，正在整理。")
+    assert bridge.text_calls == []
+    assert bridge.create_calls == []
+    assert turn.workflow_route.route == "WORKFLOW_PLAN"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_speech", "expected_attr"),
+    [
+        ("有哪些工作流", "你有一个 Tivoo 自动化。", "read_calls"),
+        ("运行早安工作流", "已请求运行早安自动化。", "manage_calls"),
+    ],
+)
+async def test_b4_read_manage_bypass_planner_and_qwen(
+    qwen_satellite, text, expected_speech, expected_attr
+):
+    entity, manager, _stop, bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    entity.workflow_orchestrator = orchestrator
+    bridge.stt_text = text
+    speech = AsyncMock()
+    entity.coordinator._async_run_local_tts = speech
+
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+
+    speech.assert_awaited_once_with(turn, expected_speech)
+    assert getattr(orchestrator, expected_attr)
+    assert orchestrator.plan_calls == []
+    assert bridge.text_calls == []
+    assert bridge.create_calls == []
+
+
+async def test_b4_pending_planner_does_not_block_following_fast_qwen_turn(qwen_satellite):
+    entity, manager, _stop, bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    entity.workflow_orchestrator = orchestrator
+    entity.coordinator._async_run_local_tts = AsyncMock()
+
+    bridge.stt_text = "每天七点打开饮水机"
+    first = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, first)
+    await asyncio.wait_for(orchestrator.wait_started.wait(), 1)
+    assert orchestrator.release_plan.is_set() is False
+
+    bridge.stt_text = "今天天气怎么样"
+    second = await begin_turn(entity, manager, bridge, session_id=SESSION_2, sequence=200)
+    await finish_turn(manager, second)
+
+    assert second.workflow_route.route == "FAST"
+    assert bridge.text_calls == ["今天天气怎么样"]
+    assert orchestrator.release_plan.is_set() is False
+
+async def test_b4_planner_completion_defers_notice_until_newer_voice_is_idle(
+    qwen_satellite,
+):
+    entity, manager, _stop, bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    entity.workflow_orchestrator = orchestrator
+    entity.coordinator._async_run_local_tts = AsyncMock()
+    play_notice = AsyncMock()
+    entity._async_play_workflow_notice = play_notice
+
+    bridge.stt_text = "每天七点打开饮水机"
+    first = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, first)
+    await asyncio.wait_for(orchestrator.wait_started.wait(), 1)
+
+    bridge.stt_text = "今天天气怎么样"
+    second = await begin_turn(entity, manager, bridge, session_id=SESSION_2, sequence=200)
+    orchestrator.release_plan.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    play_notice.assert_not_awaited()
+
+    await finish_turn(manager, second)
+    for _ in range(20):
+        if play_notice.await_count:
+            break
+        await asyncio.sleep(0)
+
+    play_notice.assert_awaited_once()
+    notice = play_notice.await_args.args[0]
+    assert notice.draft_id == "draft-b4"
+    assert notice.request_id
+    assert notice.speech == "规划好了：每天七点打开饮水机。请确认。"
+
+
+async def test_b4_stale_or_cancelled_planner_notice_is_suppressed(qwen_satellite):
+    entity, manager, _stop, bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    orchestrator.notice_current = False
+    entity.workflow_orchestrator = orchestrator
+    entity.coordinator._async_run_local_tts = AsyncMock()
+    play_notice = AsyncMock()
+    entity._async_play_workflow_notice = play_notice
+
+    bridge.stt_text = "每天七点打开饮水机"
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+    await asyncio.wait_for(orchestrator.wait_started.wait(), 1)
+    orchestrator.release_plan.set()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    play_notice.assert_not_awaited()
+
+
+async def test_b4_workflow_notice_playback_is_not_forwarded_to_qwen(qwen_satellite):
+    entity, _manager, _stop, bridge = qwen_satellite
+    owner = SimpleNamespace(playback_id="workflow-notice-1", async_close=AsyncMock())
+    entity._workflow_notice_owner = owner
+    entity._pending_workflow_notice = SimpleNamespace(
+        draft_id="d", request_id="r", speech="summary", planner_ms=5000.0
+    )
+    entity.on_workflow_playback = Mock(return_value=True)
+
+    entity.coordinator.on_playback("workflow-notice-1", "playing")
+
+    entity.on_workflow_playback.assert_called_once_with("workflow-notice-1", "playing")
+    assert ("workflow-notice-1", "playing") not in bridge.playback
+
+async def test_b4_ack_telemetry_uses_physical_playing_boundary(qwen_satellite):
+    import json
+
+    from custom_components.tivoo.control_center.technical_log import TechnicalLogBuffer
+
+    entity, manager, _stop, bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    entity.workflow_orchestrator = orchestrator
+    buffer = TechnicalLogBuffer()
+    entity.control_center = Mock(technical_log=buffer)
+
+    async def synthesize_ack(turn, speech):
+        assert speech == "已接收，正在整理。"
+        turn.tts._manager.playback_id = "b4-ack-playback"
+
+    entity.coordinator._async_run_local_tts = AsyncMock(side_effect=synthesize_ack)
+    bridge.stt_text = "每天七点打开饮水机"
+
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+    assert turn.stt_final_mono is not None
+    assert manager.active_session_id == turn.session_id
+
+    entity.coordinator.on_playback("b4-ack-playback", "playing")
+    rows = buffer.query(turn_id=turn.context.id, search="Workflow ACK ")
+    assert len(rows) == 1
+    telemetry = json.loads(rows[0].message.removeprefix("Workflow ACK "))
+    assert telemetry["ack_ms"] >= 0
+    assert telemetry["route_ms"] >= 0
+    assert telemetry["budget_ms"] == 4500
+    assert telemetry["hard_ceiling_ms"] == 5000
+
+    entity.coordinator.on_playback("b4-ack-playback", "completed")
+    for _ in range(20):
+        if manager.active_session_id is None:
+            break
+        await asyncio.sleep(0)
+
+
+async def test_b4_planner_notice_uses_existing_pipeline_tts_owner(
+    qwen_satellite, monkeypatch
+):
+    import custom_components.tivoo.audio_resource as audio_resource_module
+    from custom_components.tivoo.audio_resource import PipelineTtsEvents
+    from homeassistant.components import tts
+    from homeassistant.components.assist_pipeline.models import Pipeline
+
+    entity, _manager, _stop, _bridge = qwen_satellite
+    assert await async_setup_component(entity.hass, "assist_pipeline", {})
+    pipeline = Pipeline(
+        id="workflow-notice-pipeline",
+        name="Workflow notice",
+        language="en",
+        conversation_engine="homeassistant",
+        conversation_language="en",
+        stt_engine=None,
+        stt_language=None,
+        tts_engine="tts.test",
+        tts_language="en",
+        tts_voice=None,
+        wake_word_entity=None,
+        wake_word_id=None,
+    )
+    monkeypatch.setattr(assist_satellite_module, "async_get_pipeline", lambda *_: pipeline)
+    entity.validate_local_pipeline = Mock(
+        return_value=("select.tivoo_pipeline", pipeline.id)
+    )
+    monkeypatch.setattr(
+        audio_resource_module,
+        "build_internal_tts_url",
+        lambda _hass, relative: "http://ha.local" + relative,
+    )
+    stream = SimpleNamespace(
+        engine="tts.test",
+        token="workflow-notice-token",
+        url="/api/tts_proxy/workflow-notice.wav",
+        media_source_id="media-source://tts/workflow-notice",
+        content_type="audio/wav",
+        supports_streaming_input=False,
+        async_set_message=Mock(),
+        delete=Mock(),
+    )
+    monkeypatch.setattr(tts, "async_create_stream", Mock(return_value=stream))
+    entity.workflow_orchestrator = _B4VoiceOrchestrator()
+    notice = assist_satellite_module._WorkflowNotice(
+        "draft-b4", "request-b4", "Workflow is ready", 5000.0
+    )
+    entity._pending_workflow_notice = notice
+
+    await entity._async_play_workflow_notice(notice)
+
+    assert isinstance(entity._workflow_notice_owner, PipelineTtsEvents)
+    entity.adapter.async_send_tts_play.assert_awaited_once()
+    assert entity._workflow_notice_owner.playback_id is not None
+
+async def test_b4_pending_planner_does_not_block_following_local_turn(qwen_satellite):
+    entity, manager, _stop, bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    entity.workflow_orchestrator = orchestrator
+    entity.coordinator._async_run_local_tts = AsyncMock()
+
+    bridge.stt_text = "每天七点打开饮水机"
+    first = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, first)
+    await asyncio.wait_for(orchestrator.wait_started.wait(), 1)
+    assert orchestrator.release_plan.is_set() is False
+
+    entity.coordinator._async_route_local_transcript = AsyncMock(
+        return_value=LocalRouteResult(True, "已打开测试开关。", False)
+    )
+    bridge.stt_text = "打开测试开关"
+    second = await begin_turn(
+        entity, manager, bridge, session_id=SESSION_2, sequence=200
+    )
+    await finish_turn(manager, second)
+
+    assert second.workflow_route.route == "LOCAL"
+    assert orchestrator.release_plan.is_set() is False
+    assert bridge.text_calls == []
+
+async def test_b4_barge_in_stops_notice_audio_without_cancelling_pending_draft(
+    qwen_satellite,
+):
+    entity, _manager, _stop, _bridge = qwen_satellite
+    orchestrator = _B4VoiceOrchestrator()
+    entity.workflow_orchestrator = orchestrator
+    notice = assist_satellite_module._WorkflowNotice(
+        "draft-b4", "request-b4", "规划好了。请确认。", 5000.0
+    )
+    owner = SimpleNamespace(
+        playback_id="workflow-notice-barge",
+        async_stop_playback=AsyncMock(),
+        async_close=AsyncMock(),
+    )
+    entity._pending_workflow_notice = notice
+    entity._workflow_notice_owner = owner
+
+    entity.interrupt_workflow_notice()
+    for _ in range(20):
+        if entity._workflow_notice_owner is None:
+            break
+        await asyncio.sleep(0)
+
+    owner.async_stop_playback.assert_awaited_once()
+    owner.async_close.assert_awaited_once()
+    assert entity._workflow_notice_owner is None
+    assert entity._pending_workflow_notice is notice
+    assert await orchestrator.async_notice_current(
+        notice.draft_id, notice.request_id
+    ) is not None
