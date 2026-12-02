@@ -444,10 +444,13 @@ async def test_once_restart_after_terminal_before_definition_commit(
 
 @pytest.mark.parametrize("window,expected", [(0, "missed"), (120, "verified_success")])
 async def test_interval_recovery_only_latest_once_across_restart(
-    hass, tmp_path, window, expected
+    hass, tmp_path, freezer, window, expected
 ):
     from custom_components.tivoo.workflows.scheduler import WorkflowScheduler
 
+    # Scheduler recovery uses the injected clock, while HA timer helpers use
+    # wall-clock time. Keep both clocks on the scenario instant.
+    freezer.move_to(NOW)
     s, cmd, w, b = await setup_scheduler(
         hass,
         tmp_path,

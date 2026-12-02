@@ -46,11 +46,10 @@ After the minimal implementation and root-cause fixes:
 - B3 production-entry targeted tests: **7 passed**.
 - Full Tivoo integration suite before the final Qwen tool-surface cleanup: **1348 passed / 2 failed**.
 - Final frozen-code focused B3/voice/MCP suite: **176 passed**.
-- Final repository Home Assistant suite on the frozen code: **1583 passed / 2 failed**.
+- Final repository Home Assistant suite at B3 completion: **1583 passed / 2 failed**.
+- Post-B3 baseline repair: **1585 passed / 0 failed**.
 
-The two full-suite failures are the same pre-existing scheduler baseline failures already reproduced and documented in B2:
-- `test_interval_recovery_only_latest_once_across_restart[0-missed]`
-- `test_interval_recovery_only_latest_once_across_restart[120-verified_success]`
+The two former scheduler failures were traced to a test-only clock mismatch: `WorkflowScheduler._now` was fixed at 2026-12-01 while Home Assistant timer helpers still used the real wall clock. Once the existing `freezer` fixture was applied to that recovery test, both parameter cases passed without any production scheduler change.
 
 Static verification:
 - Ruff passes for all B3-changed workflow/test files.
