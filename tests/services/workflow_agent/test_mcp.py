@@ -14,7 +14,7 @@ from workflow_agent.mcp import (
     READ_TOOL_ALLOWLIST,
     StreamableHaMcpClient,
 )
-from workflow_agent.models import WorkflowOwnershipError
+from workflow_agent.models import WorkflowConflict, WorkflowOwnershipError
 
 
 class FakeMcp:
@@ -304,19 +304,16 @@ class MutationMcp:
                 "label_operation": "add",
             }
             if self.label_failure:
-                return {
-                    "success": False,
-                    "error": {"code": "SERVICE_CALL_FAILED", "message": "label write failed"},
-                }
+                raise HaMcpToolError(
+                    "SERVICE_CALL_FAILED",
+                    "label write failed",
+                )
             self.owned.add("automation.new")
             return {"success": True}
         if name == "ha_config_get_automation":
             entity_id = arguments["entity_id"]
             if entity_id not in self.configs:
-                return {
-                    "success": False,
-                    "error": {"code": "RESOURCE_NOT_FOUND", "message": "not found"},
-                }
+                raise HaMcpToolError("RESOURCE_NOT_FOUND", "not found")
             return dict(self.configs[entity_id])
         if name == "ha_get_state":
             entity_id = arguments["entity_id"]
@@ -330,13 +327,10 @@ class MutationMcp:
         if name == "ha_config_set_automation" and arguments.get("entity_id") == "automation.x":
             assert arguments["BestPracticeKey"] == "ack-now"
             if self.stale_update and "config" in arguments:
-                return {
-                    "success": False,
-                    "error": {
-                        "code": "SERVICE_CALL_FAILED",
-                        "message": "Automation was modified since read; use fresh config_hash",
-                    },
-                }
+                raise HaMcpToolError(
+                    "SERVICE_CALL_FAILED",
+                    "Automation was modified since read; use fresh config_hash",
+                )
             if "config" in arguments:
                 self.configs["automation.x"] = {
                     **self.configs["automation.x"],
@@ -376,12 +370,10 @@ async def test_create_assigns_label_and_reads_back() -> None:
 
 @pytest.mark.asyncio
 async def test_create_label_failure_deletes_new_automation() -> None:
-    from workflow_agent.mcp import WorkflowPartialFailure
-
     fake = MutationMcp(label_failure=True)
     gateway = HaMcpGateway(fake)
 
-    with pytest.raises(WorkflowPartialFailure):
+    with pytest.raises(HaMcpToolError, match="label write failed"):
         await gateway.create({"alias": "New", "triggers": [], "actions": []}, "req-1")
 
     assert fake.deleted == ["automation.new"]
@@ -390,8 +382,6 @@ async def test_create_label_failure_deletes_new_automation() -> None:
 
 @pytest.mark.asyncio
 async def test_update_rejects_stale_config_hash() -> None:
-    from workflow_agent.mcp import WorkflowConflict
-
     fake = MutationMcp(stale_update=True)
     gateway = HaMcpGateway(fake)
 
@@ -418,3 +408,21 @@ async def test_enable_run_traces_and_delete_are_deterministic() -> None:
     assert run.status == "requested"
     assert traces[0].run_id == "r1"
     assert fake.deleted == ["automation.x"]
+
+
+@pytest.mark.asyncio
+async def test_update_rejects_empty_config_hash_before_write() -> None:
+    fake = MutationMcp()
+    gateway = HaMcpGateway(fake)
+
+    with pytest.raises(WorkflowConflict):
+        await gateway.update(
+            "automation.x",
+            "",
+            {"alias": "X2", "triggers": [], "actions": []},
+        )
+
+    assert not any(
+        name == "ha_config_set_automation" and "config" in args
+        for name, args in fake.calls
+    )

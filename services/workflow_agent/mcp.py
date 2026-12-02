@@ -341,6 +341,8 @@ class HaMcpGateway:
         config_hash: str,
         config: Mapping[str, Any],
     ) -> AutomationDetail:
+        if not config_hash:
+            raise WorkflowConflict("config_hash is required for update")
         await self._assert_owned(entity_id)
         key = await self._best_practice_key()
         try:

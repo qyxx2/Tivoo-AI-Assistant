@@ -183,10 +183,16 @@ def create_server(
                 return
             try:
                 if len(parts) == 3 and parts[:2] == ["v1", "workflows"]:
-                    result = self._run(service.delete(parts[2]))
+                    body = self._body()
+                    config_hash = body.get("config_hash")
+                    if not isinstance(config_hash, str) or not config_hash:
+                        raise ValueError("config_hash is required")
+                    result = self._run(service.delete(parts[2], config_hash))
                     self._send(200, {"ok": True, "result": asdict(result)})
                     return
                 self._send(404, {"ok": False, "error": "not_found"})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
             except Exception as exc:
                 self._failure(exc)
 

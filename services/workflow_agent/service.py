@@ -11,6 +11,7 @@ from .models import (
     ManageResult,
     TraceSummary,
     WorkflowAgentError,
+    WorkflowConflict,
     WorkflowProposalV2,
 )
 
@@ -72,7 +73,12 @@ class WorkflowAgentService:
     async def traces(self, entity_id: str, limit: int = 10) -> list[TraceSummary]:
         return await self.gateway.traces(entity_id, limit)
 
-    async def delete(self, entity_id: str) -> CommitResult:
+    async def delete(self, entity_id: str, config_hash: str) -> CommitResult:
+        current = await self.gateway.get(entity_id)
+        if current.config_hash != config_hash:
+            raise WorkflowConflict(
+                f"{entity_id} changed since delete confirmation"
+            )
         await self.gateway.delete(entity_id)
         return CommitResult(status="succeeded", entity_id=entity_id)
 
@@ -112,14 +118,20 @@ class WorkflowAgentService:
             )
 
         if proposal.operation == "delete":
-            if proposal.target_entity_id is None:
+            if (
+                proposal.target_entity_id is None
+                or proposal.source_config_hash is None
+            ):
                 return CommitResult(
                     status="failed",
                     error_code="invalid_proposal",
-                    message="delete proposal requires target_entity_id",
+                    message="delete proposal requires target_entity_id and source_config_hash",
                     request_id=proposal.request_id,
                 )
-            result = await self.delete(proposal.target_entity_id)
+            result = await self.delete(
+                proposal.target_entity_id,
+                proposal.source_config_hash,
+            )
             return CommitResult(
                 status=result.status,
                 entity_id=result.entity_id,

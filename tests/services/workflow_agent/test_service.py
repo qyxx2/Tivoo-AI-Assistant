@@ -8,15 +8,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "services"))
 
-from workflow_agent.models import AutomationDetail, WorkflowProposalV2
+from workflow_agent.models import AutomationDetail, WorkflowConflict, WorkflowProposalV2
 from workflow_agent.service import WorkflowAgentService
 
 
 class FakeGateway:
-    def __init__(self) -> None:
+    def __init__(self, *, current_hash: str = "delete-hash") -> None:
         self.created = None
         self.updated = None
         self.deleted = None
+        self.reads: list[str] = []
+        self.current_hash = current_hash
 
     async def create(self, config, request_id):
         self.created = (dict(config), request_id)
@@ -26,14 +28,15 @@ class FakeGateway:
         self.updated = (entity_id, config_hash, dict(config))
         return AutomationDetail(entity_id, dict(config), "h2", True)
 
-    async def delete_confirmed(self, entity_id, config_hash):
-        self.deleted = (entity_id, config_hash)
+    async def get(self, entity_id):
+        self.reads.append(entity_id)
+        return AutomationDetail(entity_id, {"alias": "X"}, self.current_hash, True)
+
+    async def delete(self, entity_id):
+        self.deleted = entity_id
 
     async def list_owned(self):
         return []
-
-    async def owned_detail(self, entity_id):
-        return AutomationDetail(entity_id, {"alias": "X"}, "h", True)
 
     async def traces(self, entity_id, limit):
         return []
@@ -61,7 +64,7 @@ async def test_commit_create_is_deterministic_and_does_not_call_model() -> None:
 
     result = await service.commit(proposal)
 
-    assert result.status == "committed"
+    assert result.status == "succeeded"
     assert result.entity_id == "automation.new"
     assert gateway.created == (proposal.automation_config, "r1")
 
@@ -82,7 +85,7 @@ async def test_commit_update_passes_saved_hash_exactly() -> None:
 
     result = await service.commit(proposal)
 
-    assert result.status == "committed"
+    assert result.status == "succeeded"
     assert gateway.updated == (
         "automation.x",
         "source-hash",
@@ -91,8 +94,8 @@ async def test_commit_update_passes_saved_hash_exactly() -> None:
 
 
 @pytest.mark.asyncio
-async def test_commit_delete_requires_confirmed_hash() -> None:
-    gateway = FakeGateway()
+async def test_commit_delete_rechecks_confirmed_hash_before_delete() -> None:
+    gateway = FakeGateway(current_hash="delete-hash")
     service = WorkflowAgentService(gateway)
     proposal = WorkflowProposalV2(
         proposal_id="p3",
@@ -105,5 +108,26 @@ async def test_commit_delete_requires_confirmed_hash() -> None:
 
     result = await service.commit(proposal)
 
-    assert result.status == "committed"
-    assert gateway.deleted == ("automation.x", "delete-hash")
+    assert result.status == "succeeded"
+    assert gateway.reads == ["automation.x"]
+    assert gateway.deleted == "automation.x"
+
+
+@pytest.mark.asyncio
+async def test_commit_delete_rejects_changed_workflow() -> None:
+    gateway = FakeGateway(current_hash="fresh-hash")
+    service = WorkflowAgentService(gateway)
+    proposal = WorkflowProposalV2(
+        proposal_id="p4",
+        request_id="r4",
+        operation="delete",
+        target_entity_id="automation.x",
+        source_config_hash="stale-hash",
+        requires_confirmation=True,
+    )
+
+    with pytest.raises(WorkflowConflict):
+        await service.commit(proposal)
+
+    assert gateway.reads == ["automation.x"]
+    assert gateway.deleted is None

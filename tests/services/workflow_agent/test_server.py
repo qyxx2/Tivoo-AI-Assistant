@@ -66,8 +66,8 @@ class FakeService:
             request_id=proposal.request_id,
         )
 
-    async def delete(self, entity_id: str):
-        self.calls.append(("delete", entity_id))
+    async def delete(self, entity_id: str, config_hash: str):
+        self.calls.append(("delete", entity_id, config_hash))
         return CommitResult(status="succeeded", entity_id=entity_id)
 
 
@@ -171,6 +171,21 @@ def test_manage_and_commit_endpoints_are_deterministic_service_calls() -> None:
     assert ("enabled", "automation.one", True) in service.calls
     assert ("run", "automation.one") in service.calls
     assert ("commit", "create", "request-1") in service.calls
+
+
+
+
+def test_delete_endpoint_requires_confirmed_config_hash() -> None:
+    service = FakeService()
+    with RunningServer(service) as base:
+        _, result = _json(
+            base + "/v1/workflows/automation.one",
+            method="DELETE",
+            body={"config_hash": "hash-one"},
+        )
+
+    assert result["result"]["status"] == "succeeded"
+    assert service.calls == [("delete", "automation.one", "hash-one")]
 
 
 def test_deployment_files_pin_b0_stack_without_provider_dependency() -> None:
