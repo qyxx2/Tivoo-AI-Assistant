@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from .client import MPDServerClient, MPDServerError
 from .const import DOMAIN
 from .coordinator import MPDServerCoordinator
+from .receiver import DenonPlaybackGuard
 
 _BASE_FEATURES = (
     MediaPlayerEntityFeature.PLAY
@@ -45,6 +46,7 @@ async def async_setup_entry(
             MPDServerMediaPlayer(
                 runtime["coordinator"],
                 runtime["client"],
+                runtime["receiver_guard"],
                 entry_id=entry.entry_id,
                 name=runtime["name"],
             )
@@ -64,12 +66,14 @@ class MPDServerMediaPlayer(
         self,
         coordinator: MPDServerCoordinator,
         client: MPDServerClient,
+        receiver_guard: DenonPlaybackGuard,
         *,
         entry_id: str,
         name: str,
     ) -> None:
         super().__init__(coordinator)
         self._client = client
+        self._receiver_guard = receiver_guard
         self._attr_unique_id = entry_id
         self._attr_name = name
 
@@ -149,6 +153,7 @@ class MPDServerMediaPlayer(
 
     async def async_media_play(self) -> None:
         """Resume the latest authoritative occurrence without guessing media."""
+        await self._receiver_guard.async_prepare(context=self._context)
         if self._playback_state() == "PLAYING":
             return
 
@@ -196,6 +201,7 @@ class MPDServerMediaPlayer(
 
     async def async_media_next_track(self) -> None:
         """Advance through MPD-Server."""
+        await self._receiver_guard.async_prepare(context=self._context)
         try:
             await self._client.async_next()
         except MPDServerError as err:
@@ -203,6 +209,7 @@ class MPDServerMediaPlayer(
 
     async def async_media_previous_track(self) -> None:
         """Go back through MPD-Server."""
+        await self._receiver_guard.async_prepare(context=self._context)
         try:
             await self._client.async_previous()
         except MPDServerError as err:

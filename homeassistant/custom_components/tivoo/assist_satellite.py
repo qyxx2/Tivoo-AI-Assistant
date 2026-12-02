@@ -26,6 +26,7 @@ from homeassistant.components.assist_satellite import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
@@ -36,9 +37,18 @@ from .audio_session import AudioSessionManager
 from .const import DOMAIN
 from .control_center.observer import ControlCenterObserver
 from .diagnostics import TYPE_FOLLOWUP_OPEN, TYPE_STT_READY
-from .display_state import DisplayState, ExpressionCoordinator, build_expression_command
+from .display_state import (
+    FAILURE_DISPLAY_TTL_SECONDS,
+    DisplayState,
+    ExpressionCoordinator,
+    build_expression_command,
+)
 from .local_music import async_handle_music_quick_command
 from .local_pipeline import validate_tivoo_local_pipeline
+from .local_volume import (
+    ListeningVolumeFailure,
+    async_handle_listening_volume_command,
+)
 from .prompt_audio import PromptSoundPlayer
 from .target_speaker.runtime import TargetSpeakerGuardRuntime
 from .transport import Esp32ConnectionAdapter
@@ -47,6 +57,7 @@ from .workflows.router import ConversationRouter, RouteDecision
 
 if TYPE_CHECKING:
     from .qwen_realtime import QwenRealtimeBridge, QwenResult, QwenTurnOwner
+    from .receiver_duck import ReceiverVolumeDuck
 
 _LOGGER = logging.getLogger(__name__)
 _WAKE_WORD_ID = "tivoo-wake"
@@ -75,6 +86,8 @@ async def async_setup_entry(
                 qwen_bridge=runtime["qwen_bridge"],
                 control_center=runtime.get("control_center"),
                 target_speaker_guard=runtime.get("target_speaker_guard"),
+                runtime=runtime,
+                receiver_volume_duck=runtime.get("receiver_volume_duck"),
             )
         ]
     )
@@ -128,6 +141,7 @@ class _Turn:
     workflow_route: RouteDecision | None = None
     workflow_request: dict | None = None
     stt_final_mono: float | None = None
+    receiver_duck_owned: bool = False
 
 
 @dataclass(slots=True)
@@ -138,6 +152,28 @@ class _WorkflowNotice:
     planner_ms: float | None
 
 
+_QWEN_FAILURE_DISPLAY_TOOLS = frozenset(
+    {
+        "mpd_server__play_song",
+        "mpd_server__play_collection",
+        "mpd_server__random_library_play",
+        "tivoo__AdjustListeningVolume",
+        "tivoo__SetListeningVolume",
+        "tivoo__StopListeningMusic",
+    }
+)
+
+
+def _is_failure_display_tool(name: object) -> bool:
+    if not isinstance(name, str):
+        return False
+    return any(
+        name == expected or name.endswith(f"__{expected}")
+        for expected in _QWEN_FAILURE_DISPLAY_TOOLS
+    )
+
+
+
 class AudioSessionCoordinator:
     """Own Pipeline turns and speech timers independently of network ingress."""
 
@@ -146,10 +182,13 @@ class AudioSessionCoordinator:
         entity: TivooAssistSatellite,
         ingress: AudioSessionManager,
         display: ExpressionCoordinator,
+        *,
+        receiver_volume_duck: ReceiverVolumeDuck | None = None,
     ) -> None:
         self.entity = entity
         self.ingress = ingress
         self.display = display
+        self.receiver_volume_duck = receiver_volume_duck
         self._session_id: str | None = None
         self._turn: _Turn | None = None
         self._timers: dict[str, Callable[[], None]] = {}
@@ -160,6 +199,36 @@ class AudioSessionCoordinator:
         self._event_turn: _Turn | None = None
         self._prompt_generation: str | None = None
         self._prompt_tasks: set[asyncio.Task] = set()
+
+    def _receiver_duck_begin(self, turn: _Turn) -> None:
+        """Acquire or transfer Duck ownership without blocking the voice lifecycle."""
+        duck = self.receiver_volume_duck
+        if duck is None or turn.receiver_duck_owned:
+            return
+        turn.receiver_duck_owned = True
+
+        async def begin() -> None:
+            try:
+                await duck.async_begin(turn.context.id)
+            except Exception:
+                _LOGGER.exception("Tivoo receiver Duck begin failed")
+
+        self.entity.hass.async_create_task(begin(), "Tivoo receiver Duck begin")
+
+    def _receiver_duck_finish(self, turn: _Turn) -> None:
+        """Release only this turn's Duck owner without blocking final cleanup."""
+        duck = self.receiver_volume_duck
+        if duck is None or not turn.receiver_duck_owned:
+            return
+        turn.receiver_duck_owned = False
+
+        async def finish() -> None:
+            try:
+                await duck.async_finish(turn.context.id)
+            except Exception:
+                _LOGGER.exception("Tivoo receiver Duck finish failed")
+
+        self.entity.hass.async_create_task(finish(), "Tivoo receiver Duck finish")
 
     def _observe(self, method: str, turn: _Turn, *args, **kwargs) -> None:
         """Keep optional observation failures outside the voice lifecycle."""
@@ -444,6 +513,8 @@ class AudioSessionCoordinator:
             "begin_turn", turn, session_id,
             parent_turn_id=parent_turn_id, is_followup=is_followup,
         )
+        if confirmed or is_followup:
+            self._receiver_duck_begin(turn)
         self.display.begin_generation(
             turn.context.id, reply_active=not local_mode, wake=local_mode and confirmed,
             mood_during_speech=local_mode,
@@ -499,10 +570,27 @@ class AudioSessionCoordinator:
         music_result = await async_handle_music_quick_command(
             self.entity.hass, text, context=turn.context
         )
-        if music_result == "success":
-            return LocalRouteResult(True, "", False, "action_done")
-        if music_result == "error":
+        if music_result.handled:
+            return LocalRouteResult(
+                True,
+                music_result.user_message,
+                False,
+                "action_done" if music_result.success else "error",
+            )
+
+        try:
+            volume_result = await async_handle_listening_volume_command(
+                self.entity.hass,
+                self.entity.runtime,
+                text,
+                context=turn.context,
+            )
+        except ListeningVolumeFailure as err:
+            return LocalRouteResult(True, err.user_message, False, "error")
+        except HomeAssistantError:
             return LocalRouteResult(True, "", False, "error")
+        if volume_result is not None:
+            return LocalRouteResult(True, "", False, "action_done")
 
         pipeline = async_get_pipeline(self.entity.hass, turn.local_pipeline_id)
         language = (
@@ -654,6 +742,32 @@ class AudioSessionCoordinator:
         if self._turn is not turn or turn.error:
             return LocalRouteResult(True, "", False)
         return LocalRouteResult(True, speech, False)
+    def _show_failure_display(self, turn: _Turn) -> None:
+        """Show one bounded session failure without changing voice ownership."""
+        self.display.update_voice(
+            turn.context.id,
+            clear=(DisplayState.TOOLUSE, DisplayState.THINKING),
+            state=DisplayState.ERROR,
+            preset="error",
+            ttl=FAILURE_DISPLAY_TTL_SECONDS,
+        )
+
+    async def _async_respond_local_route(
+        self, turn: _Turn, result: LocalRouteResult
+    ) -> None:
+        """Render a handled local route without leaking unsafe errors."""
+        if result.response_type == "error":
+            self._show_failure_display(turn)
+            await self.display.async_force_recompute()
+        if result.response_type == "action_done":
+            await self._async_run_local_ack(turn, "success")
+        elif result.response_type == "error" and result.speech:
+            await self._async_run_local_tts(turn, result.speech)
+        elif result.response_type in {"partial_action_done", "error"}:
+            await self._async_run_local_ack(turn, "failure")
+        elif result.speech:
+            await self._async_run_local_tts(turn, result.speech)
+
 
     async def _async_run_local_ack(self, turn: _Turn, result: str) -> None:
         """Start one S3-resident local action acknowledgement."""
@@ -725,6 +839,11 @@ class AudioSessionCoordinator:
             if event.get("type") != "tool.call":
                 return
             self._observe("qwen_tool_event", turn, event)
+            if (
+                event.get("status") == "failed"
+                and _is_failure_display_tool(event.get("name"))
+            ):
+                self._show_failure_display(turn)
             if any(
                 status in {"received", "running"} for _, status in owner.tools.values()
             ):
@@ -882,16 +1001,9 @@ class AudioSessionCoordinator:
                                 turn.continue_conversation = (
                                     local_route.continue_conversation
                                 )
-                                if local_route.response_type == "action_done":
-                                    await self._async_run_local_ack(turn, "success")
-                                elif local_route.response_type in {
-                                    "partial_action_done", "error"
-                                }:
-                                    await self._async_run_local_ack(turn, "failure")
-                                elif local_route.speech:
-                                    await self._async_run_local_tts(
-                                        turn, local_route.speech
-                                    )
+                                await self._async_respond_local_route(
+                                    turn, local_route
+                                )
                             else:
                                 await self._async_run_qwen_text(turn)
                     else:
@@ -960,7 +1072,7 @@ class AudioSessionCoordinator:
                         await self.entity.adapter.async_send_message(
                             TYPE_FOLLOWUP_OPEN, json.dumps({"session_id":turn.session_id}).encode()
                         )
-                except Exception:
+                except (HomeAssistantError, OSError, RuntimeError):
                     await self.ingress.async_stop_session(turn.session_id,"followup_send_failed")
                 return
         elif turn.continue_conversation:
@@ -1000,7 +1112,7 @@ class AudioSessionCoordinator:
                 try:
                     async with asyncio.timeout(5):
                         await turn.tts.async_stop_playback()
-                except Exception:
+                except (HomeAssistantError, OSError, RuntimeError):
                     _LOGGER.warning("Tivoo targeted old playback stop could not be sent")
             if turn.task is not None:
                 if cancel_task and not turn.task.done() and not turn.task.cancelling():
@@ -1150,6 +1262,7 @@ class AudioSessionCoordinator:
                             prompt_before_command=True,
                         )
                         return
+                    self._receiver_duck_begin(turn)
                     self._show(
                         self.display.async_set_intent(
                             DisplayState.WAKE_CONFIRMED,
@@ -1406,6 +1519,8 @@ class AudioSessionCoordinator:
         self._followup_parent_turn_id = (
             turn.context.id if turn is not None and reason == "followup" else None
         )
+        if turn is not None and reason not in {"followup", "superseded"}:
+            self._receiver_duck_finish(turn)
         if turn is not None:
             if turn.local_mode:
                 endpoint_source = self.ingress.local_endpoint_source(session_id)
@@ -1521,6 +1636,9 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         control_center: ControlCenterObserver | None = None,
         target_speaker_guard: TargetSpeakerGuardRuntime | None = None,
         workflow_orchestrator: WorkflowOrchestrator | None = None,
+        runtime: dict | None = None,
+        receiver_volume_duck: ReceiverVolumeDuck | None = None,
+
     ) -> None:
         self._attr_unique_id = entry_id
         self._attr_tts_options = {
@@ -1537,9 +1655,13 @@ class TivooAssistSatellite(AssistSatelliteEntity):
         self._workflow_closing = False
         self._pending_workflow_notice: _WorkflowNotice | None = None
         self._workflow_notice_owner: PipelineTtsEvents | None = None
+        self.runtime = runtime if runtime is not None else {}
+
         self.display = display
         self.prompt_player: PromptSoundPlayer | None = None
-        self.coordinator = AudioSessionCoordinator(self, ingress, display)
+        self.coordinator = AudioSessionCoordinator(
+            self, ingress, display, receiver_volume_duck=receiver_volume_duck
+        )
         self._unsubscribe_phase: Callable[[], None] | None = None
         self._unsubscribe_stop: Callable[[], None] | None = None
 

@@ -512,7 +512,7 @@ async def test_b88_local_router_ignores_empty_transcript(
 
 @pytest.mark.parametrize(
     ("response_type", "result"),
-    [("action_done", "success"), ("partial_action_done", "failure"), ("error", "failure")],
+    [("action_done", "success"), ("partial_action_done", "failure")],
 )
 async def test_b88_local_action_uses_s3_ack_without_dynamic_tts(
     qwen_satellite, response_type, result
@@ -533,6 +533,24 @@ async def test_b88_local_action_uses_s3_ack_without_dynamic_tts(
     assert turn.local_ack_playback_id == args[0]
     assert not bridge.create_calls and not bridge.text_calls
     stop.assert_not_awaited()
+
+
+async def test_b88_local_error_with_safe_speech_uses_dynamic_tts(qwen_satellite):
+    entity, manager, _stop, bridge = qwen_satellite
+    route = entity.coordinator._async_route_local_transcript
+    route.return_value = LocalRouteResult(
+        True, "功放暂时无法连接", False, "error"
+    )
+    local_tts = AsyncMock()
+    entity.coordinator._async_run_local_tts = local_tts
+
+    turn = await begin_turn(entity, manager, bridge)
+    await finish_turn(manager, turn)
+
+    local_tts.assert_awaited_once_with(turn, "功放暂时无法连接")
+    entity.adapter.async_send_local_ack.assert_not_awaited()
+    assert turn.local_ack_playback_id is None
+    assert not bridge.create_calls and not bridge.text_calls
 
 
 async def test_b88_query_answer_keeps_dynamic_tts_and_sends_no_ack(qwen_satellite):
@@ -727,7 +745,7 @@ async def test_b88_local_ack_waits_for_physical_completion(qwen_satellite):
 async def test_b88_local_ack_bad_terminal_fails_closed(qwen_satellite, state):
     entity, manager, _stop, bridge = qwen_satellite
     entity.coordinator._async_route_local_transcript.return_value = LocalRouteResult(
-        True, "不应运行时合成", False, "error"
+        True, "不应运行时合成", False, "partial_action_done"
     )
     turn = await begin_turn(entity, manager, bridge)
     await finish_turn(manager, turn)

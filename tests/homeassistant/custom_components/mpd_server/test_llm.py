@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from custom_components.mpd_server.client import MPDServerError
 from custom_components.mpd_server.const import DOMAIN
+from custom_components.mpd_server.receiver import ReceiverFailure
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.components.mcp_server.server import async_get_api_instance
 from homeassistant.config_entries import ConfigEntryState
@@ -203,6 +204,17 @@ class FakeClient:
         }
 
 
+class FakeGuard:
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.calls: list[Context | None] = []
+        self.error = error
+
+    async def async_prepare(self, *, context: Context | None = None) -> None:
+        self.calls.append(context)
+        if self.error is not None:
+            raise self.error
+
+
 async def _setup_llm(hass) -> None:
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "llm", {})
@@ -234,7 +246,9 @@ async def _assist_api(hass, user):
     )
 
 
-async def _loaded_entry(hass, monkeypatch, client: FakeClient):
+async def _loaded_entry(
+    hass, monkeypatch, client: FakeClient, guard: FakeGuard | None = None
+):
     monkeypatch.setattr(
         "custom_components.mpd_server.MPDServerClient", lambda *_: client
     )
@@ -247,6 +261,7 @@ async def _loaded_entry(hass, monkeypatch, client: FakeClient):
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.LOADED
+    hass.data[DOMAIN][entry.entry_id]["receiver_guard"] = guard or FakeGuard()
     return entry
 
 
@@ -417,13 +432,79 @@ async def test_search_tool_preserves_true_total_bounded_preview_and_group_identi
     assert "lyrics" not in repr(result.data)
 
 
+async def test_play_song_tool_uses_runtime_guard_with_exact_llm_context(hass) -> None:
+    from custom_components.mpd_server.llm import PlaySongTool
+
+    client = FakeClient()
+    guard = FakeGuard()
+    hass.data[DOMAIN] = {
+        "entry-1": {"client": client, "coordinator": object(), "receiver_guard": guard}
+    }
+    context = Context(user_id="user-1")
+    llm_context = llm_helpers.LLMContext(
+        platform="mcp_server",
+        context=context,
+        language="en",
+        assistant="mcp_server",
+        device_id=None,
+    )
+
+    result = await PlaySongTool().async_call(
+        hass,
+        llm_helpers.ToolInput(
+            tool_name="mpd_server__play_song", tool_args={"song_id": "song-selected"}
+        ),
+        llm_context,
+    )
+
+    assert result.data["song_id"] == "song-selected"
+    assert guard.calls == [context]
+    assert ("play_song", "song-selected") in client.calls
+
+
+async def test_play_song_tool_receiver_failure_is_safe_and_blocks_client(hass) -> None:
+    from custom_components.mpd_server.llm import PlaySongTool
+
+    client = FakeClient()
+    failure = ReceiverFailure("receiver_unavailable", "功放暂时无法连接")
+    failure.diagnostic = "do-not-leak"
+    guard = FakeGuard(error=failure)
+    hass.data[DOMAIN] = {
+        "entry-1": {"client": client, "coordinator": object(), "receiver_guard": guard}
+    }
+    context = Context(user_id="user-1")
+    llm_context = llm_helpers.LLMContext(
+        platform="mcp_server",
+        context=context,
+        language="en",
+        assistant="mcp_server",
+        device_id=None,
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await PlaySongTool().async_call(
+            hass,
+            llm_helpers.ToolInput(
+                tool_name="mpd_server__play_song",
+                tool_args={"song_id": "song-selected"},
+            ),
+            llm_context,
+        )
+
+    assert str(exc_info.value) == "receiver_unavailable: 功放暂时无法连接"
+    assert "do-not-leak" not in str(exc_info.value)
+    assert guard.calls == [context]
+    assert not any(call[0] == "play_song" for call in client.calls)
+
+
 async def test_play_tools_reuse_existing_helpers_and_keep_random_library_distinct(
     hass, enable_custom_integrations, monkeypatch
 ) -> None:
     await _setup_llm(hass)
     _, regular = await _create_users(hass)
     client = FakeClient()
-    await _loaded_entry(hass, monkeypatch, client)
+    guard = FakeGuard()
+    await _loaded_entry(hass, monkeypatch, client, guard)
     api = await _assist_api(hass, regular)
 
     song_result = await api.async_call_tool(
@@ -460,6 +541,9 @@ async def test_play_tools_reuse_existing_helpers_and_keep_random_library_distinc
         ("ARTIST", "artist-1", None, True),
     ) in client.calls
     assert ("start_track", "random-a") in client.calls
+    assert len(guard.calls) == 3
+    assert guard.calls[0] is guard.calls[1] is guard.calls[2]
+    assert guard.calls[0] is api.llm_context.context
 
 
 @pytest.mark.parametrize(

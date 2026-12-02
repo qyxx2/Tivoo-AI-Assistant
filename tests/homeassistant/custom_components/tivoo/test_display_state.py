@@ -95,21 +95,31 @@ async def test_priority_and_generic_restore_without_pairwise_fallback():
     assert len(adapter.displays) == 1
 
     commands = {
-        DisplayState.FOLLOWUP_WAIT: "standby",
+        DisplayState.MUSIC_PLAYBACK: "standby",
+        DisplayState.TRACK_ANNOUNCEMENT: "fish",
         DisplayState.AI_MOOD: "happy",
-        DisplayState.EXPLICIT_CONTENT: "fish",
+        DisplayState.EXPLICIT_CONTENT: "ghost",
+        DisplayState.RECEIVER_VOLUME: "ufo",
+        DisplayState.FOLLOWUP_WAIT: "standby",
         DisplayState.ACTIVE_LISTENING: "smiley",
         DisplayState.THINKING: "thinking",
         DisplayState.TOOLUSE: "tooluse",
         DisplayState.SPEAKING: "music",
         DisplayState.WAKE_CONFIRMED: "question",
+        DisplayState.ERROR: "error",
+    }
+    global_states = {
+        DisplayState.MUSIC_PLAYBACK,
+        DisplayState.TRACK_ANNOUNCEMENT,
+        DisplayState.EXPLICIT_CONTENT,
+        DisplayState.RECEIVER_VOLUME,
     }
     # Submit in ascending priority to test each layer taking precedence.
     for state, name in commands.items():
         await coordinator.async_set_intent(
             state,
             expression(name),
-            generation=(None if state is DisplayState.EXPLICIT_CONTENT else "turn-1"),
+            generation=None if state in global_states else "turn-1",
         )
         assert coordinator.desired_state is state
         assert adapter.displays[-1].data["name"] == name
@@ -118,11 +128,120 @@ async def test_priority_and_generic_restore_without_pairwise_fallback():
     for state in reversed(tuple(commands)):
         await coordinator.async_clear_intent(
             state,
-            generation=None if state is DisplayState.EXPLICIT_CONTENT else "turn-1",
+            generation=None if state in global_states else "turn-1",
         )
     assert coordinator.desired_state is DisplayState.IDLE
     # Random idle may equal the last restored command, so one send can dedupe.
-    assert len(adapter.displays) >= 15
+    assert len(adapter.displays) >= 23
+    await coordinator.async_shutdown()
+
+
+async def test_music_global_intents_do_not_require_or_follow_voice_generation():
+    adapter = RecordingAdapter()
+    coordinator = ExpressionCoordinator(adapter)
+    await coordinator.async_start()
+
+    await coordinator.async_set_intent(
+        DisplayState.MUSIC_PLAYBACK, expression("fish")
+    )
+    await coordinator.async_set_intent(
+        DisplayState.TRACK_ANNOUNCEMENT, expression("ghost")
+    )
+    await coordinator.async_set_intent(
+        DisplayState.RECEIVER_VOLUME, expression("ufo")
+    )
+    assert coordinator.desired_state is DisplayState.RECEIVER_VOLUME
+
+    coordinator.begin_generation("voice")
+    await asyncio.sleep(0)
+    assert coordinator.desired_state is DisplayState.RECEIVER_VOLUME
+    await coordinator.async_set_intent(
+        DisplayState.ACTIVE_LISTENING,
+        expression("standby"),
+        generation="voice",
+    )
+    assert coordinator.desired_state is DisplayState.ACTIVE_LISTENING
+
+    await coordinator.async_end_generation("voice")
+    assert coordinator.desired_state is DisplayState.RECEIVER_VOLUME
+    await coordinator.async_clear_intent(DisplayState.RECEIVER_VOLUME)
+    assert coordinator.desired_state is DisplayState.TRACK_ANNOUNCEMENT
+    await coordinator.async_clear_intent(DisplayState.TRACK_ANNOUNCEMENT)
+    assert coordinator.desired_state is DisplayState.MUSIC_PLAYBACK
+    await coordinator.async_shutdown()
+
+
+async def test_screen_off_keeps_music_desired_without_sending_until_gate_opens():
+    adapter = RecordingAdapter()
+    coordinator = ExpressionCoordinator(adapter)
+    await coordinator.async_start()
+    await coordinator.async_acquire_screen_off("night")
+    before = len(adapter.displays)
+
+    await coordinator.async_set_intent(
+        DisplayState.MUSIC_PLAYBACK, expression("fish")
+    )
+
+    assert coordinator.desired_state is DisplayState.MUSIC_PLAYBACK
+    assert len(adapter.displays) == before
+    await coordinator.async_release_screen_off("night")
+    assert adapter.displays[-1].data["name"] == "fish"
+    await coordinator.async_shutdown()
+
+
+async def test_spp_reconnect_replays_latest_global_music_winner():
+    adapter = RecordingAdapter()
+    coordinator = ExpressionCoordinator(adapter)
+    await coordinator.async_start()
+    await coordinator.async_set_intent(
+        DisplayState.MUSIC_PLAYBACK, expression("fish")
+    )
+    await coordinator.async_on_spp_state("spp_disconnected")
+    before = len(adapter.displays)
+
+    await coordinator.async_set_intent(
+        DisplayState.TRACK_ANNOUNCEMENT, expression("ghost")
+    )
+
+    assert coordinator.desired_state is DisplayState.TRACK_ANNOUNCEMENT
+    assert len(adapter.displays) == before
+    await coordinator.async_on_spp_state("spp_connected")
+    assert adapter.displays[-1].data["name"] == "ghost"
+    await coordinator.async_shutdown()
+
+
+async def test_error_precedes_speaking_and_tooluse_and_generation_end_clears():
+    adapter = RecordingAdapter()
+    coordinator = ExpressionCoordinator(adapter)
+    await coordinator.async_start()
+    coordinator.begin_generation("turn")
+
+    coordinator.update_voice(
+        "turn",
+        state=DisplayState.ERROR,
+        preset="error",
+        ttl=3.0,
+    )
+    await asyncio.sleep(0)
+    assert coordinator.desired_state is DisplayState.ERROR
+    assert coordinator.desired_command.data["name"] == "error"
+    fallback = coordinator._intents[DisplayState.ERROR].expiry
+    assert fallback is not None
+
+    coordinator.update_voice(
+        "turn", state=DisplayState.TOOLUSE, preset="tooluse"
+    )
+    coordinator.update_voice(
+        "turn", state=DisplayState.SPEAKING, preset="music"
+    )
+    await asyncio.sleep(0)
+    assert coordinator.desired_state is DisplayState.ERROR
+    assert fallback.cancelled()
+    assert coordinator._intents[DisplayState.ERROR].expiry is None
+
+    coordinator.end_generation("turn")
+    await asyncio.sleep(0)
+    assert coordinator.desired_state is DisplayState.IDLE
     await coordinator.async_shutdown()
 
 
@@ -208,6 +327,11 @@ async def test_b4_mood_priority_and_session_scope():
         DisplayState.FOLLOWUP_WAIT, expression("standby"), generation="mood-turn"
     )
     await coordinator.async_set_mood("happy")
+    assert coordinator.desired_state is DisplayState.FOLLOWUP_WAIT
+    assert coordinator.desired_command.data["name"] == "standby"
+    await coordinator.async_clear_intent(
+        DisplayState.FOLLOWUP_WAIT, generation="mood-turn"
+    )
     assert coordinator.desired_state is DisplayState.AI_MOOD
     assert coordinator.desired_command.data["name"] == "happy"
 

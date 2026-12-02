@@ -1,7 +1,13 @@
 """Tests for Tivoo's native Home Assistant LLM Tools platform."""
 
+from unittest.mock import AsyncMock
+
+import probatio
 import pytest
+from custom_components.tivoo import llm as tivoo_llm
 from custom_components.tivoo.commands import TivooCommand
+from custom_components.mpd_server.receiver import ReceiverFailure
+from custom_components.tivoo.local_volume import ListeningVolumeFailure
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.components.mcp_server.server import async_get_api_instance
 from homeassistant.config_entries import ConfigEntryState
@@ -190,3 +196,211 @@ async def test_stop_countdown_tool_rejects_unexpected_arguments(
                 tool_args={"countdown": "00:30"},
             )
         )
+
+
+async def test_listening_volume_tools_are_discoverable_with_strict_schemas(
+    hass, enable_custom_integrations
+):
+    await _setup_llm(hass)
+    await _loaded_entry(hass)
+    _, regular = await _create_users(hass)
+
+    api = await _assist_api(hass, regular)
+    tools = {tool.name: tool for tool in api.tools if tool.integration == DOMAIN}
+
+    assert "tivoo__AdjustListeningVolume" in tools
+    assert "tivoo__SetListeningVolume" in tools
+    assert "tivoo__StopListeningMusic" in tools
+    assert "tivoo__SetVolume" in tools
+
+    adjust = tools["tivoo__AdjustListeningVolume"]
+    set_volume = tools["tivoo__SetListeningVolume"]
+    stop_music = tools["tivoo__StopListeningMusic"]
+    assert adjust.annotations.idempotent is False
+    assert set_volume.annotations.idempotent is True
+
+    adjust.parameters({"direction": "up", "target": "auto"})
+    adjust.parameters({"direction": "down", "target": "receiver", "amount_percent": 1})
+    adjust.parameters({"direction": "up", "target": "tivoo", "amount_percent": 5})
+    adjust.parameters({"direction": "up", "target": "auto", "amount_percent": 10})
+    adjust.parameters({"direction": "down", "target": "auto", "amount_percent": 100})
+    set_volume.parameters({"volume": 0, "target": "auto"})
+    set_volume.parameters({"volume": 100, "target": "receiver"})
+    set_volume.parameters({"volume": 35, "target": "tivoo"})
+    stop_music.parameters({})
+    with pytest.raises(probatio.MultipleInvalid):
+        stop_music.parameters({"extra": True})
+
+    invalid_adjust = (
+        {"direction": "raise", "target": "auto"},
+        {"direction": "up", "target": "amp"},
+        {"direction": "up"},
+        {"direction": "up", "target": "auto", "extra": True},
+        {"direction": "up", "target": "auto", "amount_percent": 0},
+        {"direction": "up", "target": "auto", "amount_percent": 101},
+        {"direction": "up", "target": "auto", "amount_percent": 1.5},
+        {"direction": "up", "target": "auto", "amount_percent": True},
+    )
+    for args in invalid_adjust:
+        with pytest.raises(probatio.MultipleInvalid):
+            adjust.parameters(args)
+
+    invalid_set = (
+        {"volume": -1, "target": "auto"},
+        {"volume": 101, "target": "auto"},
+        {"volume": 1.5, "target": "auto"},
+        {"volume": True, "target": "auto"},
+        {"volume": 30, "target": "amp"},
+        {"volume": 30},
+        {"volume": 30, "target": "auto", "extra": True},
+    )
+    for args in invalid_set:
+        with pytest.raises(probatio.MultipleInvalid):
+            set_volume.parameters(args)
+
+
+async def test_listening_volume_tools_delegate_once_to_router_with_user_context(
+    hass, enable_custom_integrations, monkeypatch
+):
+    await _setup_llm(hass)
+    _, runtime = await _loaded_entry(hass)
+    _, regular = await _create_users(hass)
+    api = await _assist_api(hass, regular)
+
+    adjust_router = AsyncMock(return_value={"status": "accepted", "target": "receiver"})
+    set_router = AsyncMock(return_value={"status": "accepted", "target": "tivoo"})
+    monkeypatch.setattr(tivoo_llm, "async_adjust_listening_volume", adjust_router)
+    monkeypatch.setattr(tivoo_llm, "async_set_listening_volume", set_router)
+
+    adjust_result = await api.async_call_tool(
+        llm_helpers.ToolInput(
+            tool_name="tivoo__AdjustListeningVolume",
+            tool_args={"direction": "up", "target": "auto"},
+        )
+    )
+    set_result = await api.async_call_tool(
+        llm_helpers.ToolInput(
+            tool_name="tivoo__SetListeningVolume",
+            tool_args={"volume": 37, "target": "tivoo"},
+        )
+    )
+
+    assert adjust_result.data == {"status": "accepted", "target": "receiver"}
+    assert set_result.data == {"status": "accepted", "target": "tivoo"}
+    adjust_router.assert_awaited_once()
+    set_router.assert_awaited_once()
+
+    adjust_args, adjust_kwargs = adjust_router.await_args
+    assert adjust_args == (hass, runtime)
+    assert adjust_kwargs["direction"] == "up"
+    assert adjust_kwargs["target"] == "auto"
+    assert adjust_kwargs["amount_percent"] == 5
+    assert adjust_kwargs["context"].user_id == regular.id
+
+    set_args, set_kwargs = set_router.await_args
+    assert set_args == (hass, runtime)
+    assert set_kwargs["volume"] == 37
+    assert set_kwargs["target"] == "tivoo"
+    assert set_kwargs["context"].user_id == regular.id
+
+
+async def test_stop_listening_music_tool_delegates_once_with_user_context(
+    hass, enable_custom_integrations, monkeypatch
+):
+    await _setup_llm(hass)
+    await _loaded_entry(hass)
+    _, regular = await _create_users(hass)
+    api = await _assist_api(hass, regular)
+    stop = AsyncMock(return_value={"status": "accepted", "receiver": "off"})
+    monkeypatch.setattr(tivoo_llm, "async_stop_listening_music", stop)
+
+    result = await api.async_call_tool(
+        llm_helpers.ToolInput(tool_name="tivoo__StopListeningMusic", tool_args={})
+    )
+
+    assert result.data == {"status": "accepted", "receiver": "off"}
+    stop.assert_awaited_once()
+    assert stop.await_args.kwargs["context"].user_id == regular.id
+
+
+async def test_stop_listening_music_tool_formats_receiver_failure_safely(
+    hass, enable_custom_integrations, monkeypatch
+):
+    await _setup_llm(hass)
+    await _loaded_entry(hass)
+    _, regular = await _create_users(hass)
+    api = await _assist_api(hass, regular)
+
+    async def fail_stop(*args, **kwargs):
+        try:
+            raise RuntimeError("private-url=http://192.168.3.94 token=secret")
+        except RuntimeError as raw:
+            raise ReceiverFailure("receiver_power_off_failed", "功放关闭失败") from raw
+
+    monkeypatch.setattr(tivoo_llm, "async_stop_listening_music", fail_stop)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await api.async_call_tool(
+            llm_helpers.ToolInput(tool_name="tivoo__StopListeningMusic", tool_args={})
+        )
+
+    assert str(exc_info.value) == "receiver_power_off_failed: 功放关闭失败"
+    assert "192.168.3.94" not in str(exc_info.value)
+    assert "secret" not in str(exc_info.value)
+
+
+async def test_stop_listening_music_tool_hides_generic_pause_failure_details(
+    hass, enable_custom_integrations, monkeypatch
+):
+    await _setup_llm(hass)
+    await _loaded_entry(hass)
+    _, regular = await _create_users(hass)
+    api = await _assist_api(hass, regular)
+
+    async def fail_stop(*args, **kwargs):
+        raise HomeAssistantError("pause failed token=secret host=192.168.3.94")
+
+    monkeypatch.setattr(tivoo_llm, "async_stop_listening_music", fail_stop)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await api.async_call_tool(
+            llm_helpers.ToolInput(tool_name="tivoo__StopListeningMusic", tool_args={})
+        )
+
+    assert str(exc_info.value) == "播放失败，请稍后再试"
+    assert "192.168.3.94" not in str(exc_info.value)
+    assert "secret" not in str(exc_info.value)
+
+
+async def test_listening_volume_tool_formats_structured_failure_without_raw_cause(
+    hass, enable_custom_integrations, monkeypatch
+):
+    await _setup_llm(hass)
+    await _loaded_entry(hass)
+    _, regular = await _create_users(hass)
+    api = await _assist_api(hass, regular)
+    calls = []
+
+    async def fail_router(*args, **kwargs):
+        calls.append((args, kwargs))
+        try:
+            raise RuntimeError("private-url=http://192.168.3.94 token=secret")
+        except RuntimeError as raw:
+            raise ListeningVolumeFailure(
+                "receiver_unavailable", "功放暂时无法连接"
+            ) from raw
+
+    monkeypatch.setattr(tivoo_llm, "async_adjust_listening_volume", fail_router)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await api.async_call_tool(
+            llm_helpers.ToolInput(
+                tool_name="tivoo__AdjustListeningVolume",
+                tool_args={"direction": "down", "target": "auto"},
+            )
+        )
+
+    assert str(exc_info.value) == "receiver_unavailable: 功放暂时无法连接"
+    assert "192.168.3.94" not in str(exc_info.value)
+    assert "secret" not in str(exc_info.value)
+    assert len(calls) == 1

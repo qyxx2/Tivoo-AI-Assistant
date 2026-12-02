@@ -2,7 +2,7 @@
 
 ## 当前活动计划
 
-当前无继续执行中的 Workflow 批次计划。HA-native V1 已完成 B0–B6；后续新增能力或真实故障应建立新的专用计划，不继续扩展本计划。
+当前无继续执行中的批次计划。HA-native Workflow V1 与 Denon/MPD 音乐播放显示批次均已完成；后续新增能力或真实故障应建立新的专用计划，不继续扩展已完成计划。
 
 ## 历史计划归档
 
@@ -17,6 +17,11 @@
 - 当前架构入口见 [docs/README.md](../../README.md)。
 
 ## 归档索引
+
+### Denon AVR / MPD / 音乐播放显示
+
+- [2026-12-01-denon-avr-mpd-output-integration-implementation-plan.md](2026-12-01-denon-avr-mpd-output-integration-implementation-plan.md)：B0–B9 已完成；验收见 [Denon AVR 集成验收](../reports/2026-12-01-denon-avr-integration-acceptance.md)。
+- [2026-12-01-tivoo-music-playback-display-implementation-plan.md](2026-12-01-tivoo-music-playback-display-implementation-plan.md)：已完成；验收见 [音乐播放显示验收](../reports/2026-12-01-tivoo-music-playback-display-acceptance.md)。
 
 ### HA-Native Workflow V1
 

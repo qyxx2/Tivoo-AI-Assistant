@@ -95,6 +95,7 @@ async def test_p4b4_media_tools_are_registered_for_assist(
 
     media_tools = {tool.name: tool for tool in api.tools if tool.integration == DOMAIN}
     assert set(media_tools) == {
+        "tivoo__AdjustListeningVolume",
         "tivoo__GameControl",
         "tivoo__PlayAnimation",
         "tivoo__SetAlarm",
@@ -103,6 +104,7 @@ async def test_p4b4_media_tools_are_registered_for_assist(
         "tivoo__SetDateTime",
         "tivoo__SetExpression",
         "tivoo__SetLight",
+        "tivoo__SetListeningVolume",
         "tivoo__SetMemorial",
         "tivoo__SetMood",
         "tivoo__SetNoiseMeter",
@@ -123,6 +125,7 @@ async def test_p4b4_media_tools_are_registered_for_assist(
         "tivoo__ShowVisualization",
         "tivoo__StartCountdown",
         "tivoo__StopCountdown",
+        "tivoo__StopListeningMusic",
         "tivoo__workflow_search",
         "tivoo__workflow_get",
         "tivoo__workflow_list",

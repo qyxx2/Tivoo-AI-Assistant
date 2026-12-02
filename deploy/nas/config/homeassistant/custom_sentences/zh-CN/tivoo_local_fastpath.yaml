@@ -57,20 +57,17 @@ intents:
   TivooSetVolume:
     data:
       - sentences:
-          - "[<tivoo_local_polite>][把|将][<tivoo_local_device>][的](音量|声音)<tivoo_local_set>[百分之]{tivoo_percent:volume}[%]<tivoo_local_end>"
-          - "[<tivoo_local_polite>][把|将](音量|声音)<tivoo_local_set>[百分之]{tivoo_percent:volume}[%]<tivoo_local_end>"
+          - "[<tivoo_local_polite>][把|将]<tivoo_local_device>[的](音量|声音)<tivoo_local_set>[百分之]{tivoo_percent:volume}[%]<tivoo_local_end>"
           - "[<tivoo_local_polite>]<tivoo_local_device>[的](音量|声音)[调到|调成|设到|设为|设置成][百分之]{tivoo_percent:volume}[%]<tivoo_local_end>"
-          - "[<tivoo_local_polite>](音量|声音)[调到|调成|设到|设为|设置成][百分之]{tivoo_percent:volume}[%]<tivoo_local_end>"
           - "[<tivoo_local_polite>]<tivoo_local_device>[的](音量|声音)[到|为][百分之]{tivoo_percent:volume}[%]<tivoo_local_end>"
-          - "[<tivoo_local_polite>](音量|声音)[到|为][百分之]{tivoo_percent:volume}[%]<tivoo_local_end>"
       - sentences:
-          - "[<tivoo_local_polite>][把|将][<tivoo_local_device>][的](音量|声音)(调到|设到|开到)(最大|最高)<tivoo_local_end>"
-          - "[<tivoo_local_polite>](音量|声音)(最大|最高)<tivoo_local_end>"
+          - "[<tivoo_local_polite>][把|将]<tivoo_local_device>[的](音量|声音)(调到|设到|开到)(最大|最高)<tivoo_local_end>"
+          - "[<tivoo_local_polite>]<tivoo_local_device>[的](音量|声音)(最大|最高)<tivoo_local_end>"
         slots:
           volume: 100
       - sentences:
-          - "[<tivoo_local_polite>][把|将][<tivoo_local_device>][的](音量|声音)(关掉|关了|静音)<tivoo_local_end>"
-          - "[<tivoo_local_polite>](静音|把声音关掉|把音量关掉|声音关掉|音量关掉)<tivoo_local_end>"
+          - "[<tivoo_local_polite>][把|将]<tivoo_local_device>[的](音量|声音)(关掉|关了|静音)<tivoo_local_end>"
+          - "[<tivoo_local_polite>]<tivoo_local_device>[的](音量|声音)(关掉|关了|静音)<tivoo_local_end>"
         slots:
           volume: 0
 

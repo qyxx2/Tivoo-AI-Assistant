@@ -16,6 +16,7 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
 )
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -98,9 +99,29 @@ class FakeCoordinator:
         return lambda: None
 
 
+class FakeGuard:
+    def __init__(
+        self,
+        *,
+        events: list[str] | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.calls: list[Context | None] = []
+        self.events = events
+        self.error = error
+
+    async def async_prepare(self, *, context: Context | None = None) -> None:
+        self.calls.append(context)
+        if self.events is not None:
+            self.events.append("guard")
+        if self.error is not None:
+            raise self.error
+
+
 class FakeClient:
-    def __init__(self) -> None:
+    def __init__(self, *, events: list[str] | None = None) -> None:
         self.calls: list[tuple[str, Any]] = []
+        self.events = events
         self.resume_results: deque[object] = deque()
         self.seek_results: deque[object] = deque()
 
@@ -113,6 +134,8 @@ class FakeClient:
 
     async def async_resume(self, target: dict[str, Any]) -> dict[str, Any]:
         self.calls.append(("resume", deepcopy(target)))
+        if self.events is not None:
+            self.events.append("resume")
         return self._resolve(self.resume_results)  # type: ignore[return-value]
 
     async def async_seek(
@@ -127,10 +150,14 @@ class FakeClient:
 
     async def async_next(self) -> dict[str, Any] | None:
         self.calls.append(("next", None))
+        if self.events is not None:
+            self.events.append("next")
         return {}
 
     async def async_previous(self) -> dict[str, Any] | None:
         self.calls.append(("previous", None))
+        if self.events is not None:
+            self.events.append("previous")
         return {}
 
     async def async_set_hardware_volume(self, percent: int) -> dict[str, Any]:
@@ -141,12 +168,14 @@ class FakeClient:
 def _entity(
     coordinator: FakeCoordinator,
     client: FakeClient | None = None,
+    guard: FakeGuard | None = None,
 ):
     from custom_components.mpd_server.media_player import MPDServerMediaPlayer
 
     return MPDServerMediaPlayer(
         coordinator,
         client or FakeClient(),
+        guard or FakeGuard(),
         entry_id="entry-1",
         name="Bedroom Music",
     )
@@ -204,12 +233,16 @@ def test_hardware_volume_feature_is_only_exposed_when_available_with_percent() -
     assert not unavailable.supported_features & MediaPlayerEntityFeature.VOLUME_SET
 
 
-async def test_media_play_is_noop_when_already_playing() -> None:
+async def test_media_play_prepares_receiver_before_playing_early_return() -> None:
     client = FakeClient()
-    entity = _entity(FakeCoordinator(_snapshot("PLAYING")), client)
+    guard = FakeGuard()
+    entity = _entity(FakeCoordinator(_snapshot("PLAYING")), client, guard)
+    context = Context()
+    entity.async_set_context(context)
 
     await entity.async_media_play()
 
+    assert guard.calls == [context]
     assert client.calls == []
 
 
@@ -354,18 +387,66 @@ async def test_seek_conflict_never_applies_old_seek_to_new_queue_occurrence() ->
     assert client.calls == [("seek", (52.25, TARGET_A))]
 
 
-async def test_pause_next_and_previous_call_only_the_authoritative_client() -> None:
-    client = FakeClient()
-    entity = _entity(FakeCoordinator(_snapshot("PLAYING")), client)
+async def test_next_and_previous_prepare_receiver_before_mpd_mutation() -> None:
+    events: list[str] = []
+    client = FakeClient(events=events)
+    guard = FakeGuard(events=events)
+    entity = _entity(FakeCoordinator(_snapshot("PLAYING")), client, guard)
 
-    await entity.async_media_pause()
     await entity.async_media_next_track()
     await entity.async_media_previous_track()
 
+    assert events == ["guard", "next", "guard", "previous"]
+    assert client.calls == [("next", None), ("previous", None)]
+
+
+@pytest.mark.parametrize(
+    "method_name", ["async_media_next_track", "async_media_previous_track"]
+)
+async def test_track_mutation_is_blocked_when_receiver_prepare_fails(
+    method_name: str,
+) -> None:
+    client = FakeClient()
+    guard = FakeGuard(error=HomeAssistantError("prepare failed"))
+    entity = _entity(FakeCoordinator(_snapshot("PLAYING")), client, guard)
+
+    with pytest.raises(HomeAssistantError, match="prepare failed"):
+        await getattr(entity, method_name)()
+
+    assert client.calls == []
+
+
+async def test_two_consecutive_next_actions_execute_two_mpd_mutations() -> None:
+    events: list[str] = []
+    client = FakeClient(events=events)
+    guard = FakeGuard(events=events)
+    entity = _entity(FakeCoordinator(_snapshot("PLAYING")), client, guard)
+
+    await entity.async_media_next_track()
+    await entity.async_media_next_track()
+
+    assert events == ["guard", "next", "guard", "next"]
+    assert client.calls == [("next", None), ("next", None)]
+
+
+async def test_pause_seek_and_hardware_volume_do_not_prepare_receiver() -> None:
+    coordinator = FakeCoordinator(
+        _snapshot("PLAYING"),
+        refresh_snapshots=[_snapshot("PLAYING", volume_percent=51)],
+    )
+    client = FakeClient()
+    guard = FakeGuard()
+    entity = _entity(coordinator, client, guard)
+
+    await entity.async_media_pause()
+    await entity.async_media_seek(12.5)
+    await entity.async_set_volume_level(0.51)
+
+    assert guard.calls == []
     assert client.calls == [
         ("pause", None),
-        ("next", None),
-        ("previous", None),
+        ("seek", (12.5, TARGET_A)),
+        ("volume", 51),
     ]
 
 
